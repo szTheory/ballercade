@@ -1,0 +1,441 @@
+#include <libfuturo/libfuturo.h>
+
+#include "libfuturo_internal.h"
+#include "machine/machine_internal.h"
+
+#include <limits.h>
+#include <string.h>
+
+#ifndef LF_BUILD_ID
+#define LF_BUILD_ID "unversioned"
+#endif
+
+enum {
+  LF_BALLERCADE_MAX_WORK = 1U,
+  LF_BALLERCADE_MAX_FRAMES = 8U,
+  LF_BALLERCADE_ENVELOPE_BYTES = 16404U,
+  LF_BALLERCADE_ENVELOPE_HEADER_BYTES = 20U,
+  LF_BALLERCADE_AUDIO_RATE_NUMERATOR = 48000U,
+  LF_BALLERCADE_FRAME_RATE_DENOMINATOR = 238420U,
+  LF_BALLERCADE_INPUT_MASK = 3U,
+  LF_BALLERCADE_SAMPLE_RATE_NUMERATOR = 384000U,
+  LF_BALLERCADE_MAX_AUDIO_SAMPLES = 800U
+};
+
+static const char k_ballercade_profile_id[] =
+    "ballercade-astrocade-home-v1";
+static const char k_ballercade_core_id[] = "ballercade";
+static const char k_ballercade_configuration_id[] = "ballercade-home-default";
+
+struct lf_ballercade_state {
+  lf_allocate_fn allocate;
+  lf_deallocate_fn deallocate;
+  void *allocator_context;
+  ballercade_machine *machine;
+  uint8_t *packed_rgb24;
+  int16_t *packed_audio;
+  uint32_t pending_buttons;
+  uint64_t frames;
+  int loaded;
+};
+
+static int valid_configuration(const char *configuration_id) {
+  return configuration_id == NULL ||
+         strcmp(configuration_id, k_ballercade_configuration_id) == 0;
+}
+
+static uint32_t read_u32_le(const uint8_t *bytes) {
+  return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8U) |
+         ((uint32_t)bytes[2] << 16U) | ((uint32_t)bytes[3] << 24U);
+}
+
+static uint64_t frame_ticks(uint64_t frames) {
+  return (frames * UINT64_C(59605) + 1U) / 2U;
+}
+
+static size_t frame_audio_samples(uint64_t frame) {
+  const uint64_t ticks_before = frame_ticks(frame);
+  const uint64_t ticks_after = frame_ticks(frame + 1U);
+  const uint64_t samples_before =
+      (ticks_before * LF_BALLERCADE_SAMPLE_RATE_NUMERATOR) /
+      BALLERCADE_CPU_CLOCK_NUMERATOR;
+  const uint64_t samples_after =
+      (ticks_after * LF_BALLERCADE_SAMPLE_RATE_NUMERATOR) /
+      BALLERCADE_CPU_CLOCK_NUMERATOR;
+  return (size_t)(samples_after - samples_before);
+}
+
+static lf_status map_machine_status(ballercade_status status) {
+  switch (status) {
+    case BALLERCADE_OK: return LF_OK;
+    case BALLERCADE_INVALID_ARGUMENT: return LF_INVALID_ARGUMENT;
+    case BALLERCADE_UNSUPPORTED_PROFILE:
+    case BALLERCADE_UNSUPPORTED_EXTENT: return LF_UNSUPPORTED;
+    case BALLERCADE_INSUFFICIENT_CAPACITY: return LF_BUFFER_TOO_SMALL;
+    case BALLERCADE_WORK_LIMIT:
+    case BALLERCADE_COUNTER_OVERFLOW: return LF_LIMIT_EXCEEDED;
+    case BALLERCADE_UNLOADED: return LF_INVALID_ARGUMENT;
+    case BALLERCADE_ALLOCATION_FAILURE: return LF_RESOURCE_EXHAUSTED;
+    default: return LF_INVALID_ARGUMENT;
+  }
+}
+
+lf_status lf_ballercade_query_profile(const char *configuration_id,
+                                      lf_profile *out) {
+  if (out == NULL || out->struct_size != sizeof(*out)) {
+    return LF_INVALID_ARGUMENT;
+  }
+  *out = (lf_profile){.struct_size = sizeof(*out)};
+  if (!valid_configuration(configuration_id)) {
+    return LF_UNSUPPORTED;
+  }
+  *out = (lf_profile){
+      .struct_size = sizeof(*out),
+      .profile_id = k_ballercade_profile_id,
+      .core_id = k_ballercade_core_id,
+      .build_id = LF_BUILD_ID,
+      .api_revision = 1U,
+      .behavior_revision = 1U,
+      .input_mask = LF_BALLERCADE_INPUT_MASK,
+      .max_work_units = LF_BALLERCADE_MAX_WORK,
+      .max_guest_units = LF_BALLERCADE_MAX_FRAMES,
+      .atomic_quantum_units = 1U,
+      .max_overshoot_units = 0U,
+      .time_unit = LF_TIME_FRAME,
+      .input_sampling = LF_INPUT_AT_ADVANCE_START,
+      .video_format = LF_VIDEO_RGB24,
+      .audio_encoding = LF_AUDIO_S16_NATIVE,
+      .audio_layout = LF_AUDIO_INTERLEAVED,
+      .video_width = BALLERCADE_VIDEO_WIDTH,
+      .video_height = BALLERCADE_VIDEO_HEIGHT,
+      .video_bytes_per_pixel = 3U,
+      .audio_rate_numerator = LF_BALLERCADE_AUDIO_RATE_NUMERATOR,
+      .audio_rate_denominator = 1U,
+      .audio_channels = 1U,
+      .min_video_stride_bytes = BALLERCADE_VIDEO_STRIDE,
+      .max_audio_samples_per_call = LF_BALLERCADE_MAX_AUDIO_SAMPLES,
+      .media_extent_bytes = 0U,
+      .max_content_bytes = LF_BALLERCADE_ENVELOPE_BYTES,
+      .effective_configuration_id = k_ballercade_configuration_id,
+      .frame_rate_numerator = BALLERCADE_CPU_CLOCK_NUMERATOR,
+      .frame_rate_denominator = LF_BALLERCADE_FRAME_RATE_DENOMINATOR,
+  };
+  return LF_OK;
+}
+
+lf_status lf_ballercade_get_capability(const char *configuration_id,
+                                       lf_capability capability,
+                                       uint32_t *supported) {
+  if (supported == NULL) {
+    return LF_INVALID_ARGUMENT;
+  }
+  *supported = 0U;
+  if (!valid_configuration(configuration_id)) {
+    return LF_UNSUPPORTED;
+  }
+  switch (capability) {
+    case LF_CAP_LOGICAL_INPUT:
+    case LF_CAP_BOUNDED_EXECUTION:
+    case LF_CAP_SOFTWARE_VIDEO:
+    case LF_CAP_AUDIO:
+      *supported = 1U;
+      return LF_OK;
+    case LF_CAP_IN_MEMORY_MEDIA_COPY:
+    case LF_CAP_SNAPSHOT:
+    case LF_CAP_HARDWARE_VIDEO:
+    case LF_CAP_CONCURRENT_USE:
+      return LF_UNSUPPORTED;
+    default:
+      return LF_INVALID_ARGUMENT;
+  }
+}
+
+lf_status lf_ballercade_create(lf_allocate_fn allocate,
+                               lf_deallocate_fn deallocate,
+                               void *allocator_context,
+                               lf_ballercade_state **out) {
+  lf_ballercade_state *state = NULL;
+  if (out == NULL || allocate == NULL || deallocate == NULL) {
+    return LF_INVALID_ARGUMENT;
+  }
+  *out = NULL;
+  state = allocate(allocator_context, sizeof(*state));
+  if (state == NULL) {
+    return LF_RESOURCE_EXHAUSTED;
+  }
+  memset(state, 0, sizeof(*state));
+  state->allocate = allocate;
+  state->deallocate = deallocate;
+  state->allocator_context = allocator_context;
+
+  state->machine = ballercade_machine_create_with_allocator(
+      allocate, deallocate, allocator_context);
+  if (state->machine == NULL) {
+    deallocate(allocator_context, state);
+    return LF_RESOURCE_EXHAUSTED;
+  }
+  state->packed_rgb24 =
+      allocate(allocator_context, BALLERCADE_VIDEO_BYTES);
+  if (state->packed_rgb24 == NULL) {
+    ballercade_machine_destroy_with_allocator(&state->machine);
+    deallocate(allocator_context, state);
+    return LF_RESOURCE_EXHAUSTED;
+  }
+  state->packed_audio = allocate(
+      allocator_context, LF_BALLERCADE_MAX_AUDIO_SAMPLES * sizeof(int16_t));
+  if (state->packed_audio == NULL) {
+    deallocate(allocator_context, state->packed_rgb24);
+    ballercade_machine_destroy_with_allocator(&state->machine);
+    deallocate(allocator_context, state);
+    return LF_RESOURCE_EXHAUSTED;
+  }
+  *out = state;
+  return LF_OK;
+}
+
+void lf_ballercade_destroy(lf_ballercade_state **owned) {
+  lf_ballercade_state *state = NULL;
+  if (owned == NULL || *owned == NULL) {
+    return;
+  }
+  state = *owned;
+  *owned = NULL;
+  state->deallocate(state->allocator_context, state->packed_audio);
+  state->deallocate(state->allocator_context, state->packed_rgb24);
+  ballercade_machine_destroy_with_allocator(&state->machine);
+  state->deallocate(state->allocator_context, state);
+}
+
+lf_status lf_ballercade_set_input(lf_ballercade_state *state,
+                                  const lf_input *input) {
+  if (state == NULL || input == NULL || input->struct_size != sizeof(*input)) {
+    return LF_INVALID_ARGUMENT;
+  }
+  if ((input->buttons & ~LF_BALLERCADE_INPUT_MASK) != 0U) {
+    return LF_INVALID_ARGUMENT;
+  }
+  state->pending_buttons = input->buttons;
+  return LF_OK;
+}
+
+lf_status lf_ballercade_load(lf_ballercade_state *state,
+                             const lf_load_request *request,
+                             lf_load_result *out) {
+  const uint8_t *envelope = NULL;
+  ballercade_span firmware = {0};
+  ballercade_span cart = {0};
+  ballercade_status machine_status = BALLERCADE_INVALID_ARGUMENT;
+  if (out == NULL || out->struct_size != sizeof(*out)) {
+    return LF_INVALID_ARGUMENT;
+  }
+  *out = (lf_load_result){.struct_size = sizeof(*out)};
+  if (state == NULL || request == NULL ||
+      request->struct_size != sizeof(*request) ||
+      request->content_data == NULL ||
+      request->content_size_bytes != LF_BALLERCADE_ENVELOPE_BYTES) {
+    return LF_INVALID_ARGUMENT;
+  }
+  if (!valid_configuration(request->configuration_id)) {
+    return LF_UNSUPPORTED;
+  }
+  envelope = request->content_data;
+  if (memcmp(envelope, "BCF1FW00", 8U) != 0 ||
+      read_u32_le(envelope + 8U) != BALLERCADE_FIRMWARE_BYTES ||
+      memcmp(envelope + 12U, "CA00", 4U) != 0 ||
+      read_u32_le(envelope + 16U) != BALLERCADE_CART_BYTES) {
+    return LF_INVALID_ARGUMENT;
+  }
+  firmware.data = envelope + LF_BALLERCADE_ENVELOPE_HEADER_BYTES;
+  firmware.size = BALLERCADE_FIRMWARE_BYTES;
+  cart.data = firmware.data + firmware.size;
+  cart.size = BALLERCADE_CART_BYTES;
+  machine_status = ballercade_load(state->machine, BALLERCADE_PROFILE_ID,
+                                   firmware, cart);
+  if (machine_status != BALLERCADE_OK) {
+    return map_machine_status(machine_status);
+  }
+  state->pending_buttons = 0U;
+  state->frames = 0U;
+  state->loaded = 1;
+  *out = (lf_load_result){
+      .struct_size = sizeof(*out),
+      .loaded = 1U,
+      .content_size_bytes = LF_BALLERCADE_ENVELOPE_BYTES,
+      .effective_configuration_id = k_ballercade_configuration_id,
+  };
+  return LF_OK;
+}
+
+static void initialize_run_result(lf_run_result *out,
+                                  const lf_ballercade_state *state) {
+  *out = (lf_run_result){
+      .struct_size = sizeof(*out),
+      .stop_reason = LF_STOP_REJECTED,
+      .time_unit = LF_TIME_FRAME,
+      .video_format = LF_VIDEO_RGB24,
+      .audio_encoding = LF_AUDIO_S16_NATIVE,
+      .audio_layout = LF_AUDIO_INTERLEAVED,
+      .video_width = BALLERCADE_VIDEO_WIDTH,
+      .video_height = BALLERCADE_VIDEO_HEIGHT,
+      .audio_rate_numerator = LF_BALLERCADE_AUDIO_RATE_NUMERATOR,
+      .audio_rate_denominator = 1U,
+      .audio_channels = 1U,
+      .cumulative_units = state == NULL ? 0U : state->frames,
+  };
+}
+
+lf_status lf_ballercade_advance(lf_ballercade_state *state,
+                               const lf_run_request *request,
+                               lf_run_result *out) {
+  lf_run_result result = {0};
+  ballercade_input input = {0};
+  ballercade_advance_request machine_request = {0};
+  ballercade_advance_result machine_result = {0};
+  size_t video_extent = 0U;
+  size_t audio_samples = 0U;
+  const size_t rows_before_last = BALLERCADE_VIDEO_HEIGHT - 1U;
+  if (out == NULL || out->struct_size != sizeof(*out)) {
+    return LF_INVALID_ARGUMENT;
+  }
+  initialize_run_result(out, state);
+  if (state == NULL || request == NULL ||
+      request->struct_size != sizeof(*request)) {
+    return LF_INVALID_ARGUMENT;
+  }
+  initialize_run_result(&result, state);
+  result.requested_units = request->work_units;
+  if (request->work_units == 0U) {
+    result.stop_reason = LF_STOP_BUDGET_REACHED;
+    *out = result;
+    return LF_OK;
+  }
+  if (request->work_units > LF_BALLERCADE_MAX_WORK ||
+      state->frames >= LF_BALLERCADE_MAX_FRAMES ||
+      (uint64_t)request->work_units >
+          LF_BALLERCADE_MAX_FRAMES - state->frames) {
+    *out = result;
+    return LF_LIMIT_EXCEEDED;
+  }
+  if (!state->loaded) {
+    *out = result;
+    return LF_INVALID_ARGUMENT;
+  }
+  if (request->video_stride_bytes < BALLERCADE_VIDEO_STRIDE) {
+    *out = result;
+    return LF_INVALID_ARGUMENT;
+  }
+  if (request->video_stride_bytes >
+      (SIZE_MAX - BALLERCADE_VIDEO_STRIDE) / rows_before_last) {
+    *out = result;
+    return LF_LIMIT_EXCEEDED;
+  }
+  video_extent = rows_before_last * request->video_stride_bytes +
+                 BALLERCADE_VIDEO_STRIDE;
+  audio_samples = frame_audio_samples(state->frames);
+  if (request->video_data == NULL || request->audio_data == NULL ||
+      request->video_capacity_bytes < video_extent ||
+      request->audio_capacity_samples < audio_samples) {
+    *out = result;
+    return LF_BUFFER_TOO_SMALL;
+  }
+
+  input.rotary[0] = 128U;
+  input.rotary[1] = 128U;
+  input.rotary[2] = 128U;
+  input.rotary[3] = 128U;
+  if ((state->pending_buttons & 1U) != 0U) {
+    input.ports[0] |= BALLERCADE_PLAYER_RIGHT;
+  }
+  if ((state->pending_buttons & 2U) != 0U) {
+    input.ports[0] |= BALLERCADE_PLAYER_TRIGGER;
+  }
+  machine_request.tstates = BALLERCADE_MAX_ADVANCE_TSTATES;
+  machine_request.input = &input;
+  machine_request.rgb24 = state->packed_rgb24;
+  machine_request.rgb24_capacity = BALLERCADE_VIDEO_BYTES;
+  machine_request.mono_s16 = state->packed_audio;
+  machine_request.mono_s16_capacity = LF_BALLERCADE_MAX_AUDIO_SAMPLES;
+  machine_result = ballercade_advance(state->machine, &machine_request);
+  if (machine_result.status != BALLERCADE_OK) {
+    *out = result;
+    return map_machine_status(machine_result.status);
+  }
+  if (!machine_result.frame_complete ||
+      machine_result.audio_samples != audio_samples) {
+    *out = result;
+    return LF_LIMIT_EXCEEDED;
+  }
+
+  for (size_t row = 0U; row < BALLERCADE_VIDEO_HEIGHT; ++row) {
+    memcpy(request->video_data + row * request->video_stride_bytes,
+           state->packed_rgb24 + row * BALLERCADE_VIDEO_STRIDE,
+           BALLERCADE_VIDEO_STRIDE);
+  }
+  memcpy(request->audio_data, state->packed_audio,
+         audio_samples * sizeof(*state->packed_audio));
+  state->frames++;
+  result.actual_units = 1U;
+  result.overshoot_units = 0U;
+  result.sampled_buttons = state->pending_buttons;
+  result.video_valid = 1U;
+  result.audio_valid = 1U;
+  result.cumulative_units = state->frames;
+  result.stop_reason = LF_STOP_BUDGET_REACHED;
+  result.video_stride_bytes = request->video_stride_bytes;
+  result.video_extent_bytes = video_extent;
+  result.audio_produced_samples = audio_samples;
+  *out = result;
+  return LF_OK;
+}
+
+lf_status lf_ballercade_copy_media(lf_ballercade_state *state,
+                                   uint8_t *destination,
+                                   size_t capacity_bytes,
+                                   lf_media_info *out) {
+  (void)destination;
+  (void)capacity_bytes;
+  if (state == NULL || out == NULL || out->struct_size != sizeof(*out)) {
+    return LF_INVALID_ARGUMENT;
+  }
+  *out = (lf_media_info){.struct_size = sizeof(*out)};
+  return LF_UNSUPPORTED;
+}
+
+lf_status lf_ballercade_import_media(lf_ballercade_state *state,
+                                     const char *identity,
+                                     const uint8_t *source,
+                                     size_t extent_bytes) {
+  if (state == NULL || identity == NULL || identity[0] == '\0' ||
+      source == NULL || extent_bytes == 0U) {
+    return LF_INVALID_ARGUMENT;
+  }
+  return LF_UNSUPPORTED;
+}
+
+lf_status lf_ballercade_get_snapshot_size(lf_ballercade_state *state,
+                                          size_t *required_bytes) {
+  if (state == NULL || required_bytes == NULL) {
+    return LF_INVALID_ARGUMENT;
+  }
+  *required_bytes = 0U;
+  return LF_UNSUPPORTED;
+}
+
+lf_status lf_ballercade_capture_snapshot(lf_ballercade_state *state,
+                                         uint8_t *destination,
+                                         size_t capacity_bytes) {
+  (void)capacity_bytes;
+  if (state == NULL || destination == NULL) {
+    return LF_INVALID_ARGUMENT;
+  }
+  return LF_UNSUPPORTED;
+}
+
+lf_status lf_ballercade_restore_snapshot(lf_ballercade_state *state,
+                                         const uint8_t *source,
+                                         size_t extent_bytes) {
+  if (state == NULL || source == NULL || extent_bytes == 0U) {
+    return LF_INVALID_ARGUMENT;
+  }
+  return LF_UNSUPPORTED;
+}

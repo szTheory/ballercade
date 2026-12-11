@@ -42,6 +42,7 @@ mkdir -p "$source_dir/src/machine" "$source_dir/include" \
 cp CMakeLists.txt "$source_dir/CMakeLists.txt"
 cp include/ballercade.h "$source_dir/include/ballercade.h"
 cp src/machine/machine.c "$source_dir/src/machine/machine.c"
+cp src/machine/machine_internal.h "$source_dir/src/machine/machine_internal.h"
 cp tests/check_runner.cmake tests/generate_fixture.c tests/test_machine.c \
     "$source_dir/tests/"
 cp tools/ballercade-run.c "$source_dir/tools/ballercade-run.c"

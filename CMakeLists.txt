@@ -152,7 +152,13 @@ endif()
 
 option(BALLERCADE_LIBFUTURO_FIT
   "Build the pinned libfuturo source control and Ballercade reference projection" OFF)
-if(BALLERCADE_LIBFUTURO_FIT)
+option(BALLERCADE_LIBFUTURO_PROVIDER
+  "Build the pinned libfuturo SDK with Ballercade's compiled-in provider" OFF)
+if(BALLERCADE_LIBFUTURO_FIT AND BALLERCADE_LIBFUTURO_PROVIDER)
+  message(FATAL_ERROR
+    "BALLERCADE_LIBFUTURO_FIT and BALLERCADE_LIBFUTURO_PROVIDER are separate routes; configure them in different build directories")
+endif()
+if(BALLERCADE_LIBFUTURO_FIT OR BALLERCADE_LIBFUTURO_PROVIDER)
   include(cmake/LibfuturoFit.cmake)
 endif()
 
@@ -173,7 +179,8 @@ if(BALLERCADE_SANITIZERS)
     libfuturo
     nesturbator
     nesturbator_cpu
-    ballercade_libfuturo_tests)
+    ballercade_libfuturo_tests
+    ballercade_libfuturo_provider_consumer)
   foreach(_target IN LISTS _ballercade_sanitizer_targets)
     if(TARGET "${_target}")
       target_compile_options("${_target}" PRIVATE
@@ -186,7 +193,8 @@ if(BALLERCADE_SANITIZERS)
     ballercade-run
     ballercade_libretro
     ballercade_libretro_tests
-    ballercade_libfuturo_tests)
+    ballercade_libfuturo_tests
+    ballercade_libfuturo_provider_consumer)
   foreach(_target IN LISTS _ballercade_sanitizer_link_targets)
     if(TARGET "${_target}")
       target_link_options("${_target}" PRIVATE -fsanitize=address,undefined)

@@ -1,4 +1,5 @@
 #include "ballercade.h"
+#include "machine_internal.h"
 
 #define CHIPS_IMPL
 #include "z80.h"
@@ -15,6 +16,8 @@ enum {
 };
 
 struct ballercade_machine {
+    ballercade_deallocate_fn deallocate;
+    void *allocator_context;
     z80_t cpu;
     uint64_t pins;
     uint8_t firmware[BALLERCADE_FIRMWARE_BYTES];
@@ -264,9 +267,15 @@ const ballercade_profile_metadata *ballercade_get_profile_metadata(void) {
     return &profile_metadata;
 }
 
-ballercade_machine *ballercade_create(void) {
-    ballercade_machine *machine = calloc(1, sizeof(*machine));
+ballercade_machine *ballercade_machine_create_with_allocator(
+    ballercade_allocate_fn allocate, ballercade_deallocate_fn deallocate,
+    void *allocator_context) {
+    if (allocate == NULL || deallocate == NULL) return NULL;
+    ballercade_machine *machine = allocate(allocator_context, sizeof(*machine));
     if (machine == NULL) return NULL;
+    memset(machine, 0, sizeof(*machine));
+    machine->deallocate = deallocate;
+    machine->allocator_context = allocator_context;
     machine->input.rotary[0] = 128u;
     machine->input.rotary[1] = 128u;
     machine->input.rotary[2] = 128u;
@@ -274,8 +283,30 @@ ballercade_machine *ballercade_create(void) {
     return machine;
 }
 
+void ballercade_machine_destroy_with_allocator(ballercade_machine **owned) {
+    if (owned == NULL || *owned == NULL) return;
+    ballercade_machine *machine = *owned;
+    *owned = NULL;
+    machine->deallocate(machine->allocator_context, machine);
+}
+
+static void *default_machine_allocate(void *context, size_t bytes) {
+    (void)context;
+    return malloc(bytes);
+}
+
+static void default_machine_deallocate(void *context, void *allocation) {
+    (void)context;
+    free(allocation);
+}
+
+ballercade_machine *ballercade_create(void) {
+    return ballercade_machine_create_with_allocator(
+        default_machine_allocate, default_machine_deallocate, NULL);
+}
+
 void ballercade_destroy(ballercade_machine *machine) {
-    free(machine);
+    ballercade_machine_destroy_with_allocator(&machine);
 }
 
 ballercade_status ballercade_load(ballercade_machine *machine,
