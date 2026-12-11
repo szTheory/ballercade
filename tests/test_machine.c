@@ -1,0 +1,590 @@
+#include "ballercade.h"
+
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#undef NDEBUG
+#define REQUIRE(condition) do { if (!(condition)) { \
+    fprintf(stderr, "ASSERTION: %s:%d: %s\n", __FILE__, __LINE__, #condition); \
+    return false; \
+} } while (0)
+#define MAGIC_XOR_REQUIRE(condition) do { if (!(condition)) { \
+    fputs("MAGIC_XOR_ORACLE\n", stderr); \
+    fprintf(stderr, "ASSERTION: %s:%d: %s\n", __FILE__, __LINE__, #condition); \
+    return false; \
+} } while (0)
+
+enum { FRAME_BYTES = BALLERCADE_VIDEO_BYTES, TEST_TRACE_CAPACITY = 32000 };
+
+static uint8_t *read_file(const char *path, size_t expected_size) {
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) return NULL;
+    uint8_t *bytes = malloc(expected_size + 1u);
+    if (bytes == NULL) { fclose(file); return NULL; }
+    size_t length = fread(bytes, 1, expected_size + 1u, file);
+    bool failed = ferror(file) != 0;
+    fclose(file);
+    if (failed || length != expected_size) { free(bytes); return NULL; }
+    return bytes;
+}
+
+typedef struct fixture {
+    uint8_t *boot;
+    uint8_t *cart;
+} fixture;
+
+static bool load_fixture_files(fixture *f, const char *boot_path, const char *cart_path) {
+    f->boot = read_file(boot_path, BALLERCADE_FIRMWARE_BYTES);
+    f->cart = read_file(cart_path, BALLERCADE_CART_BYTES);
+    return f->boot != NULL && f->cart != NULL;
+}
+
+static void free_fixture(fixture *f) {
+    free(f->boot); free(f->cart);
+    f->boot = NULL; f->cart = NULL;
+}
+
+static ballercade_machine *new_loaded_machine(const fixture *f) {
+    ballercade_machine *m = ballercade_create();
+    if (m == NULL) return NULL;
+    ballercade_span firmware = {f->boot, BALLERCADE_FIRMWARE_BYTES};
+    ballercade_span cart = {f->cart, BALLERCADE_CART_BYTES};
+    if (ballercade_load(m, BALLERCADE_PROFILE_ID, firmware, cart) != BALLERCADE_OK) {
+        ballercade_destroy(m); return NULL;
+    }
+    return m;
+}
+
+static ballercade_input make_input(uint8_t port0) {
+    ballercade_input in = {{0}, {128, 128, 128, 128}, 0};
+    in.ports[0] = port0;
+    return in;
+}
+
+static void request_buffers(ballercade_advance_request *r, const ballercade_input *in,
+                            uint8_t *video, size_t video_capacity,
+                            int16_t *audio, size_t audio_capacity,
+                            ballercade_trace_event *trace, size_t trace_capacity,
+                            uint64_t tstates) {
+    *r = (ballercade_advance_request){
+        .tstates = tstates, .input = in,
+        .rgb24 = video, .rgb24_capacity = video_capacity,
+        .mono_s16 = audio, .mono_s16_capacity = audio_capacity,
+        .trace = trace, .trace_capacity = trace_capacity
+    };
+}
+
+static uint32_t expected_audio_samples(uint64_t ticks) {
+    return (uint32_t)((ticks * UINT64_C(384000)) / BALLERCADE_CPU_CLOCK_NUMERATOR);
+}
+
+static uint8_t component_at(const uint8_t *rgb, unsigned x, unsigned y, unsigned channel) {
+    return rgb[((size_t)y * BALLERCADE_VIDEO_WIDTH + x) * 3u + channel];
+}
+
+static bool find_event(const ballercade_trace_event *events, size_t count, uint8_t kind,
+                       uint16_t address, ballercade_trace_event *found) {
+    for (size_t i = 0; i < count; i++) {
+        if (events[i].kind == kind && events[i].address == address) {
+            if (found != NULL) *found = events[i];
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool test_magic(const fixture *f) {
+    const ballercade_profile_metadata *metadata = ballercade_get_profile_metadata();
+    REQUIRE(metadata != NULL && strcmp(metadata->id, BALLERCADE_PROFILE_ID) == 0);
+    REQUIRE(metadata->firmware_bytes == 8192u && metadata->cart_bytes == 8192u);
+    REQUIRE(metadata->video_width == 160u && metadata->video_height == 102u);
+    REQUIRE(metadata->audio_rate == 48000u && metadata->cpu_clock_numerator == 14318181u &&
+            metadata->cpu_clock_denominator == 8u);
+    ballercade_machine *m = new_loaded_machine(f);
+    REQUIRE(m != NULL);
+    uint8_t *video = calloc(FRAME_BYTES, 1);
+    int16_t audio[800] = {0};
+    ballercade_trace_event *trace = calloc(TEST_TRACE_CAPACITY, sizeof(*trace));
+    REQUIRE(video != NULL && trace != NULL);
+    ballercade_input input = make_input(0);
+    ballercade_advance_request request;
+    request_buffers(&request, &input, video, FRAME_BYTES, audio, 800, trace,
+                    TEST_TRACE_CAPACITY, BALLERCADE_MAX_ADVANCE_TSTATES);
+    ballercade_advance_result result = ballercade_advance(m, &request);
+    REQUIRE(result.status == BALLERCADE_OK);
+    REQUIRE(result.actual_tstates == 29803u);
+    REQUIRE(result.cumulative_tstates == 29803u);
+    REQUIRE(result.frame_complete && result.stop_reason == BALLERCADE_STOP_FRAME);
+    REQUIRE(result.complete_frames == 1u);
+    REQUIRE(result.audio_samples == expected_audio_samples(29803u));
+
+    uint8_t screen = 0;
+    REQUIRE(ballercade_inspect(m, 0x4001, &screen) == BALLERCADE_OK);
+    MAGIC_XOR_REQUIRE(screen == (uint8_t)(0x55u ^ 0xaau));
+    for (unsigned x = 4; x < 8; x++) {
+        REQUIRE(component_at(video, x, 0, 0) == 255u);
+        REQUIRE(component_at(video, x, 0, 1) == 255u);
+        REQUIRE(component_at(video, x, 0, 2) == 255u);
+    }
+    /* The independent 0x4000 sentinel uses pixel code 2 and grayscale level 4. */
+    REQUIRE(component_at(video, 0, 0, 0) == 146u);
+    REQUIRE(component_at(video, 0, 0, 1) == 146u);
+    REQUIRE(component_at(video, 0, 0, 2) == 146u);
+
+    ballercade_trace_event magic_event;
+    REQUIRE(find_event(trace, result.trace_written, BALLERCADE_TRACE_MAGIC_WRITE, 0x0001, &magic_event));
+    REQUIRE(magic_event.destination == 0x4001u);
+    REQUIRE(magic_event.previous == 0xaau && magic_event.value == 0xffu);
+    REQUIRE(find_event(trace, result.trace_written, BALLERCADE_TRACE_FRAME, 0, &magic_event));
+    REQUIRE(magic_event.guest_tstates == 29803u);
+
+    /* Counter oracle: reset counters, master reload 0xe0 (32 T), Tone A reload 0xfc.
+       With initial master count zero, its first pulse is at 256 T; the 256th
+       Tone-A clock toggles at 256 + 255*32 = 8416 T. */
+    const uint64_t first_transition_tick = 256u + 255u * 32u;
+    const uint64_t sample_after_transition =
+        (((first_transition_tick - 1u) * UINT64_C(384000)) /
+         BALLERCADE_CPU_CLOCK_NUMERATOR) + 1u;
+    REQUIRE(sample_after_transition < result.audio_samples);
+    REQUIRE(audio[sample_after_transition - 2u] == 0);
+    REQUIRE(audio[sample_after_transition - 1u] == 8190);
+    REQUIRE(audio[0] == 0);
+    bool audio_nonconstant = false;
+    for (size_t i = 1; i < result.audio_samples; i++) {
+        if (audio[i] != audio[0]) { audio_nonconstant = true; break; }
+    }
+    REQUIRE(audio_nonconstant);
+
+    free(trace); free(video); ballercade_destroy(m);
+    return true;
+}
+
+static bool test_bus(const fixture *f) {
+    ballercade_machine *m = new_loaded_machine(f);
+    REQUIRE(m != NULL);
+    uint8_t *video = calloc(FRAME_BYTES, 1);
+    int16_t audio[800] = {0};
+    ballercade_trace_event *trace = calloc(TEST_TRACE_CAPACITY, sizeof(*trace));
+    REQUIRE(video != NULL && trace != NULL);
+    ballercade_input input = make_input(0);
+    ballercade_advance_request request;
+    request_buffers(&request, &input, video, FRAME_BYTES, audio, 800, trace,
+                    TEST_TRACE_CAPACITY, BALLERCADE_MAX_ADVANCE_TSTATES);
+    ballercade_advance_result result = ballercade_advance(m, &request);
+    REQUIRE(result.status == BALLERCADE_OK && !result.trace_truncated);
+    REQUIRE(result.trace_written >= 4u);
+    REQUIRE(trace[0].kind == BALLERCADE_TRACE_FETCH && trace[0].address == 0x0000u &&
+            trace[0].value == 0xc3u && trace[0].guest_tstates == 1u);
+    REQUIRE(trace[1].kind == BALLERCADE_TRACE_MEMORY_READ && trace[1].address == 0x0001u &&
+            trace[1].value == 0x00u);
+    REQUIRE(trace[2].kind == BALLERCADE_TRACE_MEMORY_READ && trace[2].address == 0x0002u &&
+            trace[2].value == 0x20u);
+    REQUIRE(trace[3].kind == BALLERCADE_TRACE_FETCH && trace[3].address == 0x2000u &&
+            trace[3].value == 0x3eu);
+
+    bool reset_fetch = false, cart_fetch = false, io_read = false, io_write = false;
+    bool screen_write_vector = false, input_read_vector = false, magic_control_vector = false;
+    bool upper_boundary_event = false;
+    for (size_t i = 0; i < result.trace_written; i++) {
+        const ballercade_trace_event *e = &trace[i];
+        if (e->kind == BALLERCADE_TRACE_FETCH && e->address == 0x0000u) reset_fetch = true;
+        if (e->kind == BALLERCADE_TRACE_FETCH && e->address == 0x2000u) cart_fetch = true;
+        if (e->kind == BALLERCADE_TRACE_IO_READ && e->address == 0x0010u) io_read = true;
+        if (e->kind == BALLERCADE_TRACE_IO_WRITE && e->address == 0x000cu) io_write = true;
+        if (e->kind == BALLERCADE_TRACE_MEMORY_WRITE && e->address == 0x4000u && e->value == 0xa5u)
+            screen_write_vector = true;
+        if (e->kind == BALLERCADE_TRACE_IO_READ && e->address == 0x0010u && e->value == 0u)
+            input_read_vector = true;
+        if (e->kind == BALLERCADE_TRACE_IO_WRITE && e->address == 0x000cu && e->value == 0x20u)
+            magic_control_vector = true;
+        if (e->kind == BALLERCADE_TRACE_MAGIC_WRITE && e->address == 0x0fffu &&
+            e->destination == 0x4fffu && e->value == 0x31u) upper_boundary_event = true;
+    }
+    REQUIRE(reset_fetch && cart_fetch && io_read && io_write && screen_write_vector &&
+            input_read_vector && magic_control_vector && upper_boundary_event);
+    uint8_t value = 0;
+    REQUIRE(ballercade_inspect(m, 0x4fff, &value) == BALLERCADE_OK && value == 0x31u);
+    REQUIRE(ballercade_inspect(m, 0x4000, &value) == BALLERCADE_OK && value == 0xa5u);
+
+    /* A ROM write at 0x1000 is ignored and does not wrap into screen RAM. */
+    size_t magic_at_1000 = 0;
+    for (size_t i = 0; i < result.trace_written; i++)
+        if (trace[i].kind == BALLERCADE_TRACE_MAGIC_WRITE && trace[i].address == 0x1000u)
+            magic_at_1000++;
+    REQUIRE(magic_at_1000 == 0u);
+
+    size_t exact_capacity = result.trace_written;
+    ballercade_machine *trace_exact = new_loaded_machine(f);
+    REQUIRE(trace_exact != NULL && exact_capacity > 1u);
+    ballercade_trace_event *exact_trace = calloc(exact_capacity, sizeof(*exact_trace));
+    REQUIRE(exact_trace != NULL);
+    request_buffers(&request, &input, video, FRAME_BYTES, audio, 800, exact_trace,
+                    exact_capacity, BALLERCADE_MAX_ADVANCE_TSTATES);
+    result = ballercade_advance(trace_exact, &request);
+    REQUIRE(result.status == BALLERCADE_OK && result.trace_written == exact_capacity && !result.trace_truncated);
+    free(exact_trace); ballercade_destroy(trace_exact);
+
+    ballercade_machine *trace_short = new_loaded_machine(f);
+    REQUIRE(trace_short != NULL);
+    ballercade_trace_event *short_trace = calloc(exact_capacity - 1u, sizeof(*short_trace));
+    REQUIRE(short_trace != NULL);
+    request_buffers(&request, &input, video, FRAME_BYTES, audio, 800, short_trace,
+                    exact_capacity - 1u, BALLERCADE_MAX_ADVANCE_TSTATES);
+    result = ballercade_advance(trace_short, &request);
+    REQUIRE(result.status == BALLERCADE_OK && result.trace_written == exact_capacity - 1u && result.trace_truncated);
+    free(short_trace); ballercade_destroy(trace_short);
+
+    ballercade_machine *trace_tight = new_loaded_machine(f);
+    REQUIRE(trace_tight != NULL);
+    ballercade_trace_event tight_trace[2];
+    request.trace = tight_trace;
+    request.trace_capacity = 2u;
+    result = ballercade_advance(trace_tight, &request);
+    REQUIRE(result.status == BALLERCADE_OK && result.trace_written == 2u && result.trace_truncated);
+    REQUIRE(tight_trace[0].kind == BALLERCADE_TRACE_MAGIC_WRITE);
+    REQUIRE(tight_trace[1].kind == BALLERCADE_TRACE_MAGIC_WRITE);
+    REQUIRE(tight_trace[0].guest_tstates < tight_trace[1].guest_tstates);
+    ballercade_destroy(trace_tight);
+
+    ballercade_machine *trace_zero = new_loaded_machine(f);
+    REQUIRE(trace_zero != NULL);
+    request_buffers(&request, &input, video, FRAME_BYTES, audio, 800, NULL, 0,
+                    BALLERCADE_MAX_ADVANCE_TSTATES);
+    result = ballercade_advance(trace_zero, &request);
+    REQUIRE(result.status == BALLERCADE_OK && result.trace_written == 0u && result.trace_truncated);
+
+    free(trace); free(video); ballercade_destroy(trace_zero); ballercade_destroy(m);
+    return true;
+}
+
+static bool test_devices(const fixture *f) {
+    static const uint8_t inputs[] = {0x00u, 0x08u, 0x10u, 0x18u};
+    static const uint8_t expected_bytes[] = {0x00u, 0xc0u, 0x30u, 0xf0u};
+    static const uint8_t expected_rgb[] = {0u, 255u, 0u, 255u};
+    for (size_t scenario = 0; scenario < 4u; scenario++) {
+        ballercade_machine *m = new_loaded_machine(f);
+        REQUIRE(m != NULL);
+        uint8_t *video = calloc(FRAME_BYTES, 1);
+        int16_t audio[800] = {0};
+        REQUIRE(video != NULL);
+        ballercade_input input = make_input(inputs[scenario]);
+        ballercade_advance_request request;
+        request_buffers(&request, &input, video, FRAME_BYTES, audio, 800, NULL, 0,
+                        BALLERCADE_MAX_ADVANCE_TSTATES);
+        ballercade_advance_result result = ballercade_advance(m, &request);
+        REQUIRE(result.status == BALLERCADE_OK && result.frame_complete);
+        uint8_t screen = 0;
+        REQUIRE(ballercade_inspect(m, 0x4002, &screen) == BALLERCADE_OK);
+        REQUIRE(screen == expected_bytes[scenario]);
+        REQUIRE(component_at(video, 8, 0, 0) == expected_rgb[scenario]);
+        if (scenario == 2u) REQUIRE(component_at(video, 9, 0, 0) == 255u);
+        if (scenario == 3u) REQUIRE(component_at(video, 9, 0, 0) == 255u);
+        if (scenario != 0u) {
+            REQUIRE(component_at(video, 8, 0, 1) == expected_rgb[scenario]);
+            REQUIRE(component_at(video, 8, 0, 2) == expected_rgb[scenario]);
+        }
+        free(video); ballercade_destroy(m);
+    }
+
+    /* Rotary and keypad remain represented but do not affect this digital port witness. */
+    ballercade_machine *aux_machine = new_loaded_machine(f);
+    ballercade_machine *neutral_machine = new_loaded_machine(f);
+    REQUIRE(aux_machine != NULL && neutral_machine != NULL);
+    uint8_t *aux_video = calloc(FRAME_BYTES, 1);
+    uint8_t *neutral_video = calloc(FRAME_BYTES, 1);
+    int16_t aux_audio[800] = {0}, neutral_audio[800] = {0};
+    REQUIRE(aux_video != NULL && neutral_video != NULL);
+    ballercade_input aux = make_input(0); aux.rotary[0] = 255; aux.keypad = 0x00ffffffu;
+    ballercade_input neutral = make_input(0);
+    ballercade_advance_request request;
+    request_buffers(&request, &aux, aux_video, FRAME_BYTES, aux_audio, 800, NULL, 0, 29803u);
+    REQUIRE(ballercade_advance(aux_machine, &request).status == BALLERCADE_OK);
+    request_buffers(&request, &neutral, neutral_video, FRAME_BYTES, neutral_audio, 800, NULL, 0, 29803u);
+    REQUIRE(ballercade_advance(neutral_machine, &request).status == BALLERCADE_OK);
+    REQUIRE(memcmp(aux_video, neutral_video, FRAME_BYTES) == 0);
+    REQUIRE(memcmp(aux_audio, neutral_audio, expected_audio_samples(29803u) * sizeof(int16_t)) == 0);
+
+    /* Two handles advanced in alternating schedules keep independent input and screen state. */
+    ballercade_machine *interleaved_a = new_loaded_machine(f);
+    ballercade_machine *interleaved_b = new_loaded_machine(f);
+    REQUIRE(interleaved_a != NULL && interleaved_b != NULL);
+    ballercade_input right_input = make_input(0x08u), trigger_input = make_input(0x10u);
+    ballercade_advance_request interleaved_request;
+    request_buffers(&interleaved_request, &right_input, aux_video, FRAME_BYTES,
+                    aux_audio, 800, NULL, 0, 1000u);
+    REQUIRE(ballercade_advance(interleaved_a, &interleaved_request).status == BALLERCADE_OK);
+    request_buffers(&interleaved_request, &trigger_input, neutral_video, FRAME_BYTES,
+                    neutral_audio, 800, NULL, 0, 500u);
+    REQUIRE(ballercade_advance(interleaved_b, &interleaved_request).status == BALLERCADE_OK);
+    request_buffers(&interleaved_request, &right_input, aux_video, FRAME_BYTES,
+                    aux_audio, 800, NULL, 0, BALLERCADE_MAX_ADVANCE_TSTATES);
+    REQUIRE(ballercade_advance(interleaved_a, &interleaved_request).status == BALLERCADE_OK);
+    request_buffers(&interleaved_request, &trigger_input, neutral_video, FRAME_BYTES,
+                    neutral_audio, 800, NULL, 0, BALLERCADE_MAX_ADVANCE_TSTATES);
+    REQUIRE(ballercade_advance(interleaved_b, &interleaved_request).status == BALLERCADE_OK);
+    uint8_t interleaved_a_pixel = 0, interleaved_b_pixel = 0;
+    REQUIRE(ballercade_inspect(interleaved_a, 0x4002, &interleaved_a_pixel) == BALLERCADE_OK);
+    REQUIRE(ballercade_inspect(interleaved_b, 0x4002, &interleaved_b_pixel) == BALLERCADE_OK);
+    REQUIRE(interleaved_a_pixel == 0xc0u && interleaved_b_pixel == 0x30u);
+    ballercade_destroy(interleaved_a); ballercade_destroy(interleaved_b);
+
+    REQUIRE(ballercade_reset(neutral_machine) == BALLERCADE_OK);
+    request_buffers(&request, &neutral, neutral_video, FRAME_BYTES, neutral_audio, 800, NULL, 0, 29803u);
+    REQUIRE(ballercade_advance(neutral_machine, &request).status == BALLERCADE_OK);
+
+    /* Reset returns to neutral and restarts Tone A and sample phase exactly. */
+    REQUIRE(ballercade_reset(aux_machine) == BALLERCADE_OK);
+    ballercade_input right = make_input(0x08);
+    request_buffers(&request, &right, aux_video, FRAME_BYTES, aux_audio, 800, NULL, 0, 29803u);
+    REQUIRE(ballercade_advance(aux_machine, &request).status == BALLERCADE_OK);
+    REQUIRE(ballercade_reset(aux_machine) == BALLERCADE_OK);
+    request_buffers(&request, &neutral, aux_video, FRAME_BYTES, aux_audio, 800, NULL, 0, 29803u);
+    REQUIRE(ballercade_advance(aux_machine, &request).status == BALLERCADE_OK);
+    REQUIRE(memcmp(aux_video, neutral_video, FRAME_BYTES) == 0);
+    REQUIRE(memcmp(aux_audio, neutral_audio, expected_audio_samples(29803u) * sizeof(int16_t)) == 0);
+
+    free(aux_video); free(neutral_video);
+    ballercade_destroy(aux_machine); ballercade_destroy(neutral_machine);
+    return true;
+}
+
+static bool test_boundaries(const fixture *f) {
+    ballercade_machine *m = new_loaded_machine(f);
+    ballercade_machine *control = new_loaded_machine(f);
+    REQUIRE(m != NULL && control != NULL);
+    uint8_t bad_bytes[BALLERCADE_FIRMWARE_BYTES + 1u] = {0};
+    ballercade_span good_fw = {f->boot, BALLERCADE_FIRMWARE_BYTES};
+    ballercade_span good_cart = {f->cart, BALLERCADE_CART_BYTES};
+    ballercade_span null_zero = {NULL, 0};
+    ballercade_span null_one = {NULL, 1};
+    REQUIRE(ballercade_load(m, BALLERCADE_PROFILE_ID, null_zero, good_cart) == BALLERCADE_INVALID_ARGUMENT);
+    REQUIRE(ballercade_load(m, BALLERCADE_PROFILE_ID, null_one, good_cart) == BALLERCADE_INVALID_ARGUMENT);
+    REQUIRE(ballercade_load(m, BALLERCADE_PROFILE_ID, good_fw, null_zero) == BALLERCADE_INVALID_ARGUMENT);
+    REQUIRE(ballercade_load(m, BALLERCADE_PROFILE_ID, good_fw, null_one) == BALLERCADE_INVALID_ARGUMENT);
+    REQUIRE(ballercade_load(m, "unsupported", good_fw, good_cart) == BALLERCADE_UNSUPPORTED_PROFILE);
+    ballercade_span short_span = {bad_bytes, BALLERCADE_FIRMWARE_BYTES - 1u};
+    ballercade_span long_span = {bad_bytes, BALLERCADE_FIRMWARE_BYTES + 1u};
+    REQUIRE(ballercade_load(m, BALLERCADE_PROFILE_ID, short_span, good_cart) == BALLERCADE_UNSUPPORTED_EXTENT);
+    REQUIRE(ballercade_load(m, BALLERCADE_PROFILE_ID, long_span, good_cart) == BALLERCADE_UNSUPPORTED_EXTENT);
+    short_span.size = BALLERCADE_CART_BYTES - 1u;
+    long_span.size = BALLERCADE_CART_BYTES + 1u;
+    REQUIRE(ballercade_load(m, BALLERCADE_PROFILE_ID, good_fw, short_span) == BALLERCADE_UNSUPPORTED_EXTENT);
+    REQUIRE(ballercade_load(m, BALLERCADE_PROFILE_ID, good_fw, long_span) == BALLERCADE_UNSUPPORTED_EXTENT);
+    long_span.data = bad_bytes; long_span.size = SIZE_MAX;
+    REQUIRE(ballercade_load(m, BALLERCADE_PROFILE_ID, long_span, good_cart) == BALLERCADE_UNSUPPORTED_EXTENT);
+
+    uint8_t *video = malloc(FRAME_BYTES + 1u);
+    uint8_t *control_video = malloc(FRAME_BYTES + 1u);
+    int16_t audio[801], control_audio[801];
+    REQUIRE(video != NULL && control_video != NULL);
+    memset(video, 0x5a, FRAME_BYTES + 1u); memset(control_video, 0, FRAME_BYTES + 1u);
+    control_video[FRAME_BYTES] = 0x7cu;
+    for (size_t i = 0; i < 801u; i++) { audio[i] = 0x1234; control_audio[i] = 0; }
+    ballercade_input neutral = make_input(0);
+    ballercade_advance_request request;
+    request_buffers(&request, &neutral, video, FRAME_BYTES - 1u, audio, 800, NULL, 0, 29803u);
+    ballercade_advance_result result = ballercade_advance(m, &request);
+    REQUIRE(result.status == BALLERCADE_INSUFFICIENT_CAPACITY);
+    REQUIRE(ballercade_total_tstates(m) == 0u);
+    REQUIRE(video[0] == 0x5au && video[FRAME_BYTES] == 0x5au && audio[0] == 0x1234);
+
+    request_buffers(&request, &neutral, video, FRAME_BYTES + 1u, audio,
+                    (size_t)expected_audio_samples(29803u) - 1u, NULL, 0, 29803u);
+    result = ballercade_advance(m, &request);
+    REQUIRE(result.status == BALLERCADE_INSUFFICIENT_CAPACITY);
+    REQUIRE(ballercade_total_tstates(m) == 0u && video[0] == 0x5au && audio[0] == 0x1234);
+
+    uint64_t expected_ticks = 0;
+    int16_t *expected_audio = calloc(800u, sizeof(*expected_audio));
+    REQUIRE(expected_audio != NULL);
+    ballercade_advance_request control_request;
+    request_buffers(&control_request, &neutral, control_video, FRAME_BYTES,
+                    expected_audio, expected_audio_samples(29803u), NULL, 0, 29803u);
+    ballercade_advance_result control_result = ballercade_advance(control, &control_request);
+    REQUIRE(control_result.status == BALLERCADE_OK);
+    expected_ticks = control_result.cumulative_tstates;
+
+    request_buffers(&request, &neutral, video, FRAME_BYTES + 1u, audio,
+                    (size_t)expected_audio_samples(29803u) + 1u, NULL, 0, 29803u);
+    result = ballercade_advance(m, &request);
+    REQUIRE(result.status == BALLERCADE_OK && result.actual_tstates == expected_ticks);
+    REQUIRE(video[FRAME_BYTES] == 0x5au && audio[result.audio_samples] == 0x1234);
+    REQUIRE(control_video[FRAME_BYTES] == 0x7cu);
+    REQUIRE(memcmp(video, control_video, FRAME_BYTES) == 0);
+    REQUIRE(memcmp(audio, expected_audio, result.audio_samples * sizeof(int16_t)) == 0);
+
+    /* First and second rational frame edges: 29802 is short, then frame at
+       29803; the next frame is 29802 T-states later at cumulative 59605. */
+    ballercade_machine *edge_machine = new_loaded_machine(f);
+    REQUIRE(edge_machine != NULL);
+    memset(video, 0x6b, FRAME_BYTES + 1u);
+    request_buffers(&request, &neutral, video, FRAME_BYTES, audio, 800, NULL, 0, 29802u);
+    result = ballercade_advance(edge_machine, &request);
+    REQUIRE(result.status == BALLERCADE_OK && !result.frame_complete &&
+            result.cumulative_tstates == 29802u && result.stop_reason == BALLERCADE_STOP_BUDGET);
+    REQUIRE(video[0] == 0x6bu && video[FRAME_BYTES - 1u] == 0x6bu);
+    request_buffers(&request, &neutral, video, FRAME_BYTES, audio, 800, NULL, 0, 2u);
+    result = ballercade_advance(edge_machine, &request);
+    REQUIRE(result.status == BALLERCADE_OK && result.frame_complete && result.requested_tstates == 2u &&
+            result.actual_tstates == 1u &&
+            result.cumulative_tstates == 29803u);
+    memset(video, 0x4d, FRAME_BYTES);
+    request_buffers(&request, &neutral, video, FRAME_BYTES, audio, 800, NULL, 0, 1u);
+    result = ballercade_advance(edge_machine, &request);
+    REQUIRE(result.status == BALLERCADE_OK && !result.frame_complete && result.cumulative_tstates == 29804u);
+    REQUIRE(video[0] == 0x4du && video[FRAME_BYTES - 1u] == 0x4du);
+    ballercade_destroy(edge_machine);
+
+    ballercade_machine *two_frame_machine = new_loaded_machine(f);
+    REQUIRE(two_frame_machine != NULL);
+    request_buffers(&request, &neutral, video, FRAME_BYTES, audio, 800, NULL, 0, 29803u);
+    REQUIRE(ballercade_advance(two_frame_machine, &request).cumulative_tstates == 29803u);
+    request_buffers(&request, &neutral, video, FRAME_BYTES, audio, 800, NULL, 0, 29803u);
+    result = ballercade_advance(two_frame_machine, &request);
+    REQUIRE(result.status == BALLERCADE_OK && result.frame_complete && result.requested_tstates == 29803u &&
+            result.actual_tstates == 29802u &&
+            result.cumulative_tstates == 59605u && result.complete_frames == 2u);
+    ballercade_destroy(two_frame_machine);
+
+    /* A zero-work call does not latch the input carried by that query. */
+    ballercade_machine *zero_probe = new_loaded_machine(f);
+    REQUIRE(zero_probe != NULL);
+    ballercade_machine *unloaded = ballercade_create();
+    REQUIRE(unloaded != NULL);
+    REQUIRE(ballercade_reset(unloaded) == BALLERCADE_UNLOADED);
+    uint8_t unloaded_value = 0;
+    REQUIRE(ballercade_inspect(unloaded, 0x4000, &unloaded_value) == BALLERCADE_UNLOADED);
+    request_buffers(&request, &neutral, video, FRAME_BYTES + 1u, audio, 800, NULL, 0, 1u);
+    REQUIRE(ballercade_advance(unloaded, &request).status == BALLERCADE_UNLOADED);
+    ballercade_destroy(unloaded);
+    ballercade_input right = make_input(BALLERCADE_PLAYER_RIGHT);
+    request_buffers(&request, &right, video, FRAME_BYTES + 1u, audio, 800, NULL, 0, 0u);
+    result = ballercade_advance(zero_probe, &request);
+    REQUIRE(result.status == BALLERCADE_OK && result.actual_tstates == 0u);
+    request_buffers(&request, &neutral, video, FRAME_BYTES + 1u, audio, 800, NULL, 0, 29803u);
+    REQUIRE(ballercade_advance(zero_probe, &request).status == BALLERCADE_OK);
+    uint8_t screen = 0xff;
+    REQUIRE(ballercade_inspect(zero_probe, 0x4002, &screen) == BALLERCADE_OK && screen == 0x00u);
+
+    ballercade_advance_request invalid = {.tstates = 29804u, .input = &neutral,
+        .rgb24 = video, .rgb24_capacity = FRAME_BYTES + 1u,
+        .mono_s16 = audio, .mono_s16_capacity = 800};
+    memset(video, 0x39, FRAME_BYTES + 1u); audio[0] = 0x3456;
+    result = ballercade_advance(zero_probe, &invalid);
+    REQUIRE(result.status == BALLERCADE_WORK_LIMIT && ballercade_total_tstates(zero_probe) == 29803u);
+    REQUIRE(video[0] == 0x39u && video[FRAME_BYTES] == 0x39u && audio[0] == 0x3456);
+    invalid.tstates = 1u; invalid.trace = NULL; invalid.trace_capacity = 1u;
+    REQUIRE(ballercade_advance(zero_probe, &invalid).status == BALLERCADE_INVALID_ARGUMENT);
+    REQUIRE(ballercade_total_tstates(zero_probe) == 29803u);
+    REQUIRE(video[0] == 0x39u && audio[0] == 0x3456);
+
+    ballercade_advance_request null_output = {.tstates = 29803u, .input = &neutral,
+        .rgb24 = NULL, .rgb24_capacity = SIZE_MAX,
+        .mono_s16 = audio, .mono_s16_capacity = SIZE_MAX};
+    REQUIRE(ballercade_advance(control, &null_output).status == BALLERCADE_INSUFFICIENT_CAPACITY);
+    REQUIRE(ballercade_total_tstates(control) == 29803u);
+
+    free(expected_audio); free(control_video); free(video);
+    ballercade_destroy(zero_probe); ballercade_destroy(control); ballercade_destroy(m);
+    return true;
+}
+
+static uint64_t expected_frame_tick(unsigned frame) {
+    return ((uint64_t)frame * UINT64_C(59605) + 1u) / 2u;
+}
+
+static bool test_determinism(const fixture *f) {
+    enum { FRAMES = 10, CHUNK_COUNT = 9 };
+    static const uint64_t chunks[CHUNK_COUNT] = {1, 113, 997, 29, 4096, 271, 17, 2048, 83};
+    ballercade_machine *whole = new_loaded_machine(f);
+    ballercade_machine *partitioned = new_loaded_machine(f);
+    REQUIRE(whole != NULL && partitioned != NULL);
+    uint8_t *whole_video = malloc(FRAME_BYTES);
+    uint8_t *split_video = malloc(FRAME_BYTES);
+    int16_t *whole_audio = calloc(9000u, sizeof(*whole_audio));
+    int16_t *split_audio = calloc(9000u, sizeof(*split_audio));
+    int16_t frame_audio_a[800], frame_audio_b[800];
+    uint8_t *whole_frames = malloc((size_t)FRAMES * FRAME_BYTES);
+    uint8_t *split_frames = malloc((size_t)FRAMES * FRAME_BYTES);
+    REQUIRE(whole_video != NULL && split_video != NULL && whole_audio != NULL && split_audio != NULL &&
+            whole_frames != NULL && split_frames != NULL);
+    size_t whole_audio_size = 0, split_audio_size = 0;
+
+    for (unsigned frame = 0; frame < FRAMES; frame++) {
+        uint8_t bits = (uint8_t)((frame % 4u) * 8u);
+        ballercade_input in = make_input(bits);
+        ballercade_advance_request request;
+        request_buffers(&request, &in, whole_video, FRAME_BYTES, frame_audio_a, 800, NULL, 0,
+                        BALLERCADE_MAX_ADVANCE_TSTATES);
+        ballercade_advance_result result = ballercade_advance(whole, &request);
+        REQUIRE(result.status == BALLERCADE_OK && result.frame_complete);
+        memcpy(whole_frames + (size_t)frame * FRAME_BYTES, whole_video, FRAME_BYTES);
+        memcpy(whole_audio + whole_audio_size, frame_audio_a, result.audio_samples * sizeof(int16_t));
+        whole_audio_size += result.audio_samples;
+
+        uint64_t target_tick = expected_frame_tick(frame + 1u);
+        while (ballercade_total_tstates(partitioned) < target_tick) {
+            uint64_t remaining = target_tick - ballercade_total_tstates(partitioned);
+            uint64_t requested = chunks[(split_audio_size + (size_t)frame) % CHUNK_COUNT];
+            if (requested > remaining) requested = remaining;
+            request_buffers(&request, &in, split_video, FRAME_BYTES, frame_audio_b, 800, NULL, 0, requested);
+            result = ballercade_advance(partitioned, &request);
+            REQUIRE(result.status == BALLERCADE_OK && result.actual_tstates == requested);
+            memcpy(split_audio + split_audio_size, frame_audio_b, result.audio_samples * sizeof(int16_t));
+            split_audio_size += result.audio_samples;
+            if (result.frame_complete) {
+                REQUIRE(ballercade_total_tstates(partitioned) == target_tick);
+                memcpy(split_frames + (size_t)frame * FRAME_BYTES, split_video, FRAME_BYTES);
+            }
+        }
+    }
+    REQUIRE(memcmp(whole_frames, split_frames, (size_t)FRAMES * FRAME_BYTES) == 0);
+    REQUIRE(whole_audio_size == split_audio_size);
+    REQUIRE(memcmp(whole_audio, split_audio, whole_audio_size * sizeof(int16_t)) == 0);
+    REQUIRE(whole_audio_size == expected_audio_samples(expected_frame_tick(FRAMES)));
+    REQUIRE(ballercade_total_tstates(whole) == expected_frame_tick(FRAMES));
+    REQUIRE(ballercade_total_tstates(partitioned) == expected_frame_tick(FRAMES));
+
+    /* Isolated instances keep their own frame phase, sound and screen memory. */
+    uint8_t whole_value = 0, split_value = 0;
+    REQUIRE(ballercade_inspect(whole, 0x4002, &whole_value) == BALLERCADE_OK);
+    REQUIRE(ballercade_inspect(partitioned, 0x4002, &split_value) == BALLERCADE_OK);
+    REQUIRE(whole_value == split_value);
+    REQUIRE(expected_frame_tick(1) == 29803u && expected_frame_tick(2) == 59605u);
+    REQUIRE(expected_frame_tick(3) == 89408u && expected_frame_tick(4) == 119210u);
+
+    free(whole_video); free(split_video); free(whole_audio); free(split_audio);
+    free(whole_frames); free(split_frames);
+    ballercade_destroy(whole); ballercade_destroy(partitioned);
+    return true;
+}
+
+int main(int argc, char **argv) {
+    const char *case_name = NULL, *boot_path = NULL, *cart_path = NULL;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--case") == 0 && i + 1 < argc) case_name = argv[++i];
+        else if (strcmp(argv[i], "--boot") == 0 && i + 1 < argc) boot_path = argv[++i];
+        else if (strcmp(argv[i], "--cart") == 0 && i + 1 < argc) cart_path = argv[++i];
+        else { fprintf(stderr, "unknown test argument\n"); return 2; }
+    }
+    if (case_name == NULL || boot_path == NULL || cart_path == NULL) {
+        fprintf(stderr, "test requires --case, --boot and --cart\n"); return 2;
+    }
+    fixture f = {0};
+    if (!load_fixture_files(&f, boot_path, cart_path)) {
+        fprintf(stderr, "could not load generated fixture images\n"); free_fixture(&f); return 2;
+    }
+    bool ok = false;
+    if (strcmp(case_name, "magic") == 0) ok = test_magic(&f);
+    else if (strcmp(case_name, "bus") == 0) ok = test_bus(&f);
+    else if (strcmp(case_name, "devices") == 0) ok = test_devices(&f);
+    else if (strcmp(case_name, "boundaries") == 0) ok = test_boundaries(&f);
+    else if (strcmp(case_name, "determinism") == 0) ok = test_determinism(&f);
+    else { fprintf(stderr, "unknown test case\n"); free_fixture(&f); return 2; }
+    free_fixture(&f);
+    if (!ok) return 1;
+    printf("%s: passed\n", case_name);
+    return 0;
+}

@@ -1,0 +1,417 @@
+#include "ballercade.h"
+
+#define CHIPS_IMPL
+#include "z80.h"
+
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum {
+    SCREEN_SIZE = 4096,
+    SCREEN_BYTES_PER_ROW = 40,
+    RASTER_FRAME_NUMERATOR = 59605,
+    SAMPLE_RATE_NUMERATOR = 384000
+};
+
+struct ballercade_machine {
+    z80_t cpu;
+    uint64_t pins;
+    uint8_t firmware[BALLERCADE_FIRMWARE_BYTES];
+    uint8_t cart[BALLERCADE_CART_BYTES];
+    uint8_t screen[SCREEN_SIZE];
+    uint8_t palette[8];
+    uint8_t io_registers[32];
+    uint8_t magic_control;
+    uint8_t horizontal_boundary;
+    ballercade_input input;
+    bool loaded;
+
+    uint8_t master_counter;
+    uint8_t tone_a_counter;
+    bool tone_a_high;
+    uint64_t frame_phase;
+    uint64_t sample_phase;
+    uint64_t total_tstates;
+    uint64_t complete_frames;
+
+    ballercade_trace_event *active_trace;
+    size_t active_trace_capacity;
+    size_t active_trace_written;
+    bool active_trace_truncated;
+    size_t active_audio_capacity;
+    size_t active_audio_written;
+    int16_t *active_audio;
+};
+
+static const uint64_t cpu_clock_hz = BALLERCADE_CPU_CLOCK_NUMERATOR;
+static const ballercade_profile_metadata profile_metadata = {
+    .id = BALLERCADE_PROFILE_ID,
+    .name = "Bally Professional Arcade stock home subset",
+    .firmware_bytes = BALLERCADE_FIRMWARE_BYTES,
+    .cart_bytes = BALLERCADE_CART_BYTES,
+    .video_width = BALLERCADE_VIDEO_WIDTH,
+    .video_height = BALLERCADE_VIDEO_HEIGHT,
+    .audio_rate = BALLERCADE_AUDIO_RATE,
+    .cpu_clock_numerator = BALLERCADE_CPU_CLOCK_NUMERATOR,
+    .cpu_clock_denominator = BALLERCADE_CPU_CLOCK_DENOMINATOR
+};
+
+static void trace_event(ballercade_machine *machine, uint64_t timestamp,
+                        uint8_t device, uint8_t kind, uint16_t address,
+                        uint16_t destination, uint8_t value, uint8_t previous) {
+    if (machine->active_trace == NULL || machine->active_trace_capacity == 0u) {
+        if (machine->active_trace_capacity == 0u) machine->active_trace_truncated = true;
+        return;
+    }
+    size_t index = machine->active_trace_written;
+    if (index >= machine->active_trace_capacity) {
+        machine->active_trace_truncated = true;
+        if (kind == BALLERCADE_TRACE_MAGIC_WRITE || kind == BALLERCADE_TRACE_FRAME) {
+            /* Preserve selected device/frame witnesses in a full bounded trace. */
+            index = machine->active_trace_capacity;
+            while (index > 0u) {
+                index--;
+                uint8_t retained_kind = machine->active_trace[index].kind;
+                if (retained_kind != BALLERCADE_TRACE_MAGIC_WRITE &&
+                    retained_kind != BALLERCADE_TRACE_FRAME) break;
+            }
+            if (index == 0u &&
+                (machine->active_trace[index].kind == BALLERCADE_TRACE_MAGIC_WRITE ||
+                 machine->active_trace[index].kind == BALLERCADE_TRACE_FRAME)) return;
+            size_t last = machine->active_trace_written - 1u;
+            if (index < last) {
+                memmove(&machine->active_trace[index], &machine->active_trace[index + 1u],
+                        (last - index) * sizeof(*machine->active_trace));
+            }
+            index = last;
+        } else {
+            return;
+        }
+    } else {
+        machine->active_trace_written++;
+    }
+    ballercade_trace_event *event = &machine->active_trace[index];
+    event->guest_tstates = timestamp;
+    event->address = address;
+    event->destination = destination;
+    event->cpu_pc = machine->cpu.pc;
+    event->device = device;
+    event->kind = kind;
+    event->value = value;
+    event->previous = previous;
+}
+
+static uint8_t read_memory(const ballercade_machine *machine, uint16_t address) {
+    if (address < 0x2000u) return machine->firmware[address];
+    if (address < 0x4000u) return machine->cart[(size_t)address - 0x2000u];
+    if (address < 0x5000u) return machine->screen[(size_t)address - 0x4000u];
+    return 0xffu;
+}
+
+static void write_memory(ballercade_machine *machine, uint16_t address,
+                         uint8_t value, uint64_t timestamp) {
+    if (address < 0x1000u) {
+        uint16_t destination = (uint16_t)(0x4000u + address);
+        uint8_t previous = machine->screen[address];
+        uint8_t transformed = value;
+        if ((machine->magic_control & 0x20u) != 0u) transformed ^= previous;
+        else if ((machine->magic_control & 0x10u) != 0u) transformed |= previous;
+        machine->screen[address] = transformed;
+        trace_event(machine, timestamp, BALLERCADE_DEVICE_MAGIC,
+                    BALLERCADE_TRACE_MAGIC_WRITE, address, destination,
+                    transformed, previous);
+        return;
+    }
+    if (address >= 0x4000u && address < 0x5000u)
+        machine->screen[(size_t)address - 0x4000u] = value;
+    /* ROM writes and expansion/unmapped writes are ignored. */
+}
+
+static uint8_t read_port(ballercade_machine *machine, uint16_t address) {
+    uint8_t port = (uint8_t)(address & 0x1fu);
+    if (port >= 0x10u && port <= 0x13u)
+        return machine->input.ports[(size_t)port - 0x10u];
+    if (port >= 0x14u && port <= 0x17u) {
+        unsigned shift = (unsigned)(port - 0x14u) * 6u;
+        return (uint8_t)((machine->input.keypad >> shift) & 0x3fu);
+    }
+    if (port >= 0x1cu && port <= 0x1fu)
+        return machine->input.rotary[(size_t)port - 0x1cu];
+    return 0xffu;
+}
+
+static void write_port(ballercade_machine *machine, uint16_t address,
+                       uint8_t value, uint64_t timestamp) {
+    uint8_t port = (uint8_t)(address & 0x1fu);
+    if (port <= 0x07u) {
+        machine->palette[port] = value;
+    } else if (port == 0x09u) {
+        machine->horizontal_boundary = (uint8_t)(value & 0x3fu);
+    } else if (port == 0x0cu) {
+        machine->magic_control = value;
+        machine->io_registers[port] = value;
+    } else if (port >= 0x10u && port <= 0x17u) {
+        machine->io_registers[port] = value;
+    }
+    trace_event(machine, timestamp, BALLERCADE_DEVICE_CPU,
+                BALLERCADE_TRACE_IO_WRITE, port, 0, value, 0);
+}
+
+static void service_bus(ballercade_machine *machine, uint64_t *pins,
+                        uint64_t timestamp) {
+    uint16_t address = Z80_GET_ADDR(*pins);
+    uint8_t value = Z80_GET_DATA(*pins);
+    if ((*pins & Z80_MREQ) != 0u) {
+        if ((*pins & Z80_RD) != 0u) {
+            value = read_memory(machine, address);
+            *pins = (*pins & ~UINT64_C(0x00ff0000)) | ((uint64_t)value << 16);
+            trace_event(machine, timestamp, BALLERCADE_DEVICE_CPU,
+                        ((*pins & Z80_M1) != 0u) ? BALLERCADE_TRACE_FETCH : BALLERCADE_TRACE_MEMORY_READ,
+                        address, 0, value, 0);
+        } else if ((*pins & Z80_WR) != 0u) {
+            write_memory(machine, address, value, timestamp);
+            trace_event(machine, timestamp, BALLERCADE_DEVICE_CPU,
+                        BALLERCADE_TRACE_MEMORY_WRITE, address, 0, value, 0);
+        }
+    } else if ((*pins & Z80_IORQ) != 0u) {
+        if ((*pins & Z80_M1) != 0u) {
+            Z80_SET_DATA(*pins, 0xffu);
+        } else if ((*pins & Z80_RD) != 0u) {
+            value = read_port(machine, address);
+            *pins = (*pins & ~UINT64_C(0x00ff0000)) | ((uint64_t)value << 16);
+            trace_event(machine, timestamp, BALLERCADE_DEVICE_CPU,
+                        BALLERCADE_TRACE_IO_READ, (uint16_t)(address & 0x1fu), 0, value, 0);
+        } else if ((*pins & Z80_WR) != 0u) {
+            write_port(machine, address, value, timestamp);
+        }
+    }
+}
+
+static void sound_clock_tstate(ballercade_machine *machine, uint64_t timestamp) {
+    uint8_t next_master = (uint8_t)(machine->master_counter + 1u);
+    if (next_master == 0u) {
+        machine->master_counter = (uint8_t)~machine->io_registers[0x10u];
+        /* This profile disables both modulation sources (registers 0x14/0x15 are zero). */
+        uint8_t next_tone = (uint8_t)(machine->tone_a_counter + 1u);
+        if (next_tone == 0u) {
+            machine->tone_a_high = !machine->tone_a_high;
+            machine->tone_a_counter = (uint8_t)~machine->io_registers[0x11u];
+            trace_event(machine, timestamp, BALLERCADE_DEVICE_AUDIO,
+                        BALLERCADE_TRACE_IO_WRITE, 0x11u, 0, machine->tone_a_high ? 1u : 0u, 0);
+        } else {
+            machine->tone_a_counter = next_tone;
+        }
+    } else {
+        machine->master_counter = next_master;
+    }
+
+    machine->sample_phase += SAMPLE_RATE_NUMERATOR;
+    if (machine->sample_phase >= cpu_clock_hz) {
+        machine->sample_phase -= cpu_clock_hz;
+        if (machine->active_audio_written < machine->active_audio_capacity &&
+            machine->active_audio != NULL) {
+            uint8_t volume = (uint8_t)(machine->io_registers[0x16u] & 0x0fu);
+            /* 0..15 volume codes projected linearly to the documented quarter-scale S16 range. */
+            int32_t sample = machine->tone_a_high ? (int32_t)volume * 546 : 0;
+            machine->active_audio[machine->active_audio_written++] = (int16_t)sample;
+        }
+    }
+}
+
+static uint8_t pixel_component(uint8_t color_register) {
+    uint16_t intensity = (uint16_t)(color_register & 0x07u);
+    return (uint8_t)((intensity * 255u + 3u) / 7u);
+}
+
+static void render_rgb24(const ballercade_machine *machine, uint8_t *rgb24) {
+    for (unsigned y = 0; y < BALLERCADE_VIDEO_HEIGHT; y++) {
+        for (unsigned x = 0; x < BALLERCADE_VIDEO_WIDTH; x++) {
+            size_t byte_index = (size_t)y * SCREEN_BYTES_PER_ROW + x / 4u;
+            unsigned shift = (3u - (x % 4u)) * 2u;
+            uint8_t pixel = (uint8_t)((machine->screen[byte_index] >> shift) & 0x03u);
+            uint8_t register_index = pixel;
+            if ((x / 4u) < machine->horizontal_boundary) register_index = (uint8_t)(register_index + 4u);
+            uint8_t component = pixel_component(machine->palette[register_index]);
+            size_t offset = ((size_t)y * BALLERCADE_VIDEO_WIDTH + x) * 3u;
+            rgb24[offset] = component;
+            rgb24[offset + 1u] = component;
+            rgb24[offset + 2u] = component;
+        }
+    }
+}
+
+const char *ballercade_status_string(ballercade_status status) {
+    switch (status) {
+        case BALLERCADE_OK: return "ok";
+        case BALLERCADE_INVALID_ARGUMENT: return "invalid argument";
+        case BALLERCADE_UNSUPPORTED_PROFILE: return "unsupported profile";
+        case BALLERCADE_UNSUPPORTED_EXTENT: return "unsupported image extent";
+        case BALLERCADE_UNLOADED: return "machine has no loaded images";
+        case BALLERCADE_INSUFFICIENT_CAPACITY: return "insufficient output or trace capacity";
+        case BALLERCADE_WORK_LIMIT: return "requested guest work exceeds the per-call limit";
+        case BALLERCADE_COUNTER_OVERFLOW: return "guest-time or frame counter overflow";
+        case BALLERCADE_ALLOCATION_FAILURE: return "allocation failed";
+        default: return "unknown status";
+    }
+}
+
+const char *ballercade_profile_id(void) {
+    return BALLERCADE_PROFILE_ID;
+}
+
+const ballercade_profile_metadata *ballercade_get_profile_metadata(void) {
+    return &profile_metadata;
+}
+
+ballercade_machine *ballercade_create(void) {
+    ballercade_machine *machine = calloc(1, sizeof(*machine));
+    if (machine == NULL) return NULL;
+    machine->input.rotary[0] = 128u;
+    machine->input.rotary[1] = 128u;
+    machine->input.rotary[2] = 128u;
+    machine->input.rotary[3] = 128u;
+    return machine;
+}
+
+void ballercade_destroy(ballercade_machine *machine) {
+    free(machine);
+}
+
+ballercade_status ballercade_load(ballercade_machine *machine,
+                                  const char *profile,
+                                  ballercade_span firmware,
+                                  ballercade_span cart) {
+    if (machine == NULL || profile == NULL) return BALLERCADE_INVALID_ARGUMENT;
+    if (strcmp(profile, BALLERCADE_PROFILE_ID) != 0) return BALLERCADE_UNSUPPORTED_PROFILE;
+    if (firmware.data == NULL || cart.data == NULL) return BALLERCADE_INVALID_ARGUMENT;
+    if (firmware.size != BALLERCADE_FIRMWARE_BYTES || cart.size != BALLERCADE_CART_BYTES)
+        return BALLERCADE_UNSUPPORTED_EXTENT;
+
+    memcpy(machine->firmware, firmware.data, BALLERCADE_FIRMWARE_BYTES);
+    memcpy(machine->cart, cart.data, BALLERCADE_CART_BYTES);
+    machine->loaded = true;
+    return ballercade_reset(machine);
+}
+
+ballercade_status ballercade_reset(ballercade_machine *machine) {
+    if (machine == NULL) return BALLERCADE_INVALID_ARGUMENT;
+    if (!machine->loaded) return BALLERCADE_UNLOADED;
+    memset(machine->screen, 0, sizeof(machine->screen));
+    memset(machine->palette, 0, sizeof(machine->palette));
+    memset(machine->io_registers, 0, sizeof(machine->io_registers));
+    machine->magic_control = 0;
+    machine->horizontal_boundary = 0;
+    memset(&machine->input, 0, sizeof(machine->input));
+    for (size_t i = 0; i < 4u; i++) machine->input.rotary[i] = 128u;
+    machine->master_counter = 0;
+    machine->tone_a_counter = 0;
+    machine->tone_a_high = false;
+    machine->frame_phase = 0;
+    machine->sample_phase = 0;
+    machine->total_tstates = 0;
+    machine->complete_frames = 0;
+    machine->pins = z80_reset(&machine->cpu);
+    return BALLERCADE_OK;
+}
+
+ballercade_advance_result ballercade_advance(ballercade_machine *machine,
+                                             const ballercade_advance_request *request) {
+    ballercade_advance_result result = {0};
+    result.status = BALLERCADE_INVALID_ARGUMENT;
+    if (machine == NULL || request == NULL) return result;
+    result.requested_tstates = request->tstates;
+    result.cumulative_tstates = machine->total_tstates;
+    result.complete_frames = machine->complete_frames;
+    if (!machine->loaded) { result.status = BALLERCADE_UNLOADED; return result; }
+    if (request->trace_capacity != 0u && request->trace == NULL) return result;
+    if (request->tstates == 0u) {
+        result.status = BALLERCADE_OK;
+        return result;
+    }
+    if (request->input == NULL) return result;
+    if (request->tstates > BALLERCADE_MAX_ADVANCE_TSTATES) {
+        result.status = BALLERCADE_WORK_LIMIT;
+        return result;
+    }
+    uint64_t frame_remaining = (uint64_t)RASTER_FRAME_NUMERATOR - machine->frame_phase;
+    uint64_t ticks_to_frame = (frame_remaining + 1u) / 2u;
+    uint64_t actual = request->tstates < ticks_to_frame ? request->tstates : ticks_to_frame;
+    bool completes_frame = actual == ticks_to_frame;
+    if (UINT64_MAX - machine->total_tstates < actual ||
+        (completes_frame && machine->complete_frames == UINT64_MAX)) {
+        result.status = BALLERCADE_COUNTER_OVERFLOW;
+        return result;
+    }
+    uint64_t sample_numerator = machine->sample_phase + actual * SAMPLE_RATE_NUMERATOR;
+    uint64_t samples_u64 = sample_numerator / cpu_clock_hz;
+    if (samples_u64 > SIZE_MAX) {
+        result.status = BALLERCADE_COUNTER_OVERFLOW;
+        return result;
+    }
+    size_t samples = (size_t)samples_u64;
+    if (completes_frame && (request->rgb24 == NULL ||
+                            request->rgb24_capacity < BALLERCADE_VIDEO_BYTES)) {
+        result.status = BALLERCADE_INSUFFICIENT_CAPACITY;
+        return result;
+    }
+    if (samples != 0u && (request->mono_s16 == NULL ||
+                          request->mono_s16_capacity < samples)) {
+        result.status = BALLERCADE_INSUFFICIENT_CAPACITY;
+        return result;
+    }
+
+    machine->input = *request->input;
+    machine->active_trace = request->trace;
+    machine->active_trace_capacity = request->trace_capacity;
+    machine->active_trace_written = 0;
+    machine->active_trace_truncated = false;
+    machine->active_audio = request->mono_s16;
+    machine->active_audio_capacity = request->mono_s16_capacity;
+    machine->active_audio_written = 0;
+
+    for (uint64_t i = 0; i < actual; i++) {
+        uint64_t timestamp = machine->total_tstates + 1u;
+        machine->pins = z80_tick(&machine->cpu, machine->pins);
+        service_bus(machine, &machine->pins, timestamp);
+        sound_clock_tstate(machine, timestamp);
+        machine->frame_phase += 2u;
+        machine->total_tstates = timestamp;
+        if (machine->frame_phase >= (uint64_t)RASTER_FRAME_NUMERATOR) {
+            machine->frame_phase -= (uint64_t)RASTER_FRAME_NUMERATOR;
+            machine->complete_frames++;
+            render_rgb24(machine, request->rgb24);
+            trace_event(machine, timestamp, BALLERCADE_DEVICE_VIDEO,
+                        BALLERCADE_TRACE_FRAME, 0, 0,
+                        (uint8_t)(machine->complete_frames & 0xffu), 0);
+        }
+    }
+
+    result.status = BALLERCADE_OK;
+    result.actual_tstates = actual;
+    result.cumulative_tstates = machine->total_tstates;
+    result.complete_frames = machine->complete_frames;
+    result.frame_complete = completes_frame;
+    result.stop_reason = completes_frame ? BALLERCADE_STOP_FRAME : BALLERCADE_STOP_BUDGET;
+    result.audio_samples = machine->active_audio_written;
+    result.trace_written = machine->active_trace_written;
+    result.trace_truncated = machine->active_trace_truncated;
+    machine->active_trace = NULL;
+    machine->active_trace_capacity = 0;
+    machine->active_audio = NULL;
+    machine->active_audio_capacity = 0;
+    return result;
+}
+
+ballercade_status ballercade_inspect(const ballercade_machine *machine,
+                                     uint16_t address,
+                                     uint8_t *value) {
+    if (machine == NULL || value == NULL) return BALLERCADE_INVALID_ARGUMENT;
+    if (!machine->loaded) return BALLERCADE_UNLOADED;
+    *value = read_memory(machine, address);
+    return BALLERCADE_OK;
+}
+
+uint64_t ballercade_total_tstates(const ballercade_machine *machine) {
+    return machine == NULL ? 0u : machine->total_tstates;
+}
