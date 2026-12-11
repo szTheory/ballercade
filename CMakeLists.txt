@@ -35,7 +35,9 @@ add_custom_target(ballercade_verify_z80 ALL
 
 add_library(ballercade_machine STATIC src/machine/machine.c)
 add_dependencies(ballercade_machine ballercade_verify_z80)
-set_target_properties(ballercade_machine PROPERTIES POSITION_INDEPENDENT_CODE ON)
+set_target_properties(ballercade_machine PROPERTIES
+  POSITION_INDEPENDENT_CODE ON
+  C_VISIBILITY_PRESET hidden)
 target_include_directories(ballercade_machine PUBLIC include)
 target_include_directories(ballercade_machine SYSTEM PRIVATE "${BALLERCADE_Z80_DIR}")
 if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")

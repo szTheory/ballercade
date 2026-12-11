@@ -125,6 +125,10 @@ static enum retro_pixel_format negotiated_pixel_format;
 } while (0)
 
 static bool resolve_api(void *module, retro_api *api) {
+    if (dlsym(module, "ballercade_create") != NULL) {
+        fputs("ASSERTION: Libretro module exports the native machine API\n", stderr);
+        return false;
+    }
     RESOLVE(api_version, "retro_api_version");
     RESOLVE(set_environment, "retro_set_environment");
     RESOLVE(set_video_refresh, "retro_set_video_refresh");
