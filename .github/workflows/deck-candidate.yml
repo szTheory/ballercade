@@ -1,0 +1,260 @@
+name: Deck candidate
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    name: Build and verify Linux x86_64 candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      REPOSITORY: ${{ github.repository }}
+      RUN_ID: ${{ github.run_id }}
+      RUN_ATTEMPT: ${{ github.run_attempt }}
+      SERVER_URL: ${{ github.server_url }}
+      ARTIFACT_NAME: ballercade-deck-candidate-${{ github.event.pull_request.head.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Check out the pull request head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.PR_HEAD_SHA }}
+          persist-credentials: false
+
+      - name: Build and stage the public candidate
+        env:
+          BUILD_DIR: ${{ runner.temp }}/ballercade-deck-build-${{ github.run_id }}-${{ github.run_attempt }}
+          STAGE_DIR: ${{ runner.temp }}/ballercade-deck-stage-${{ github.run_id }}-${{ github.run_attempt }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual_sha="$(git rev-parse HEAD)"
+          if [[ "$actual_sha" != "$PR_HEAD_SHA" ]]; then
+            echo "Checkout SHA does not match the pull request head." >&2
+            exit 1
+          fi
+          mkdir -p "$BUILD_DIR" "$STAGE_DIR/core" "$STAGE_DIR/smoke/system" "$STAGE_DIR/docs"
+          cmake -S . -B "$BUILD_DIR" \
+            -DBALLERCADE_LIBRETRO=ON \
+            -DBUILD_TESTING=ON \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$BUILD_DIR" --target ballercade_libretro_gate --parallel 2
+
+          cp "$BUILD_DIR/ballercade_libretro.so" "$STAGE_DIR/core/ballercade_libretro.so"
+          cp "$BUILD_DIR/ballercade-boot.bin" "$STAGE_DIR/smoke/system/ballercade-boot.bin"
+          cp "$BUILD_DIR/ballercade-cart.bin" "$STAGE_DIR/smoke/ballercade-cart.bin"
+          cp THIRD-PARTY-NOTICES.md "$STAGE_DIR/THIRD-PARTY-NOTICES.md"
+          cp docs/stock-home.md "$STAGE_DIR/docs/stock-home.md"
+          cp docs/libretro-harness.md "$STAGE_DIR/docs/libretro-harness.md"
+          cp docs/steam-deck-candidate.md "$STAGE_DIR/docs/steam-deck-candidate.md"
+
+          core="$STAGE_DIR/core/ballercade_libretro.so"
+          file_identity="$(file --brief -- "$core")"
+          if ! grep -Eq '^ELF 64-bit LSB shared object, x86-64,' <<<"$file_identity"; then
+            echo "Candidate is not an ELF64 x86-64 shared object: $file_identity" >&2
+            exit 1
+          fi
+          if ! readelf --file-header -- "$core" | grep -Eq 'Machine:[[:space:]]+Advanced Micro Devices X86-64'; then
+            echo "Candidate ELF machine is not x86-64." >&2
+            exit 1
+          fi
+
+          (
+            cd "$STAGE_DIR"
+            printf '%s  %s\n' \
+              '2f17e00fc083be6ac9988ed8f574d6b10e88724475d619b36e9e7cd580a61c56' \
+              'smoke/system/ballercade-boot.bin' \
+              'aae7b80e51a78cd887f9fc901d88516bcaa2459f8ebe9dcd8e7ffb2385725c79' \
+              'smoke/ballercade-cart.bin' | sha256sum --check -
+          )
+
+          "$BUILD_DIR/ballercade_libretro_tests" \
+            "$STAGE_DIR/core/ballercade_libretro.so" \
+            "$STAGE_DIR/smoke/system/ballercade-boot.bin" \
+            "$STAGE_DIR/smoke/ballercade-cart.bin"
+          "$BUILD_DIR/ballercade_libretro_tests" \
+            "$STAGE_DIR/core/ballercade_libretro.so" \
+            "$STAGE_DIR/smoke/system/ballercade-boot.bin" \
+            "$STAGE_DIR/smoke/ballercade-cart.bin" \
+            --boundaries
+
+          STAGE_DIR="$STAGE_DIR" BUILD_DIR="$BUILD_DIR" python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import platform
+          import re
+          import subprocess
+          from pathlib import Path
+
+          stage = Path(os.environ["STAGE_DIR"])
+          build = Path(os.environ["BUILD_DIR"])
+          core = stage / "core/ballercade_libretro.so"
+          files = sorted((
+              "core/ballercade_libretro.so",
+              "smoke/system/ballercade-boot.bin",
+              "smoke/ballercade-cart.bin",
+              "THIRD-PARTY-NOTICES.md",
+              "docs/stock-home.md",
+              "docs/libretro-harness.md",
+              "docs/steam-deck-candidate.md",
+              "candidate-manifest.json",
+              "SHA256SUMS",
+          ))
+          cache = {}
+          for line in (build / "CMakeCache.txt").read_text(encoding="utf-8").splitlines():
+              if line and not line.startswith(("#", "//")) and "=" in line:
+                  key, value = line.split("=", 1)
+                  cache[key] = value
+          compiler_files = sorted((build / "CMakeFiles").glob("*/CMakeCCompiler.cmake"))
+          if len(compiler_files) != 1:
+              raise SystemExit("Expected one CMake C compiler identity file.")
+          compiler_info = compiler_files[0].read_text(encoding="utf-8")
+          def compiler_value(name):
+              match = re.search(rf'^set\({re.escape(name)} "([^"]*)"\)$', compiler_info, re.MULTILINE)
+              return match.group(1) if match else ""
+          dynamic = subprocess.check_output(["readelf", "--dynamic", "--wide", str(core)], text=True)
+          versions = subprocess.check_output(["readelf", "--version-info", "--wide", str(core)], text=True)
+          header = subprocess.check_output(["readelf", "--file-header", str(core)], text=True)
+          needed = sorted(set(re.findall(r"Shared library: \[([^]]+)\]", dynamic)))
+          glibc = sorted(
+              set(re.findall(r"GLIBC_[0-9]+(?:\.[0-9]+)*", versions)),
+              key=lambda item: tuple(int(part) for part in item.removeprefix("GLIBC_").split(".")),
+          )
+          release = platform.freedesktop_os_release()
+          image_version = os.environ.get("ImageVersion")
+          if not image_version and Path("/imagegeneration/version").is_file():
+              image_version = Path("/imagegeneration/version").read_text(encoding="utf-8").strip()
+          if not image_version:
+              raise SystemExit("GitHub runner image version is unavailable.")
+          manifest = {
+              "schema_version": 1,
+              "repository": os.environ["REPOSITORY"],
+              "source_sha": os.environ["PR_HEAD_SHA"],
+              "run": {
+                  "id": int(os.environ["RUN_ID"]),
+                  "attempt": int(os.environ["RUN_ATTEMPT"]),
+                  "url": f'{os.environ["SERVER_URL"]}/{os.environ["REPOSITORY"]}/actions/runs/{os.environ["RUN_ID"]}',
+              },
+              "target": {"os": "linux", "architecture": "x86_64"},
+              "runner": {
+                  "label": "ubuntu-24.04",
+                  "architecture": os.environ.get("RUNNER_ARCH", platform.machine()),
+                  "image_os": os.environ.get("ImageOS", release["PRETTY_NAME"]),
+                  "image_version": image_version,
+              },
+              "build": {
+                  "configuration": cache.get("CMAKE_BUILD_TYPE:STRING", "Release"),
+                  "c_standard": 17,
+                  "cmake_version": subprocess.check_output(["cmake", "--version"], text=True).splitlines()[0],
+                  "compiler": {
+                      "path": cache.get("CMAKE_C_COMPILER:FILEPATH", ""),
+                      "id": compiler_value("CMAKE_C_COMPILER_ID"),
+                      "version": compiler_value("CMAKE_C_COMPILER_VERSION"),
+                  },
+                  "elf": {
+                      "file": subprocess.check_output(["file", "--brief", "--", str(core)], text=True).strip(),
+                      "machine": re.search(r"Machine:\s+(.+)", header).group(1).strip(),
+                      "needed": needed,
+                      "glibc_symbols": glibc,
+                  },
+              },
+              "fixture": {
+                  "boot": {
+                      "path": "smoke/system/ballercade-boot.bin",
+                      "size": 8192,
+                      "sha256": "2f17e00fc083be6ac9988ed8f574d6b10e88724475d619b36e9e7cd580a61c56",
+                  },
+                  "cart": {
+                      "path": "smoke/ballercade-cart.bin",
+                      "size": 8192,
+                      "sha256": "aae7b80e51a78cd887f9fc901d88516bcaa2459f8ebe9dcd8e7ffb2385725c79",
+                  },
+              },
+              "harness": [
+                  {"mode": "normal", "status": "passed", "module": "core/ballercade_libretro.so",
+                   "boot": "smoke/system/ballercade-boot.bin", "cart": "smoke/ballercade-cart.bin"},
+                  {"mode": "boundaries", "status": "passed", "module": "core/ballercade_libretro.so",
+                   "boot": "smoke/system/ballercade-boot.bin", "cart": "smoke/ballercade-cart.bin"},
+              ],
+              "core_sha256": hashlib.sha256(core.read_bytes()).hexdigest(),
+              "files": files,
+          }
+          if manifest["build"]["configuration"] != "Release":
+              raise SystemExit("CMake did not configure the Release candidate.")
+          if not manifest["build"]["compiler"]["id"] or not manifest["build"]["compiler"]["version"]:
+              raise SystemExit("CMake compiler identity is missing from the generated compiler metadata.")
+          (stage / "candidate-manifest.json").write_text(
+              json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+          )
+          PY
+
+          python3 - "$STAGE_DIR" <<'PY'
+          import hashlib
+          import sys
+          from pathlib import Path
+
+          root = Path(sys.argv[1])
+          paths = sorted(
+              path.relative_to(root).as_posix()
+              for path in root.rglob("*")
+              if path.is_file() and path.name != "SHA256SUMS"
+          )
+          lines = [
+              f'{hashlib.sha256((root / path).read_bytes()).hexdigest()}  {path}\n'
+              for path in paths
+          ]
+          (root / "SHA256SUMS").write_text("".join(lines), encoding="ascii")
+          PY
+          python3 tools/verify-deck-candidate.py "$STAGE_DIR"
+
+      - name: Upload immutable candidate
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: ${{ runner.temp }}/ballercade-deck-stage-${{ github.run_id }}-${{ github.run_attempt }}/
+          if-no-files-found: error
+          retention-days: 30
+          include-hidden-files: false
+          overwrite: false
+
+      - name: Record artifact identity
+        env:
+          STAGE_DIR: ${{ runner.temp }}/ballercade-deck-stage-${{ github.run_id }}-${{ github.run_attempt }}
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+          ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          import os
+          from pathlib import Path
+          manifest = json.loads((Path(os.environ["STAGE_DIR"]) / "candidate-manifest.json").read_text(encoding="utf-8"))
+          required = ("ARTIFACT_ID", "ARTIFACT_URL", "ARTIFACT_DIGEST")
+          missing = [key for key in required if not os.environ.get(key)]
+          if missing:
+              raise SystemExit("Artifact action omitted required outputs: " + ", ".join(missing))
+          print("# Deck candidate\n")
+          print(f'- Artifact: [{os.environ["ARTIFACT_ID"]}]({os.environ["ARTIFACT_URL"]})')
+          print(f'- Artifact URL: {os.environ["ARTIFACT_URL"]}')
+          print(f'- Service archive SHA-256: `{os.environ["ARTIFACT_DIGEST"]}`')
+          print(f'- Core SHA-256: `{manifest["core_sha256"]}`')
+          print(f'- Source SHA: `{manifest["source_sha"]}`')
+          print(f'- Run: {manifest["run"]["id"]}, attempt {manifest["run"]["attempt"]}')
+          print(f'- Provenance: `{manifest["run"]["url"]}`')
+          print("- Relative package inventory:")
+          for path in manifest["files"]:
+              print(f'  - `{path}`')
+          print("`SHA256SUMS` covers every listed file except itself.")
+          print("\nBoth staged-path ABI harness modes passed before upload. This CI result does not establish SteamOS or installed-frontend compatibility.")
+          PY
