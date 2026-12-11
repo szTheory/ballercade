@@ -151,11 +151,15 @@ static void write_port(ballercade_machine *machine, uint16_t address,
         machine->palette[port] = value;
     } else if (port == 0x09u) {
         machine->horizontal_boundary = (uint8_t)(value & 0x3fu);
+    } else if (port == 0x0bu) {
+        machine->palette[(address >> 8u) & 7u] = value;
     } else if (port == 0x0cu) {
         machine->magic_control = value;
         machine->io_registers[port] = value;
     } else if (port >= 0x10u && port <= 0x17u) {
         machine->io_registers[port] = value;
+    } else if (port == 0x18u) {
+        machine->io_registers[0x10u + ((address >> 8u) & 7u)] = value;
     }
     trace_event(machine, timestamp, BALLERCADE_DEVICE_CPU,
                 BALLERCADE_TRACE_IO_WRITE, port, 0, value, 0);

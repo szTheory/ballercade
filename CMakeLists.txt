@@ -60,7 +60,7 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(ballercade_machine_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 endif()
 
-foreach(test_name IN ITEMS magic bus devices boundaries determinism)
+foreach(test_name IN ITEMS magic bus block_io devices boundaries determinism)
   add_test(NAME "ballercade_${test_name}"
     COMMAND ballercade_machine_tests --case "${test_name}"
       --boot "${BALLERCADE_BOOT_FILE}" --cart "${BALLERCADE_CART_FILE}")

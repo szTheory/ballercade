@@ -33,6 +33,9 @@ projection is `(intensity * 255 + 3) / 7`, yielding RGB values 0, 73, 146, and
 and the eight output color-register ports; it does not define this host RGB
 conversion as an analog capture.
 
+Port `0x0b` writes the same eight color registers as the direct ports. The
+low three bits of the Z80 I/O address's high byte select the register.
+
 ## Guest time and I/O
 
 The machine advances one Z80 T-state at a time and services the returned memory
@@ -77,6 +80,11 @@ projection, not a resistor-network measurement or hardware qualification.
 Audio sampling uses an integer accumulator at 48 kHz against the
 14,318,181 Hz crystal and produces exactly
 `floor(T * 384,000 / 14,318,181)` samples after `T` CPU T-states.
+
+Port `0x18` addresses the same sound registers as ports `0x10..0x17`. The
+low three bits of the high address byte select the destination. The generated
+block I/O regression compares pixels and Tone A samples against direct writes
+with the same CPU timing.
 
 ## Native contract and limits
 

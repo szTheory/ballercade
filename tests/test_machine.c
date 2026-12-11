@@ -261,6 +261,58 @@ static bool test_bus(const fixture *f) {
     return true;
 }
 
+static bool test_block_io(const fixture *f) {
+    /* Low port for a direct write, low port for a block write, high byte, value. */
+    static const uint8_t writes[][4] = {
+        {0x07, 0x0b, 0xaf, 0x07}, /* Left palette, color 3. */
+        {0x00, 0x0b, 0xf8, 0x02}, /* Right palette, color 0. */
+        {0x10, 0x18, 0xa8, 0x1f}, /* Master divider. */
+        {0x11, 0x18, 0xa9, 0x03}, /* Tone A divider. */
+        {0x16, 0x18, 0xae, 0x0f}, /* Tone A volume. */
+        {0x17, 0x18, 0xaf, 0x00}, /* Noise volume must not mute Tone A. */
+    };
+    static const uint8_t draw[] = {
+        0x3e, 0x01, 0xd3, 0x09,       /* Select left palette for the first byte. */
+        0x3e, 0xc0, 0x32, 0x00, 0x40, /* Pixel index 3 at x=0. */
+        0x76,                         /* HALT. */
+    };
+    uint8_t video[2][FRAME_BYTES];
+    int16_t audio[2][800];
+    size_t sample_count[2];
+    ballercade_input neutral = make_input(0);
+    for (size_t route = 0; route < 2u; route++) {
+        uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+        size_t length = 0;
+        for (size_t i = 0; i < sizeof(writes) / sizeof(writes[0]); i++) {
+            const uint8_t instruction[] = {
+                0x01, writes[i][route], writes[i][2], /* LD BC, port */
+                0x3e, writes[i][3],                   /* LD A, value */
+                0xed, 0x79,                           /* OUT (C), A */
+            };
+            memcpy(cart + length, instruction, sizeof(instruction));
+            length += sizeof(instruction);
+        }
+        memcpy(cart + length, draw, sizeof(draw));
+        fixture test = {f->boot, cart};
+        ballercade_machine *machine = new_loaded_machine(&test);
+        REQUIRE(machine != NULL);
+        ballercade_advance_request request;
+        request_buffers(&request, &neutral, video[route], sizeof(video[route]),
+                        audio[route], 800, NULL, 0, BALLERCADE_MAX_ADVANCE_TSTATES);
+        ballercade_advance_result result = ballercade_advance(machine, &request);
+        ballercade_destroy(machine);
+        REQUIRE(result.status == BALLERCADE_OK && result.frame_complete);
+        sample_count[route] = result.audio_samples;
+    }
+    REQUIRE(component_at(video[0], 0, 0, 0) == 255u);
+    REQUIRE(component_at(video[0], 4, 0, 0) == 73u);
+    REQUIRE(memcmp(video[0], video[1], FRAME_BYTES) == 0);
+    REQUIRE(sample_count[0] == sample_count[1] && sample_count[0] > 250u);
+    REQUIRE(audio[0][0] == 0 && audio[0][225] == 8190);
+    REQUIRE(memcmp(audio[0], audio[1], sample_count[0] * sizeof(audio[0][0])) == 0);
+    return true;
+}
+
 static bool test_devices(const fixture *f) {
     static const uint8_t inputs[] = {0x00u, 0x08u, 0x10u, 0x18u};
     static const uint8_t expected_bytes[] = {0x00u, 0xc0u, 0x30u, 0xf0u};
@@ -581,6 +633,7 @@ int main(int argc, char **argv) {
     bool ok = false;
     if (strcmp(case_name, "magic") == 0) ok = test_magic(&f);
     else if (strcmp(case_name, "bus") == 0) ok = test_bus(&f);
+    else if (strcmp(case_name, "block_io") == 0) ok = test_block_io(&f);
     else if (strcmp(case_name, "devices") == 0) ok = test_devices(&f);
     else if (strcmp(case_name, "boundaries") == 0) ok = test_boundaries(&f);
     else if (strcmp(case_name, "determinism") == 0) ok = test_determinism(&f);
