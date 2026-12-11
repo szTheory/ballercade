@@ -147,3 +147,49 @@ if(BUILD_TESTING)
   set_tests_properties(ballercade_runner PROPERTIES LABELS ballercade TIMEOUT 10)
   add_custom_target(ballercade_native_gate DEPENDS ballercade-run ballercade_machine_tests ballercade_fixture_files)
 endif()
+
+option(BALLERCADE_LIBFUTURO_FIT
+  "Build the pinned libfuturo source control and Ballercade reference projection" OFF)
+if(BALLERCADE_LIBFUTURO_FIT)
+  include(cmake/LibfuturoFit.cmake)
+endif()
+
+option(BALLERCADE_SANITIZERS
+  "Instrument Ballercade and optional host-fit targets with ASan and UBSan" OFF)
+if(BALLERCADE_SANITIZERS)
+  if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    message(FATAL_ERROR "BALLERCADE_SANITIZERS requires Clang or GCC")
+  endif()
+
+  set(_ballercade_sanitizer_targets
+    ballercade_machine
+    ballercade_fixture_generator
+    ballercade_machine_tests
+    ballercade-run
+    ballercade_libretro
+    ballercade_libretro_tests
+    libfuturo
+    nesturbator
+    nesturbator_cpu
+    ballercade_libfuturo_tests)
+  foreach(_target IN LISTS _ballercade_sanitizer_targets)
+    if(TARGET "${_target}")
+      target_compile_options("${_target}" PRIVATE
+        -fsanitize=address,undefined -fno-omit-frame-pointer)
+    endif()
+  endforeach()
+  set(_ballercade_sanitizer_link_targets
+    ballercade_fixture_generator
+    ballercade_machine_tests
+    ballercade-run
+    ballercade_libretro
+    ballercade_libretro_tests
+    ballercade_libfuturo_tests)
+  foreach(_target IN LISTS _ballercade_sanitizer_link_targets)
+    if(TARGET "${_target}")
+      target_link_options("${_target}" PRIVATE -fsanitize=address,undefined)
+    endif()
+  endforeach()
+  unset(_ballercade_sanitizer_targets)
+  unset(_ballercade_sanitizer_link_targets)
+endif()
