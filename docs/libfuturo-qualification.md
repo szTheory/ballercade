@@ -46,7 +46,11 @@ The hosted Linux `Public history` workflow runs all four commands. The provider
 gate appends its exact identities, archive and report hashes, and relative
 install manifest to the GitHub job summary. The final summary entry names the
 checked GitHub revision and workflow run. A clean public checkout is required
-for hosted evidence.
+for hosted evidence. Download the `libfuturo-qualification` Actions artifact
+to inspect the receipt and the compressed report shared by both routes. Its
+digest in the receipt covers the decompressed report. For local retention, set
+`BALLERCADE_PROVIDER_EVIDENCE_DIR` to a new directory before running the normal
+gate.
 
 ## Pins, build identity, and installed package
 

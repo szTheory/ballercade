@@ -4,7 +4,8 @@ set -eu
 usage() {
     printf '%s\n' \
         "Usage: $0 [--sanitizers]" \
-        "Build the pinned provider; verify its source route and normal relocated SDK." >&2
+        "Build the pinned provider; verify its source route and normal relocated SDK." \
+        "Set BALLERCADE_PROVIDER_EVIDENCE_DIR to a new directory to keep the verified report and receipt." >&2
 }
 
 sanitizers=OFF
@@ -348,4 +349,9 @@ receipt="$tmp_root/receipt.md"
 cat "$receipt"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     cat "$receipt" >> "$GITHUB_STEP_SUMMARY"
+fi
+if [ -n "${BALLERCADE_PROVIDER_EVIDENCE_DIR:-}" ]; then
+    gzip -n -c "$tmp_root/moved.report" > "$tmp_root/qualification.report.gz"
+    mkdir -- "$BALLERCADE_PROVIDER_EVIDENCE_DIR"
+    cp -- "$receipt" "$tmp_root/qualification.report.gz" "$BALLERCADE_PROVIDER_EVIDENCE_DIR/"
 fi
