@@ -10,11 +10,6 @@
     fprintf(stderr, "ASSERTION: %s:%d: %s\n", __FILE__, __LINE__, #condition); \
     return false; \
 } } while (0)
-#define MAGIC_XOR_REQUIRE(condition) do { if (!(condition)) { \
-    fputs("MAGIC_XOR_ORACLE\n", stderr); \
-    fprintf(stderr, "ASSERTION: %s:%d: %s\n", __FILE__, __LINE__, #condition); \
-    return false; \
-} } while (0)
 
 enum { FRAME_BYTES = BALLERCADE_VIDEO_BYTES, TEST_TRACE_CAPACITY = 32000 };
 
@@ -122,7 +117,14 @@ static bool test_magic(const fixture *f) {
 
     uint8_t screen = 0;
     REQUIRE(ballercade_inspect(m, 0x4001, &screen) == BALLERCADE_OK);
-    MAGIC_XOR_REQUIRE(screen == (uint8_t)(0x55u ^ 0xaau));
+    const bool magic_matches = screen == (uint8_t)(0x55u ^ 0xaau);
+    if (!magic_matches) {
+        free(trace);
+        free(video);
+        ballercade_destroy(m);
+        fputs("MAGIC_XOR_ORACLE\n", stderr);
+        REQUIRE(magic_matches);
+    }
     for (unsigned x = 4; x < 8; x++) {
         REQUIRE(component_at(video, x, 0, 0) == 255u);
         REQUIRE(component_at(video, x, 0, 1) == 255u);
@@ -377,11 +379,11 @@ static bool test_boundaries(const fixture *f) {
 
     uint8_t *video = malloc(FRAME_BYTES + 1u);
     uint8_t *control_video = malloc(FRAME_BYTES + 1u);
-    int16_t audio[801], control_audio[801];
+    int16_t audio[801];
     REQUIRE(video != NULL && control_video != NULL);
     memset(video, 0x5a, FRAME_BYTES + 1u); memset(control_video, 0, FRAME_BYTES + 1u);
     control_video[FRAME_BYTES] = 0x7cu;
-    for (size_t i = 0; i < 801u; i++) { audio[i] = 0x1234; control_audio[i] = 0; }
+    for (size_t i = 0; i < 801u; i++) audio[i] = 0x1234;
     ballercade_input neutral = make_input(0);
     ballercade_advance_request request;
     request_buffers(&request, &neutral, video, FRAME_BYTES - 1u, audio, 800, NULL, 0, 29803u);
