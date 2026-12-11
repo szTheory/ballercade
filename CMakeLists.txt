@@ -71,6 +71,72 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(ballercade-run PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 endif()
 
+option(BALLERCADE_LIBRETRO "Build the Libretro module and its dynamic ABI harness" OFF)
+if(BALLERCADE_LIBRETRO)
+  if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "BALLERCADE_LIBRETRO is supported only on macOS and Linux")
+  endif()
+
+  set(BALLERCADE_LIBRETRO_COMMIT "ae22debd425c33fe355ac2e51d9a140d7e8b3fa6")
+  set(BALLERCADE_LIBRETRO_SHA256 "469b0fbe2919ca9f5372b48a94ff8af51f70ee00c364798ec70670ecf6b7f9da")
+  set(BALLERCADE_LIBRETRO_DIR "${CMAKE_CURRENT_BINARY_DIR}/_deps/libretro/include")
+  set(BALLERCADE_LIBRETRO_HEADER "${BALLERCADE_LIBRETRO_DIR}/libretro.h")
+  file(MAKE_DIRECTORY "${BALLERCADE_LIBRETRO_DIR}")
+  if(NOT EXISTS "${BALLERCADE_LIBRETRO_HEADER}")
+    file(DOWNLOAD
+      "https://raw.githubusercontent.com/libretro/libretro-common/${BALLERCADE_LIBRETRO_COMMIT}/include/libretro.h"
+      "${BALLERCADE_LIBRETRO_HEADER}"
+      EXPECTED_HASH "SHA256=${BALLERCADE_LIBRETRO_SHA256}"
+      TLS_VERIFY ON
+      STATUS BALLERCADE_LIBRETRO_DOWNLOAD_STATUS)
+    list(GET BALLERCADE_LIBRETRO_DOWNLOAD_STATUS 0 BALLERCADE_LIBRETRO_DOWNLOAD_CODE)
+    if(NOT BALLERCADE_LIBRETRO_DOWNLOAD_CODE EQUAL 0)
+      file(REMOVE "${BALLERCADE_LIBRETRO_HEADER}")
+      message(FATAL_ERROR "Could not acquire the pinned libretro.h (${BALLERCADE_LIBRETRO_DOWNLOAD_STATUS})")
+    endif()
+  endif()
+  file(SHA256 "${BALLERCADE_LIBRETRO_HEADER}" BALLERCADE_LIBRETRO_ACTUAL_SHA256)
+  if(NOT BALLERCADE_LIBRETRO_ACTUAL_SHA256 STREQUAL BALLERCADE_LIBRETRO_SHA256)
+    message(FATAL_ERROR "Pinned libretro.h hash mismatch: ${BALLERCADE_LIBRETRO_ACTUAL_SHA256}")
+  endif()
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/verify_libretro_header.cmake"
+    "file(SHA256 \"${BALLERCADE_LIBRETRO_HEADER}\" actual)\nif(NOT actual STREQUAL \"${BALLERCADE_LIBRETRO_SHA256}\")\n  message(FATAL_ERROR \"Pinned libretro.h hash mismatch: \${actual}\")\nendif()\n")
+  add_custom_target(ballercade_verify_libretro_header ALL
+    COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_BINARY_DIR}/verify_libretro_header.cmake"
+    VERBATIM)
+
+  add_library(ballercade_libretro MODULE src/host/libretro.c)
+  add_dependencies(ballercade_libretro ballercade_verify_libretro_header)
+  target_include_directories(ballercade_libretro PRIVATE include "${BALLERCADE_LIBRETRO_DIR}")
+  target_link_libraries(ballercade_libretro PRIVATE ballercade_machine)
+  set_target_properties(ballercade_libretro PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "ballercade_libretro"
+    C_VISIBILITY_PRESET hidden)
+  if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(ballercade_libretro PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+  endif()
+
+  if(BUILD_TESTING)
+    add_executable(ballercade_libretro_tests tests/test_libretro.c)
+    add_dependencies(ballercade_libretro_tests ballercade_fixture_files)
+    target_include_directories(ballercade_libretro_tests PRIVATE "${BALLERCADE_LIBRETRO_DIR}")
+    target_link_libraries(ballercade_libretro_tests PRIVATE ballercade_machine ${CMAKE_DL_LIBS})
+    if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+      target_compile_options(ballercade_libretro_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    endif()
+
+    add_test(NAME ballercade_libretro COMMAND ballercade_libretro_tests
+      "$<TARGET_FILE:ballercade_libretro>" "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}")
+    set_tests_properties(ballercade_libretro PROPERTIES LABELS ballercade TIMEOUT 10)
+    add_test(NAME ballercade_libretro_boundaries COMMAND ballercade_libretro_tests
+      "$<TARGET_FILE:ballercade_libretro>" "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}" --boundaries)
+    set_tests_properties(ballercade_libretro_boundaries PROPERTIES LABELS ballercade TIMEOUT 10)
+    add_custom_target(ballercade_libretro_gate
+      DEPENDS ballercade_libretro ballercade_libretro_tests ballercade_fixture_files)
+  endif()
+endif()
+
 if(BUILD_TESTING)
   add_test(NAME ballercade_runner
     COMMAND "${CMAKE_COMMAND}"

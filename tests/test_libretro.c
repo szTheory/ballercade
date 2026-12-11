@@ -1,0 +1,682 @@
+#define _POSIX_C_SOURCE 200809L
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE 1
+#endif
+
+#include "ballercade.h"
+#include "libretro.h"
+
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+enum {
+    PIXEL_COUNT = BALLERCADE_VIDEO_WIDTH * BALLERCADE_VIDEO_HEIGHT,
+    MAX_AUDIO_SAMPLES =
+        (BALLERCADE_MAX_ADVANCE_TSTATES * UINT64_C(384000)) /
+            BALLERCADE_CPU_CLOCK_NUMERATOR + 1u,
+    SYSTEM_PATH_CAPACITY = 4096
+};
+
+#define REQUIRE(condition) do { if (!(condition)) { \
+    fprintf(stderr, "ASSERTION: %s:%d: %s\n", __FILE__, __LINE__, #condition); \
+    return false; \
+} } while (0)
+
+#define CHECK(condition) do { if (!(condition)) { \
+    fprintf(stderr, "ASSERTION: %s:%d: %s\n", __FILE__, __LINE__, #condition); \
+    goto cleanup; \
+} } while (0)
+
+typedef unsigned (RETRO_CALLCONV *api_version_fn)(void);
+typedef void (RETRO_CALLCONV *set_environment_fn)(retro_environment_t);
+typedef void (RETRO_CALLCONV *set_video_refresh_fn)(retro_video_refresh_t);
+typedef void (RETRO_CALLCONV *set_audio_sample_fn)(retro_audio_sample_t);
+typedef void (RETRO_CALLCONV *set_audio_sample_batch_fn)(retro_audio_sample_batch_t);
+typedef void (RETRO_CALLCONV *set_input_poll_fn)(retro_input_poll_t);
+typedef void (RETRO_CALLCONV *set_input_state_fn)(retro_input_state_t);
+typedef void (RETRO_CALLCONV *init_fn)(void);
+typedef void (RETRO_CALLCONV *deinit_fn)(void);
+typedef void (RETRO_CALLCONV *get_system_info_fn)(struct retro_system_info *);
+typedef void (RETRO_CALLCONV *get_system_av_info_fn)(struct retro_system_av_info *);
+typedef void (RETRO_CALLCONV *set_controller_port_device_fn)(unsigned, unsigned);
+typedef void (RETRO_CALLCONV *reset_fn)(void);
+typedef void (RETRO_CALLCONV *run_fn)(void);
+typedef size_t (RETRO_CALLCONV *serialize_size_fn)(void);
+typedef bool (RETRO_CALLCONV *serialize_fn)(void *, size_t);
+typedef bool (RETRO_CALLCONV *unserialize_fn)(const void *, size_t);
+typedef void (RETRO_CALLCONV *cheat_reset_fn)(void);
+typedef void (RETRO_CALLCONV *cheat_set_fn)(unsigned, bool, const char *);
+typedef bool (RETRO_CALLCONV *load_game_fn)(const struct retro_game_info *);
+typedef bool (RETRO_CALLCONV *load_game_special_fn)(unsigned, const struct retro_game_info *, size_t);
+typedef void (RETRO_CALLCONV *unload_game_fn)(void);
+typedef unsigned (RETRO_CALLCONV *get_region_fn)(void);
+typedef void *(RETRO_CALLCONV *get_memory_data_fn)(unsigned);
+typedef size_t (RETRO_CALLCONV *get_memory_size_fn)(unsigned);
+
+typedef struct retro_api {
+    api_version_fn api_version;
+    set_environment_fn set_environment;
+    set_video_refresh_fn set_video_refresh;
+    set_audio_sample_fn set_audio_sample;
+    set_audio_sample_batch_fn set_audio_sample_batch;
+    set_input_poll_fn set_input_poll;
+    set_input_state_fn set_input_state;
+    init_fn init;
+    deinit_fn deinit;
+    get_system_info_fn get_system_info;
+    get_system_av_info_fn get_system_av_info;
+    set_controller_port_device_fn set_controller_port_device;
+    reset_fn reset;
+    run_fn run;
+    serialize_size_fn serialize_size;
+    serialize_fn serialize;
+    unserialize_fn unserialize;
+    cheat_reset_fn cheat_reset;
+    cheat_set_fn cheat_set;
+    load_game_fn load_game;
+    load_game_special_fn load_game_special;
+    unload_game_fn unload_game;
+    get_region_fn get_region;
+    get_memory_data_fn get_memory_data;
+    get_memory_size_fn get_memory_size;
+} retro_api;
+
+typedef struct frontend_observer {
+    bool input_right;
+    bool input_a;
+    bool polled_this_run;
+    unsigned poll_calls;
+    unsigned state_calls;
+    unsigned bad_input_order;
+    unsigned bad_input_query;
+    unsigned video_calls;
+    unsigned bad_video;
+    unsigned batch_calls;
+    unsigned scalar_calls;
+    unsigned bad_audio;
+    unsigned width;
+    unsigned height;
+    size_t pitch;
+    size_t audio_frames;
+    uint8_t video[PIXEL_COUNT * sizeof(uint32_t)];
+    int16_t stereo[MAX_AUDIO_SAMPLES * 2u];
+} frontend_observer;
+
+static frontend_observer observer;
+static const char *frontend_system_directory;
+static bool accept_pixel_format = true;
+static bool support_system_directory = true;
+static unsigned pixel_format_calls;
+static unsigned system_directory_calls;
+static enum retro_pixel_format negotiated_pixel_format;
+
+#define RESOLVE(member, symbol_name) do { \
+    void *symbol_address = dlsym(module, symbol_name); \
+    if (symbol_address == NULL) { \
+        fprintf(stderr, "ASSERTION: missing Libretro symbol %s\n", symbol_name); \
+        return false; \
+    } \
+    _Static_assert(sizeof(api->member) == sizeof(symbol_address), "POSIX function pointer size"); \
+    memcpy(&api->member, &symbol_address, sizeof(api->member)); \
+} while (0)
+
+static bool resolve_api(void *module, retro_api *api) {
+    RESOLVE(api_version, "retro_api_version");
+    RESOLVE(set_environment, "retro_set_environment");
+    RESOLVE(set_video_refresh, "retro_set_video_refresh");
+    RESOLVE(set_audio_sample, "retro_set_audio_sample");
+    RESOLVE(set_audio_sample_batch, "retro_set_audio_sample_batch");
+    RESOLVE(set_input_poll, "retro_set_input_poll");
+    RESOLVE(set_input_state, "retro_set_input_state");
+    RESOLVE(init, "retro_init");
+    RESOLVE(deinit, "retro_deinit");
+    RESOLVE(get_system_info, "retro_get_system_info");
+    RESOLVE(get_system_av_info, "retro_get_system_av_info");
+    RESOLVE(set_controller_port_device, "retro_set_controller_port_device");
+    RESOLVE(reset, "retro_reset");
+    RESOLVE(run, "retro_run");
+    RESOLVE(serialize_size, "retro_serialize_size");
+    RESOLVE(serialize, "retro_serialize");
+    RESOLVE(unserialize, "retro_unserialize");
+    RESOLVE(cheat_reset, "retro_cheat_reset");
+    RESOLVE(cheat_set, "retro_cheat_set");
+    RESOLVE(load_game, "retro_load_game");
+    RESOLVE(load_game_special, "retro_load_game_special");
+    RESOLVE(unload_game, "retro_unload_game");
+    RESOLVE(get_region, "retro_get_region");
+    RESOLVE(get_memory_data, "retro_get_memory_data");
+    RESOLVE(get_memory_size, "retro_get_memory_size");
+    return true;
+}
+
+static bool read_exact_file(const char *path, uint8_t *bytes, size_t expected_size) {
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) return false;
+    size_t length = fread(bytes, 1u, expected_size, file);
+    int extra = fgetc(file);
+    bool ok = ferror(file) == 0 && length == expected_size && extra == EOF;
+    if (fclose(file) != 0) ok = false;
+    return ok;
+}
+
+static bool write_file(const char *path, const uint8_t *bytes, size_t size) {
+    FILE *file = fopen(path, "wb");
+    if (file == NULL) return false;
+    bool ok = fwrite(bytes, 1u, size, file) == size;
+    if (fclose(file) != 0) ok = false;
+    return ok;
+}
+
+static bool make_system_directory(char directory[SYSTEM_PATH_CAPACITY],
+                                  char firmware_path[SYSTEM_PATH_CAPACITY],
+                                  const uint8_t firmware[BALLERCADE_FIRMWARE_BYTES]) {
+    memcpy(directory, "/tmp/ballercade-libretro.XXXXXX", sizeof("/tmp/ballercade-libretro.XXXXXX"));
+    if (mkdtemp(directory) == NULL) return false;
+    int written = snprintf(firmware_path, SYSTEM_PATH_CAPACITY,
+                           "%s/ballercade-boot.bin", directory);
+    if (written < 0 || (size_t)written >= SYSTEM_PATH_CAPACITY) {
+        (void)rmdir(directory);
+        return false;
+    }
+    if (write_file(firmware_path, firmware, BALLERCADE_FIRMWARE_BYTES)) return true;
+    (void)unlink(firmware_path);
+    (void)rmdir(directory);
+    return false;
+}
+
+static bool frontend_environment(unsigned command, void *data) {
+    if (command == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT) {
+        if (data == NULL) return false;
+        pixel_format_calls++;
+        negotiated_pixel_format = *(const enum retro_pixel_format *)data;
+        return accept_pixel_format;
+    }
+    if (command == RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY) {
+        if (data == NULL) return false;
+        system_directory_calls++;
+        if (!support_system_directory) return false;
+        *(const char **)data = frontend_system_directory;
+        return true;
+    }
+    return false;
+}
+
+static void frontend_video(const void *data, unsigned width, unsigned height, size_t pitch) {
+    observer.video_calls++;
+    observer.width = width;
+    observer.height = height;
+    observer.pitch = pitch;
+    if (data == NULL || width != BALLERCADE_VIDEO_WIDTH || height != BALLERCADE_VIDEO_HEIGHT ||
+        pitch != (size_t)BALLERCADE_VIDEO_WIDTH * sizeof(uint32_t)) {
+        observer.bad_video++;
+        return;
+    }
+    memcpy(observer.video, data, sizeof(observer.video));
+}
+
+static void frontend_audio_sample(int16_t left, int16_t right) {
+    observer.scalar_calls++;
+    if (observer.scalar_calls > MAX_AUDIO_SAMPLES) {
+        observer.bad_audio++;
+        return;
+    }
+    size_t offset = (observer.scalar_calls - 1u) * 2u;
+    observer.stereo[offset] = left;
+    observer.stereo[offset + 1u] = right;
+    observer.audio_frames++;
+}
+
+static size_t frontend_audio_batch(const int16_t *data, size_t frames) {
+    observer.batch_calls++;
+    if (data == NULL || frames > MAX_AUDIO_SAMPLES) {
+        observer.bad_audio++;
+        return 0u;
+    }
+    memcpy(observer.stereo, data, frames * 2u * sizeof(data[0]));
+    observer.audio_frames = frames;
+    return frames;
+}
+
+static void frontend_input_poll(void) {
+    if (observer.polled_this_run) observer.bad_input_order++;
+    observer.polled_this_run = true;
+    observer.poll_calls++;
+}
+
+static int16_t frontend_input_state(unsigned port, unsigned device,
+                                    unsigned index, unsigned id) {
+    observer.state_calls++;
+    if (!observer.polled_this_run) observer.bad_input_order++;
+    if (port != 0u || device != RETRO_DEVICE_JOYPAD || index != 0u ||
+        (id != RETRO_DEVICE_ID_JOYPAD_RIGHT && id != RETRO_DEVICE_ID_JOYPAD_A)) {
+        observer.bad_input_query++;
+        return 0;
+    }
+    if (id == RETRO_DEVICE_ID_JOYPAD_RIGHT) return observer.input_right ? 1 : 0;
+    return observer.input_a ? 1 : 0;
+}
+
+static ballercade_input make_input(bool right, bool trigger) {
+    ballercade_input input = {{0u, 0u, 0u, 0u}, {128u, 128u, 128u, 128u}, 0u};
+    if (right) input.ports[0] = (uint8_t)(input.ports[0] | BALLERCADE_PLAYER_RIGHT);
+    if (trigger) input.ports[0] = (uint8_t)(input.ports[0] | BALLERCADE_PLAYER_TRIGGER);
+    return input;
+}
+
+static bool advance_native_frame(ballercade_machine *machine,
+                                 const ballercade_input *input,
+                                 uint8_t rgb24[BALLERCADE_VIDEO_BYTES],
+                                 int16_t mono[MAX_AUDIO_SAMPLES],
+                                 size_t *audio_samples) {
+    ballercade_advance_request request = {
+        .tstates = BALLERCADE_MAX_ADVANCE_TSTATES,
+        .input = input,
+        .rgb24 = rgb24,
+        .rgb24_capacity = BALLERCADE_VIDEO_BYTES,
+        .mono_s16 = mono,
+        .mono_s16_capacity = MAX_AUDIO_SAMPLES,
+        .trace = NULL,
+        .trace_capacity = 0u
+    };
+    ballercade_advance_result result = ballercade_advance(machine, &request);
+    if (result.status != BALLERCADE_OK || !result.frame_complete) return false;
+    *audio_samples = result.audio_samples;
+    return true;
+}
+
+static uint32_t expected_xrgb8888(const uint8_t *rgb24, size_t pixel) {
+    size_t offset = pixel * 3u;
+    return ((uint32_t)rgb24[offset] << 16u) |
+           ((uint32_t)rgb24[offset + 1u] << 8u) |
+           (uint32_t)rgb24[offset + 2u];
+}
+
+static uint32_t observed_pixel(unsigned x, unsigned y) {
+    uint32_t pixel = 0u;
+    size_t offset = ((size_t)y * BALLERCADE_VIDEO_WIDTH + x) * sizeof(pixel);
+    memcpy(&pixel, observer.video + offset, sizeof(pixel));
+    return pixel;
+}
+
+static bool run_and_compare_frame(const retro_api *api, ballercade_machine *baseline,
+                                  bool frontend_right, bool frontend_trigger,
+                                  bool native_right, bool native_trigger,
+                                  bool expect_input_queries, bool scalar_audio,
+                                  uint32_t *witness_pixel) {
+    uint8_t rgb24[BALLERCADE_VIDEO_BYTES];
+    int16_t mono[MAX_AUDIO_SAMPLES];
+    size_t expected_samples = 0u;
+    ballercade_input input = make_input(native_right, native_trigger);
+    REQUIRE(advance_native_frame(baseline, &input, rgb24, mono, &expected_samples));
+
+    memset(&observer, 0, sizeof(observer));
+    observer.input_right = frontend_right;
+    observer.input_a = frontend_trigger;
+    api->run();
+
+    REQUIRE(observer.poll_calls == 1u);
+    REQUIRE(observer.state_calls == (expect_input_queries ? 2u : 0u));
+    REQUIRE(observer.bad_input_order == 0u);
+    REQUIRE(observer.bad_input_query == 0u);
+    REQUIRE(observer.video_calls == 1u && observer.bad_video == 0u);
+    if (scalar_audio) {
+        REQUIRE(observer.batch_calls == 0u && observer.scalar_calls == expected_samples);
+    } else {
+        REQUIRE(observer.batch_calls == 1u && observer.scalar_calls == 0u);
+    }
+    REQUIRE(observer.bad_audio == 0u && observer.audio_frames == expected_samples);
+
+    for (size_t i = 0u; i < PIXEL_COUNT; i++) {
+        uint32_t actual = 0u;
+        memcpy(&actual, observer.video + i * sizeof(actual), sizeof(actual));
+        REQUIRE(actual == expected_xrgb8888(rgb24, i));
+    }
+    for (size_t i = 0u; i < expected_samples; i++) {
+        REQUIRE(observer.stereo[i * 2u] == mono[i]);
+        REQUIRE(observer.stereo[i * 2u + 1u] == mono[i]);
+    }
+    *witness_pixel = observed_pixel(8u, 0u);
+    return true;
+}
+
+static bool no_frontend_delivery(void) {
+    return observer.poll_calls == 0u && observer.state_calls == 0u &&
+           observer.video_calls == 0u && observer.batch_calls == 0u &&
+           observer.scalar_calls == 0u;
+}
+
+static bool refused_load_is_quiet(const retro_api *api,
+                                  const struct retro_game_info *game) {
+    memset(&observer, 0, sizeof(observer));
+    REQUIRE(!api->load_game(game));
+    REQUIRE(no_frontend_delivery());
+    return true;
+}
+
+typedef struct captured_frame {
+    uint8_t video[PIXEL_COUNT * sizeof(uint32_t)];
+    int16_t stereo[MAX_AUDIO_SAMPLES * 2u];
+    size_t audio_frames;
+} captured_frame;
+
+static void save_captured_frame(captured_frame *saved) {
+    memcpy(saved->video, observer.video, sizeof(saved->video));
+    memcpy(saved->stereo, observer.stereo, sizeof(saved->stereo));
+    saved->audio_frames = observer.audio_frames;
+}
+
+static bool captured_frame_matches(const captured_frame *expected) {
+    return observer.audio_frames == expected->audio_frames &&
+           memcmp(observer.video, expected->video, sizeof(expected->video)) == 0 &&
+           memcmp(observer.stereo, expected->stereo,
+                  expected->audio_frames * 2u * sizeof(expected->stereo[0])) == 0;
+}
+
+static bool write_sized_firmware(const char *path,
+                                 const uint8_t *firmware,
+                                 size_t size) {
+    return write_file(path, firmware, size);
+}
+
+static bool test_boundaries(const char *module_path,
+                            const char *boot_path,
+                            const char *cart_path) {
+    uint8_t firmware[BALLERCADE_FIRMWARE_BYTES];
+    uint8_t oversized_firmware[BALLERCADE_FIRMWARE_BYTES + 1u];
+    uint8_t cart[BALLERCADE_CART_BYTES];
+    uint8_t oversized_cart[BALLERCADE_CART_BYTES + 1u];
+    char system_directory[SYSTEM_PATH_CAPACITY] = {0};
+    char firmware_path[SYSTEM_PATH_CAPACITY] = {0};
+    frontend_system_directory = NULL;
+    pixel_format_calls = 0u;
+    system_directory_calls = 0u;
+    accept_pixel_format = true;
+    support_system_directory = true;
+    bool directory_created = false;
+    bool initialized = false;
+    bool loaded = false;
+    bool success = false;
+    void *module = NULL;
+    ballercade_machine *baseline = NULL;
+    retro_api api = {0};
+    captured_frame initial_frame;
+
+    CHECK(read_exact_file(boot_path, firmware, sizeof(firmware)));
+    CHECK(read_exact_file(cart_path, cart, sizeof(cart)));
+    memcpy(oversized_firmware, firmware, sizeof(firmware));
+    oversized_firmware[BALLERCADE_FIRMWARE_BYTES] = 0xa5u;
+    memcpy(oversized_cart, cart, sizeof(cart));
+    oversized_cart[BALLERCADE_CART_BYTES] = 0x5au;
+    CHECK(make_system_directory(system_directory, firmware_path, firmware));
+    directory_created = true;
+    frontend_system_directory = system_directory;
+
+    module = dlopen(module_path, RTLD_NOW | RTLD_LOCAL);
+    CHECK(module != NULL);
+    CHECK(resolve_api(module, &api));
+    CHECK(api.api_version() == RETRO_API_VERSION);
+    api.set_environment(frontend_environment);
+    api.set_video_refresh(frontend_video);
+    api.set_audio_sample(frontend_audio_sample);
+    api.set_audio_sample_batch(frontend_audio_batch);
+    api.set_input_poll(frontend_input_poll);
+    api.set_input_state(frontend_input_state);
+    api.init();
+    initialized = true;
+
+    struct retro_game_info game = {
+        .path = NULL,
+        .data = cart,
+        .size = sizeof(cart),
+        .meta = NULL
+    };
+    struct retro_game_info null_cart = {
+        .path = NULL,
+        .data = NULL,
+        .size = sizeof(cart),
+        .meta = NULL
+    };
+    struct retro_game_info short_cart = {
+        .path = NULL,
+        .data = cart,
+        .size = sizeof(cart) - 1u,
+        .meta = NULL
+    };
+    struct retro_game_info long_cart = {
+        .path = NULL,
+        .data = oversized_cart,
+        .size = sizeof(oversized_cart),
+        .meta = NULL
+    };
+    CHECK(api.load_game(&game));
+    loaded = true;
+    CHECK(pixel_format_calls == 1u && system_directory_calls == 1u);
+
+    baseline = ballercade_create();
+    CHECK(baseline != NULL);
+    ballercade_span firmware_span = {firmware, sizeof(firmware)};
+    ballercade_span cart_span = {cart, sizeof(cart)};
+    CHECK(ballercade_load(baseline, BALLERCADE_PROFILE_ID,
+                          firmware_span, cart_span) == BALLERCADE_OK);
+
+    CHECK(refused_load_is_quiet(&api, NULL));
+    CHECK(refused_load_is_quiet(&api, &null_cart));
+    CHECK(refused_load_is_quiet(&api, &short_cart));
+    CHECK(refused_load_is_quiet(&api, &long_cart));
+
+    CHECK(unlink(firmware_path) == 0);
+    CHECK(refused_load_is_quiet(&api, &game));
+    CHECK(write_sized_firmware(firmware_path, firmware, sizeof(firmware) - 1u));
+    CHECK(refused_load_is_quiet(&api, &game));
+    CHECK(write_sized_firmware(firmware_path, oversized_firmware,
+                               sizeof(oversized_firmware)));
+    CHECK(refused_load_is_quiet(&api, &game));
+    CHECK(write_sized_firmware(firmware_path, firmware, sizeof(firmware)));
+
+    support_system_directory = false;
+    CHECK(refused_load_is_quiet(&api, &game));
+    support_system_directory = true;
+    frontend_system_directory = NULL;
+    CHECK(refused_load_is_quiet(&api, &game));
+    frontend_system_directory = system_directory;
+
+    api.set_environment(NULL);
+    CHECK(refused_load_is_quiet(&api, &game));
+    api.set_environment(frontend_environment);
+
+    accept_pixel_format = false;
+    CHECK(refused_load_is_quiet(&api, &game));
+    CHECK(negotiated_pixel_format == RETRO_PIXEL_FORMAT_XRGB8888);
+    accept_pixel_format = true;
+
+    uint32_t witness = UINT32_MAX;
+    CHECK(run_and_compare_frame(&api, baseline, false, false, false, false,
+                                true, false, &witness));
+    CHECK(witness == 0u);
+    save_captured_frame(&initial_frame);
+    CHECK(api.serialize_size() == 0u);
+    CHECK(!api.serialize(NULL, 0u));
+    CHECK(!api.unserialize(NULL, 0u));
+    CHECK(!api.load_game_special(0u, &game, 1u));
+    CHECK(api.get_region() == RETRO_REGION_NTSC);
+    CHECK(api.get_memory_data(RETRO_MEMORY_SYSTEM_RAM) == NULL);
+    CHECK(api.get_memory_size(RETRO_MEMORY_SYSTEM_RAM) == 0u);
+
+    witness = UINT32_MAX;
+    CHECK(run_and_compare_frame(&api, baseline, true, true, true, true,
+                                true, false, &witness));
+    CHECK(witness == UINT32_C(0x00ffffff));
+
+    api.reset();
+    CHECK(ballercade_reset(baseline) == BALLERCADE_OK);
+    witness = UINT32_MAX;
+    CHECK(run_and_compare_frame(&api, baseline, false, false, false, false,
+                                true, false, &witness));
+    CHECK(captured_frame_matches(&initial_frame));
+
+    api.set_controller_port_device(0u, RETRO_DEVICE_NONE);
+    witness = UINT32_MAX;
+    CHECK(run_and_compare_frame(&api, baseline, true, true, false, false,
+                                false, false, &witness));
+    CHECK(witness == 0u);
+    api.set_controller_port_device(0u, RETRO_DEVICE_JOYPAD);
+
+    api.set_audio_sample_batch(NULL);
+    api.reset();
+    CHECK(ballercade_reset(baseline) == BALLERCADE_OK);
+    witness = UINT32_MAX;
+    CHECK(run_and_compare_frame(&api, baseline, false, false, false, false,
+                                true, true, &witness));
+    CHECK(captured_frame_matches(&initial_frame));
+    api.set_audio_sample_batch(frontend_audio_batch);
+
+    api.unload_game();
+    loaded = false;
+    memset(&observer, 0, sizeof(observer));
+    api.run();
+    CHECK(no_frontend_delivery());
+    CHECK(api.load_game(&game));
+    loaded = true;
+    CHECK(ballercade_reset(baseline) == BALLERCADE_OK);
+    witness = UINT32_MAX;
+    CHECK(run_and_compare_frame(&api, baseline, false, false, false, false,
+                                true, false, &witness));
+    CHECK(captured_frame_matches(&initial_frame));
+    witness = UINT32_MAX;
+    CHECK(run_and_compare_frame(&api, baseline, true, true, true, true,
+                                true, false, &witness));
+    CHECK(witness == UINT32_C(0x00ffffff));
+
+    success = true;
+
+cleanup:
+    if (loaded && api.unload_game != NULL) api.unload_game();
+    if (initialized && api.deinit != NULL) api.deinit();
+    if (baseline != NULL) ballercade_destroy(baseline);
+    frontend_system_directory = NULL;
+    if (module != NULL) (void)dlclose(module);
+    if (directory_created) {
+        (void)unlink(firmware_path);
+        (void)rmdir(system_directory);
+    }
+    if (success) puts("Libretro lifecycle and refusal boundaries passed.");
+    return success;
+}
+
+static bool test_success(const char *module_path,
+                         const char *boot_path,
+                         const char *cart_path) {
+    uint8_t firmware[BALLERCADE_FIRMWARE_BYTES];
+    uint8_t cart[BALLERCADE_CART_BYTES];
+    char system_directory[SYSTEM_PATH_CAPACITY] = {0};
+    char firmware_path[SYSTEM_PATH_CAPACITY] = {0};
+    frontend_system_directory = NULL;
+    pixel_format_calls = 0u;
+    system_directory_calls = 0u;
+    accept_pixel_format = true;
+    support_system_directory = true;
+    bool directory_created = false;
+    bool initialized = false;
+    bool loaded = false;
+    bool success = false;
+    void *module = NULL;
+    ballercade_machine *baseline = NULL;
+    retro_api api = {0};
+
+    CHECK(read_exact_file(boot_path, firmware, sizeof(firmware)));
+    CHECK(read_exact_file(cart_path, cart, sizeof(cart)));
+    CHECK(make_system_directory(system_directory, firmware_path, firmware));
+    directory_created = true;
+    frontend_system_directory = system_directory;
+
+    module = dlopen(module_path, RTLD_NOW | RTLD_LOCAL);
+    CHECK(module != NULL);
+    CHECK(resolve_api(module, &api));
+    CHECK(api.api_version() == RETRO_API_VERSION);
+
+    api.set_environment(frontend_environment);
+    api.set_video_refresh(frontend_video);
+    api.set_audio_sample(frontend_audio_sample);
+    api.set_audio_sample_batch(frontend_audio_batch);
+    api.set_input_poll(frontend_input_poll);
+    api.set_input_state(frontend_input_state);
+
+    struct retro_system_info system_info = {0};
+    api.get_system_info(&system_info);
+    CHECK(system_info.library_name != NULL && strcmp(system_info.library_name, "Ballercade") == 0);
+    CHECK(system_info.library_version != NULL && strcmp(system_info.library_version, "0.1.0") == 0);
+    CHECK(system_info.valid_extensions != NULL && strcmp(system_info.valid_extensions, "bin") == 0);
+    CHECK(!system_info.need_fullpath && !system_info.block_extract);
+
+    api.init();
+    initialized = true;
+    struct retro_game_info game = {
+        .path = NULL,
+        .data = cart,
+        .size = sizeof(cart),
+        .meta = NULL
+    };
+    CHECK(api.load_game(&game));
+    loaded = true;
+    CHECK(pixel_format_calls == 1u);
+    CHECK(negotiated_pixel_format == RETRO_PIXEL_FORMAT_XRGB8888);
+    CHECK(system_directory_calls == 1u);
+
+    struct retro_system_av_info av_info = {0};
+    api.get_system_av_info(&av_info);
+    double expected_fps = ((double)BALLERCADE_CPU_CLOCK_NUMERATOR * 2.0) /
+                          ((double)BALLERCADE_CPU_CLOCK_DENOMINATOR * 59605.0);
+    CHECK(av_info.geometry.base_width == BALLERCADE_VIDEO_WIDTH);
+    CHECK(av_info.geometry.base_height == BALLERCADE_VIDEO_HEIGHT);
+    CHECK(av_info.geometry.max_width == BALLERCADE_VIDEO_WIDTH);
+    CHECK(av_info.geometry.max_height == BALLERCADE_VIDEO_HEIGHT);
+    CHECK(av_info.geometry.aspect_ratio ==
+          (float)BALLERCADE_VIDEO_WIDTH / (float)BALLERCADE_VIDEO_HEIGHT);
+    CHECK(av_info.timing.fps == expected_fps);
+    CHECK(av_info.timing.sample_rate == BALLERCADE_AUDIO_RATE);
+
+    baseline = ballercade_create();
+    CHECK(baseline != NULL);
+    ballercade_span firmware_span = {firmware, sizeof(firmware)};
+    ballercade_span cart_span = {cart, sizeof(cart)};
+    CHECK(ballercade_load(baseline, BALLERCADE_PROFILE_ID,
+                          firmware_span, cart_span) == BALLERCADE_OK);
+
+    uint32_t neutral_witness = UINT32_MAX;
+    uint32_t active_witness = UINT32_MAX;
+    CHECK(run_and_compare_frame(&api, baseline, false, false, false, false,
+                                true, false, &neutral_witness));
+    CHECK(neutral_witness == 0u);
+    CHECK(run_and_compare_frame(&api, baseline, true, true, true, true,
+                                true, false, &active_witness));
+    CHECK(active_witness == UINT32_C(0x00ffffff));
+    CHECK(active_witness != neutral_witness);
+    success = true;
+
+cleanup:
+    if (loaded && api.unload_game != NULL) api.unload_game();
+    if (initialized && api.deinit != NULL) api.deinit();
+    if (baseline != NULL) ballercade_destroy(baseline);
+    frontend_system_directory = NULL;
+    if (module != NULL) (void)dlclose(module);
+    if (directory_created) {
+        (void)unlink(firmware_path);
+        (void)rmdir(system_directory);
+    }
+    if (success) puts("Libretro ABI callbacks match the native synthetic baseline.");
+    return success;
+}
+
+int main(int argc, char **argv) {
+    bool boundaries = argc == 5 && strcmp(argv[4], "--boundaries") == 0;
+    if ((!boundaries && argc != 4) || (boundaries && argc != 5)) {
+        fputs("usage: ballercade_libretro_tests MODULE BOOT CART [--boundaries]\n", stderr);
+        return 2;
+    }
+    if (boundaries) return test_boundaries(argv[1], argv[2], argv[3]) ? 0 : 1;
+    return test_success(argv[1], argv[2], argv[3]) ? 0 : 1;
+}
