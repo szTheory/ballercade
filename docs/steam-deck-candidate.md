@@ -210,11 +210,13 @@ replace a shared core or weaken sandbox permissions globally. The wrapper's
 Flatpak branch adds only temporary access to its candidate directory and the
 selected ROM directory for that launch.
 
-In ES-DE, select `Ballercade Candidate` and the same smoke cart, then the same
-authorized owner cart used in the direct route. Quit and relaunch the owner
-cart through ES-DE once. Record whether failure occurred before the core
-loaded, before the first frame, at the first control/audio response or during
-sustained play.
+In ES-DE, select `Ballercade Candidate` and run the smoke cart with the
+bundled smoke firmware. If you already ran the direct owner test, first copy
+the bundled firmware back to `$root/system/ballercade-boot.bin`. Then copy the
+authorized firmware into that location again and select the same owner cart
+used in direct RetroArch. Quit and relaunch the owner cart through ES-DE
+once. Record whether failure occurred before the core loaded, before the
+first frame, at the first control/audio response or during sustained play.
 
 ## Record the owner result locally
 
