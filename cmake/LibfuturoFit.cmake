@@ -196,6 +196,11 @@ if(BALLERCADE_LIBFUTURO_PROVIDER)
     execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${overlay_path}" diff --binary HEAD
       RESULT_VARIABLE _diff_result OUTPUT_VARIABLE _actual_patch
       ERROR_VARIABLE _diff_error)
+    # The checked-in patch omits Git's one-space blank context lines. Keep the
+    # byte-checked patch digest above, but compare both representations with
+    # only those blank context lines normalized.
+    string(REPLACE "\n \n" "\n\n" _stored_patch_text "${_stored_patch_text}")
+    string(REPLACE "\n \n" "\n\n" _actual_patch "${_actual_patch}")
     if(NOT _diff_result EQUAL 0 OR NOT _actual_patch STREQUAL _stored_patch_text)
       message(FATAL_ERROR "Ballercade provider overlay tracked files drifted: ${_diff_error}")
     endif()

@@ -162,6 +162,12 @@ if(BALLERCADE_LIBFUTURO_FIT OR BALLERCADE_LIBFUTURO_PROVIDER)
   include(cmake/LibfuturoFit.cmake)
 endif()
 
+if(BALLERCADE_LIBFUTURO_PROVIDER)
+  include(GNUInstallDirs)
+  install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/THIRD-PARTY-NOTICES.md"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/ballercade")
+endif()
+
 option(BALLERCADE_SANITIZERS
   "Instrument Ballercade and optional host-fit targets with ASan and UBSan" OFF)
 if(BALLERCADE_SANITIZERS)

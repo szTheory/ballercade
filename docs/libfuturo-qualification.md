@@ -1,0 +1,219 @@
+# Experimental LibFuturo provider qualification
+
+This document describes Ballercade's experimental `ballercade-astrocade-home-v1`
+provider built into the pinned LibFuturo v0.1.0 source tree. The qualification
+uses generated firmware and cartridge fixtures. It does not qualify owner
+content, an installed frontend, a stable SDK distribution, or a release
+artifact. The staged SDK is disposable test evidence and is never published.
+
+## Reproduce the checks
+
+Requirements are CMake 3.25 or newer, a C17 compiler, Git, an archiver, a make
+tool for the selected CMake generator, and network access to the exact public
+source pins and the hash-checked `z80.h` download. The sanitizer command requires
+Clang or GCC with ASan and UBSan support.
+
+```sh
+sh tools/test-libfuturo-provider.sh
+sh tools/test-libfuturo-provider.sh --sanitizers
+```
+
+The default command configures and tests the provider from source, installs a
+normal Release SDK under a unique path containing a space, moves that complete
+prefix, removes the producer build and provider overlay, then builds and runs a
+new LF-only consumer against the moved package. The consumer uses the same
+`tests/libfuturo_provider_consumer.c` scenario and generated fixtures as the
+source route. It compares the complete source and moved reports byte-for-byte.
+The sanitizer command runs that source scenario with ASan and UBSan; it does not
+install a sanitizer-instrumented SDK. The moved gate always exercises the
+normal installable archive.
+
+The separate Phase 1 control remains available through the existing public
+gates:
+
+```sh
+sh tools/test-public.sh
+sh tools/test-public.sh --sanitizers
+```
+
+Those commands build the unpatched LibFuturo source control and Ballercade's
+reference projection with `BALLERCADE_LIBFUTURO_PROVIDER=OFF`. The provider and
+fit options are both off by default and cannot be enabled together. No upstream
+suite is invoked; the gates build only the selected Ballercade targets and
+focused CTests.
+
+The hosted Linux `Public history` workflow runs all four commands. The provider
+gate appends its exact identities, archive and report hashes, and relative
+install manifest to the GitHub job summary. The final summary entry names the
+checked GitHub revision and workflow run. A clean public checkout is required
+for hosted evidence.
+
+## Pins, build identity, and installed package
+
+The source build verifies the public origin and full commit before it applies
+the provider patch to a disposable SDK checkout:
+
+| Input | Identity |
+| --- | --- |
+| LibFuturo | `https://github.com/szTheory/libfuturo.git`, `784e6295262390b7d3d45006604e3fbb9a09c95a` |
+| Nesturbator | `https://github.com/szTheory/nesturbator.git`, `2338608ab184f040620a30d17756f5e06a42d4e3` |
+| chips `z80.h` | `https://github.com/floooh/chips`, commit `7ef8776f637a6424ac615da64de6b968b06de791`, SHA-256 `6ca70ffd91b1bdbaf00f7a41e7092b326145fd1c95dcdd7bb01183370de734f3` |
+
+The provider patch and the copied adapter, machine, private machine header,
+public header, and Z80 header are hashed inputs to the run. The overlay check
+requires those exact input bytes, the expected SDK revision and origin, and no
+other tracked or untracked changes. The patch is applied only inside the
+task-owned build tree; no upstream source or repository is modified.
+
+The test configures the normal SDK with `CMAKE_INSTALL_LIBDIR=lib` and
+`CMAKE_INSTALL_DATADIR=share`. Its explicit package directory is
+`<moved-prefix>/lib/cmake/libfuturo`. CMake runs:
+
+```cmake
+find_package(libfuturo 0.1.0 EXACT CONFIG REQUIRED NO_DEFAULT_PATH
+  PATHS "${LF_PACKAGE_CONFIG_DIR}")
+```
+
+User and system package registries and inherited package, root, sysroot, and
+toolchain hints are disabled for the consumer. The test first configures against
+a nonexistent candidate and requires CMake's diagnostic to name the missing
+`libfuturoConfig.cmake`. It then configures from the moved path with a fresh
+cache. Both `libfuturo::libfuturo` and the colocated
+`nesturbator::nesturbator` must be imported static libraries. The selected
+archive configurations and exported include directories must resolve to real
+paths beneath the moved prefix. Installed CMake files and the verbose consumer
+build must not refer to the original install, producer build, or Ballercade
+checkout.
+
+The upstream install includes its LibFuturo and Nesturbator licenses and
+notices. The staged provider also installs
+`share/licenses/ballercade/THIRD-PARTY-NOTICES.md`, which covers the Z80 header
+compiled into the archive. The sorted relative-path manifest hashes every
+installed file before and after the move. Matching manifests prove the staged
+package bytes survived relocation; the two archive hashes identify the exact
+LibFuturo and Nesturbator archives used by the moved consumer.
+
+On Darwin, CMake's generated install script runs `ranlib` on the installed
+LibFuturo archive. When that changes archive index bytes, the gate requires the
+source and installed archives to have the same ordered member list, no
+duplicate member names, and identical bytes for every member. The installed
+archive still must remain unchanged across the move. On other platforms the
+source and installed LibFuturo archive files must compare byte-for-byte.
+
+The receipt records the full Ballercade Git revision and clean/dirty state,
+LibFuturo and Nesturbator commits, provider patch and source-input hashes, Z80
+hash, generated fixture hashes, compiler, CMake, generator, platform and
+configuration, runtime profile identity, API and behavior revisions,
+`LF_BUILD_ID`, archive hashes, canonical report hash, and relative install
+manifest. It contains no local source path or owner data. The build ID comes
+from the SDK built for that run; use the receipt for the checked revision
+rather than copying an ID from another build.
+
+## Qualified profile contract
+
+The source and moved consumers query the real SDK and report this experimental
+profile:
+
+| Field | Value |
+| --- | --- |
+| Profile / effective configuration | `ballercade-astrocade-home-v1` / `ballercade-home-default` |
+| Core | `ballercade` |
+| API / behavior revision | `1` / `1` |
+| Input mask and sample point | Bits 0–1, sampled at the start of a positive advance |
+| Work | One complete frame per positive call; at most eight frames per loaded session; zero overshoot |
+| Time | `LF_TIME_FRAME`, `14318181/238420` frames per second; generic core ticks are invalid and zero |
+| Video | RGB24, 160 × 102, minimum stride 480 bytes |
+| Audio | Native interleaved mono S16 at 48,000/1 Hz; at most 800 scalar samples per call |
+| Media | Persistent media extent 0 bytes; maximum load envelope 16,404 bytes |
+
+Input bit 0 maps to the native Right switch and bit 1 maps to Trigger on port 0.
+Other button bits are invalid. The adapter samples the pending buttons at the
+start of each positive advance. Zero work does not latch input. The four rotary
+values use the machine's neutral midpoint of 128; keypad and other port input
+are not exposed through this profile.
+
+Each successful positive call completes exactly one raster frame. The first
+frame takes 29,803 Z80 T-states and later frame intervals take 29,802. Since the
+SDK has no generic Z80 tick unit and those frame intervals differ, the profile
+reports completed frames as work and leaves generic core-tick fields invalid.
+The video extent is `(height - 1) * stride + 480`; only 480 pixel bytes per row
+are written, so any caller-provided row padding remains untouched. Audio
+production follows the machine's rational 48 kHz sample accumulator and varies
+with the frame's T-state interval.
+
+### BCF1 load envelope and borrowed data
+
+`lf_load` accepts exactly one borrowed content span of 16,404 bytes. It is an
+adapter envelope, not a separate persistent-media API:
+
+| Offset | Bytes | Meaning |
+| ---: | ---: | --- |
+| 0 | `BCF1` | Envelope magic |
+| 4 | `FW00` | Firmware descriptor |
+| 8 | little-endian `8192` | Firmware length |
+| 12 | `CA00` | Cartridge descriptor |
+| 16 | little-endian `8192` | Cartridge length |
+| 20 | 8,192 bytes | Generated firmware payload |
+| 8,212 | 8,192 bytes | Generated cartridge payload |
+
+There are no gaps or trailing bytes. The adapter validates the total size,
+magic, descriptor order, and both lengths before loading. The machine copies
+both payloads before `lf_load` returns, so the caller may release or change the
+borrowed source bytes after a successful return. The consumer explicitly
+changes its input buffer after loading and verifies that execution still uses
+the copied content.
+
+The SDK call contract still requires valid structs, readable input spans, and
+writable output spans that remain valid for the duration of each call. Supply
+separate, nonoverlapping video and audio output regions with the declared
+capacities; arbitrary buffer aliasing is not detected. Serialize calls that
+touch the same instance. The provider reports concurrent use unsupported.
+Distinct instances have independent machine and session state.
+
+### Status and refusal behavior
+
+| Condition | Result |
+| --- | --- |
+| Unknown profile or unknown capability value | `LF_INVALID_ARGUMENT`; capability output is cleared |
+| Known profile with an unknown configuration | `LF_UNSUPPORTED`; profile output is cleared |
+| Known but unsupported capability | `LF_UNSUPPORTED`, `supported=0` |
+| Unsupported input bit, malformed BCF1, wrong content extent, or invalid stride | `LF_INVALID_ARGUMENT` |
+| Per-call work above one, work beyond the eight-frame session limit, or overflowing video extent | `LF_LIMIT_EXCEEDED` |
+| Missing or undersized positive-call output span | `LF_BUFFER_TOO_SMALL` |
+| Valid zero-work request, including before load or after the eight-frame limit | `LF_OK`, no output write or progress |
+| Media copy/import and snapshot size/capture/restore on a valid handle | `LF_UNSUPPORTED`; snapshot size is cleared to zero |
+
+The adapter checks work limits before loaded state and output buffers. For a
+positive call it then checks load state, minimum and overflow-safe stride,
+video extent, and output pointers/capacities before advancing the machine.
+Refused loads preserve a previous valid session. Refused advances preserve
+frame progress and caller output bytes. The tests cover malformed and
+trailing-byte envelopes, unsupported input, one-short video and audio spans,
+`SIZE_MAX` stride, the ninth frame, and valid calls after refusals.
+
+## Remaining fit limits
+
+The proof uses a narrow compiled-in overlay because the pinned v0.1.0 source
+does not expose an upstream provider registration API. Reproduce the unpatched
+control with `sh tools/test-public.sh`; its expected result is that the
+Ballercade profile is absent. The provider route therefore proves this pinned
+Ballercade build and package layout only. It does not establish an upstream
+extension contract, stable binary compatibility, or a redistributable release.
+
+The LF profile exposes one content span and a flat digital button mask. BCF1
+currently carries exactly the generated 8 KiB firmware/cart pair; there are no
+typed media slots or flexible content sizes. Only Right and Trigger are
+available; absolute rotary values, keypad state, and additional controller
+ports are not mapped. The LF time unit also cannot report generic Z80 T-states.
+Persistent media and snapshots are explicitly unsupported. The capability
+query must not be read as support for those operations.
+
+To extend the host fit, add an upstream contract for typed media identities,
+profile input topology, and provider-defined guest ticks, then qualify those
+behaviors with new generated fixtures and exact status/postcondition checks.
+Until then, keep this package proof separate from the owner-content route: the
+synthetic fixture is rights-cleared test material, while RetroArch/Libretro
+playback and the versioned ES-DE Deck launch remain separate acceptance work.
+The public Libretro synthetic harness and its independent output checks remain
+documented in [the Libretro harness guide](libretro-harness.md); the native
+machine boundaries remain in [the stock home profile](stock-home.md).

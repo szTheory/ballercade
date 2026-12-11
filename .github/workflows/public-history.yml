@@ -23,14 +23,20 @@ jobs:
         run: sh tools/test-public.sh
       - name: Run public host gates with sanitizers
         run: sh tools/test-public.sh --sanitizers
+      - name: Qualify the provider source and moved SDK
+        run: sh tools/test-libfuturo-provider.sh
+      - name: Qualify the provider source with sanitizers
+        run: sh tools/test-libfuturo-provider.sh --sanitizers
       - name: Record checked revision
         env:
           CHECKED_SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           {
             printf 'Checked commit: %s\n' "$CHECKED_SHA"
-            echo 'Commands: sh tools/test-public.sh and sh tools/test-public.sh --sanitizers'
-            echo 'Both runs build the pinned LibFuturo source control and the separate Ballercade reference projection.'
+            printf 'Workflow run: %s\n' "$RUN_URL"
+            echo 'Commands: sh tools/test-public.sh; sh tools/test-public.sh --sanitizers; sh tools/test-libfuturo-provider.sh; sh tools/test-libfuturo-provider.sh --sanitizers'
+            echo 'The provider command appends its exact build identity, installed archive digests, canonical report digest, and relative moved-install manifest above.'
           } >> "$GITHUB_STEP_SUMMARY"
 
   private-paths:
