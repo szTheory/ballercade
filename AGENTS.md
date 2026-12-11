@@ -20,3 +20,6 @@ Ballercade is a portable-C emulator project for the Bally Astrocade home console
 - Maintainers with planning access should read `.planning/bootstrap/START-HERE.md`
   before OpenGSD kickoff and keep `.planning` in its own ignored Git checkout.
   Public contributors and CI can work from the public tree alone.
+- At each milestone boundary, automatically refresh the existing
+  `.planning/ROLLING-ROADMAP.md` from new evidence and scope the next milestone
+  using the kickoff workflow in `.planning/bootstrap/START-HERE.md`.

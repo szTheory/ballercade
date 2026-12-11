@@ -23,3 +23,16 @@ Full development and release checks should run from a public-only checkout
 with synthetic or rights-cleared inputs. An owner-local gameplay run is a
 separate manual check and can yield a minimized public regression without
 publishing the original content or log.
+
+## CI and release cadence
+
+Run the public history check on pull requests and pushes to main. Add the
+portable build and synthetic fixture gate with the first machine slice. Keep
+that gate runnable from a clean public checkout.
+
+Publish an experimental prerelease as soon as the first installable artifact
+passes its documented acceptance checks. Publish subsequent versions at
+natural delivery points, such as a verified player-visible fix or a newly
+qualified host route. Use CI artifacts for intermediate builds. Build release
+bytes once, run the appropriate host checks on those bytes, and include the
+checksum, provenance, license notices, supported scope and rollback steps.
