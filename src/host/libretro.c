@@ -1,0 +1,331 @@
+#include "ballercade.h"
+#include "libretro.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum {
+    SYSTEM_PATH_CAPACITY = 4096,
+    MAX_AUDIO_SAMPLES =
+        (BALLERCADE_MAX_ADVANCE_TSTATES * UINT64_C(384000)) /
+            BALLERCADE_CPU_CLOCK_NUMERATOR + 1u
+};
+
+typedef struct libretro_state {
+    retro_environment_t environment;
+    retro_video_refresh_t video_refresh;
+    retro_audio_sample_t audio_sample;
+    retro_audio_sample_batch_t audio_sample_batch;
+    retro_input_poll_t input_poll;
+    retro_input_state_t input_state;
+    ballercade_machine *machine;
+    unsigned controller_device;
+    bool initialized;
+    uint8_t rgb24[BALLERCADE_VIDEO_BYTES];
+    uint32_t xrgb8888[BALLERCADE_VIDEO_WIDTH * BALLERCADE_VIDEO_HEIGHT];
+    int16_t mono_s16[MAX_AUDIO_SAMPLES];
+    int16_t stereo_s16[MAX_AUDIO_SAMPLES * 2u];
+} libretro_state;
+
+static libretro_state core = {
+    .controller_device = RETRO_DEVICE_JOYPAD
+};
+
+/* Column-major bits for the Astrocade's four columns of six keys. */
+static const uint8_t keypad_digit_bit[] = {17, 22, 16, 10, 21, 15, 9, 20, 14, 8};
+static const unsigned keypad_menu_button[] = {
+    RETRO_DEVICE_ID_JOYPAD_X, RETRO_DEVICE_ID_JOYPAD_Y, RETRO_DEVICE_ID_JOYPAD_B
+};
+
+static const struct {
+    unsigned button;
+    uint8_t guest_switch;
+} controller_switches[] = {
+    {RETRO_DEVICE_ID_JOYPAD_UP, BALLERCADE_PLAYER_UP},
+    {RETRO_DEVICE_ID_JOYPAD_DOWN, BALLERCADE_PLAYER_DOWN},
+    {RETRO_DEVICE_ID_JOYPAD_LEFT, BALLERCADE_PLAYER_LEFT},
+    {RETRO_DEVICE_ID_JOYPAD_RIGHT, BALLERCADE_PLAYER_RIGHT},
+    {RETRO_DEVICE_ID_JOYPAD_A, BALLERCADE_PLAYER_TRIGGER}
+};
+
+static struct retro_input_descriptor input_descriptors[] = {
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_UP, "Move Up"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_DOWN, "Move Down"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_LEFT, "Move Left"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_RIGHT, "Move Right"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_A, "Trigger"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_X, "Keypad 1"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_Y, "Keypad 2"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_B, "Keypad 3"},
+    {0u, 0u, 0u, 0u, NULL}
+};
+
+static bool select_xrgb8888(void) {
+    if (core.environment == NULL) return false;
+    enum retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
+    return core.environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format);
+}
+
+static bool read_firmware(const char *system_directory,
+                          uint8_t firmware[BALLERCADE_FIRMWARE_BYTES]) {
+    static const char filename[] = "ballercade-boot.bin";
+    char path[SYSTEM_PATH_CAPACITY];
+    if (system_directory == NULL || system_directory[0] == '\0') return false;
+
+    size_t directory_length = strlen(system_directory);
+    size_t separator = system_directory[directory_length - 1u] == '/' ? 0u : 1u;
+    size_t filename_length = sizeof(filename) - 1u;
+    if (directory_length > sizeof(path) ||
+        separator > sizeof(path) - directory_length ||
+        filename_length >= sizeof(path) - directory_length - separator) return false;
+
+    memcpy(path, system_directory, directory_length);
+    size_t offset = directory_length;
+    if (separator != 0u) path[offset++] = '/';
+    memcpy(path + offset, filename, filename_length + 1u);
+
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) return false;
+    uint8_t bounded[BALLERCADE_FIRMWARE_BYTES + 1u];
+    size_t length = fread(bounded, 1u, sizeof(bounded), file);
+    bool ok = ferror(file) == 0 && length == BALLERCADE_FIRMWARE_BYTES;
+    if (fclose(file) != 0) ok = false;
+    if (!ok) return false;
+    memcpy(firmware, bounded, BALLERCADE_FIRMWARE_BYTES);
+    return true;
+}
+
+static uint32_t pack_xrgb8888(uint8_t red, uint8_t green, uint8_t blue) {
+    return ((uint32_t)red << 16u) | ((uint32_t)green << 8u) | (uint32_t)blue;
+}
+
+static bool advance_to_frame(const ballercade_input *input, size_t *audio_samples) {
+    ballercade_advance_request request = {
+        .tstates = BALLERCADE_MAX_ADVANCE_TSTATES,
+        .input = input,
+        .rgb24 = core.rgb24,
+        .rgb24_capacity = sizeof(core.rgb24),
+        .mono_s16 = core.mono_s16,
+        .mono_s16_capacity = MAX_AUDIO_SAMPLES,
+        .trace = NULL,
+        .trace_capacity = 0u
+    };
+    ballercade_advance_result result = ballercade_advance(core.machine, &request);
+    if (result.status != BALLERCADE_OK || !result.frame_complete ||
+        result.audio_samples > MAX_AUDIO_SAMPLES) return false;
+
+    size_t pixels = (size_t)BALLERCADE_VIDEO_WIDTH * BALLERCADE_VIDEO_HEIGHT;
+    for (size_t i = 0u; i < pixels; i++) {
+        size_t offset = i * 3u;
+        core.xrgb8888[i] = pack_xrgb8888(core.rgb24[offset], core.rgb24[offset + 1u],
+                                        core.rgb24[offset + 2u]);
+    }
+    for (size_t i = 0u; i < result.audio_samples; i++) {
+        core.stereo_s16[i * 2u] = core.mono_s16[i];
+        core.stereo_s16[i * 2u + 1u] = core.mono_s16[i];
+    }
+    *audio_samples = result.audio_samples;
+    return true;
+}
+
+RETRO_API void retro_set_environment(retro_environment_t callback) {
+    core.environment = callback;
+}
+
+RETRO_API void retro_set_video_refresh(retro_video_refresh_t callback) {
+    core.video_refresh = callback;
+}
+
+RETRO_API void retro_set_audio_sample(retro_audio_sample_t callback) {
+    core.audio_sample = callback;
+}
+
+RETRO_API void retro_set_audio_sample_batch(retro_audio_sample_batch_t callback) {
+    core.audio_sample_batch = callback;
+}
+
+RETRO_API void retro_set_input_poll(retro_input_poll_t callback) {
+    core.input_poll = callback;
+}
+
+RETRO_API void retro_set_input_state(retro_input_state_t callback) {
+    core.input_state = callback;
+}
+
+RETRO_API void retro_init(void) {
+    core.initialized = true;
+}
+
+RETRO_API void retro_deinit(void) {
+    if (core.machine != NULL) {
+        ballercade_destroy(core.machine);
+        core.machine = NULL;
+    }
+    core.environment = NULL;
+    core.video_refresh = NULL;
+    core.audio_sample = NULL;
+    core.audio_sample_batch = NULL;
+    core.input_poll = NULL;
+    core.input_state = NULL;
+    core.controller_device = RETRO_DEVICE_JOYPAD;
+    core.initialized = false;
+}
+
+RETRO_API unsigned retro_api_version(void) {
+    return RETRO_API_VERSION;
+}
+
+RETRO_API void retro_get_system_info(struct retro_system_info *info) {
+    if (info == NULL) return;
+    info->library_name = "Ballercade";
+    info->library_version = "0.1.0";
+    info->valid_extensions = "bin";
+    info->need_fullpath = false;
+    info->block_extract = false;
+}
+
+RETRO_API void retro_get_system_av_info(struct retro_system_av_info *info) {
+    if (info == NULL) return;
+    info->geometry.base_width = BALLERCADE_VIDEO_WIDTH;
+    info->geometry.base_height = BALLERCADE_VIDEO_HEIGHT;
+    info->geometry.max_width = BALLERCADE_VIDEO_WIDTH;
+    info->geometry.max_height = BALLERCADE_VIDEO_HEIGHT;
+    info->geometry.aspect_ratio = (float)BALLERCADE_VIDEO_WIDTH / (float)BALLERCADE_VIDEO_HEIGHT;
+    info->timing.fps = ((double)BALLERCADE_CPU_CLOCK_NUMERATOR * 2.0) /
+                       ((double)BALLERCADE_CPU_CLOCK_DENOMINATOR * 59605.0);
+    info->timing.sample_rate = BALLERCADE_AUDIO_RATE;
+}
+
+RETRO_API void retro_set_controller_port_device(unsigned port, unsigned device) {
+    if (port == 0u) core.controller_device = device;
+}
+
+RETRO_API void retro_reset(void) {
+    if (core.machine != NULL) (void)ballercade_reset(core.machine);
+}
+
+RETRO_API void retro_run(void) {
+    if (core.machine == NULL) return;
+    if (core.input_poll != NULL) core.input_poll();
+
+    ballercade_input input = {{0u, 0u, 0u, 0u}, {128u, 128u, 128u, 128u}, 0u};
+    if (core.controller_device == RETRO_DEVICE_JOYPAD && core.input_state != NULL) {
+        for (size_t i = 0; i < sizeof(controller_switches) / sizeof(controller_switches[0]); i++) {
+            if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, controller_switches[i].button) == 1)
+                input.ports[0] |= controller_switches[i].guest_switch;
+        }
+        for (unsigned i = 0; i < sizeof(keypad_menu_button) / sizeof(keypad_menu_button[0]); i++) {
+            if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, keypad_menu_button[i]) != 0)
+                input.keypad |= UINT32_C(1) << keypad_digit_bit[i + 1u];
+        }
+    }
+    if (core.input_state != NULL && (core.controller_device == RETRO_DEVICE_JOYPAD ||
+                                     core.controller_device == RETRO_DEVICE_KEYBOARD)) {
+        for (unsigned i = 0; i < sizeof(keypad_digit_bit) / sizeof(keypad_digit_bit[0]); i++) {
+            if (core.input_state(0u, RETRO_DEVICE_KEYBOARD, 0u, RETROK_0 + i) != 0 ||
+                core.input_state(0u, RETRO_DEVICE_KEYBOARD, 0u, RETROK_KP0 + i) != 0)
+                input.keypad |= UINT32_C(1) << keypad_digit_bit[i];
+        }
+    }
+
+    size_t audio_samples = 0u;
+    if (!advance_to_frame(&input, &audio_samples)) return;
+
+    if (core.video_refresh != NULL) {
+        core.video_refresh(core.xrgb8888, BALLERCADE_VIDEO_WIDTH, BALLERCADE_VIDEO_HEIGHT,
+                           (size_t)BALLERCADE_VIDEO_WIDTH * sizeof(core.xrgb8888[0]));
+    }
+    if (core.audio_sample_batch != NULL) {
+        (void)core.audio_sample_batch(core.stereo_s16, audio_samples);
+    } else if (core.audio_sample != NULL) {
+        for (size_t i = 0u; i < audio_samples; i++)
+            core.audio_sample(core.stereo_s16[i * 2u], core.stereo_s16[i * 2u + 1u]);
+    }
+}
+
+RETRO_API size_t retro_serialize_size(void) {
+    return 0u;
+}
+
+RETRO_API bool retro_serialize(void *data, size_t len) {
+    (void)data;
+    (void)len;
+    return false;
+}
+
+RETRO_API bool retro_unserialize(const void *data, size_t len) {
+    (void)data;
+    (void)len;
+    return false;
+}
+
+RETRO_API void retro_cheat_reset(void) {
+}
+
+RETRO_API void retro_cheat_set(unsigned index, bool enabled, const char *code) {
+    (void)index;
+    (void)enabled;
+    (void)code;
+}
+
+RETRO_API bool retro_load_game(const struct retro_game_info *game) {
+    if (!core.initialized || game == NULL || game->data == NULL ||
+        (game->size != BALLERCADE_CART_4K_BYTES && game->size != BALLERCADE_CART_BYTES) ||
+        !select_xrgb8888()) return false;
+    if (core.environment == NULL) return false;
+
+    const char *system_directory = NULL;
+    if (!core.environment(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &system_directory) ||
+        system_directory == NULL) return false;
+
+    uint8_t firmware[BALLERCADE_FIRMWARE_BYTES];
+    if (!read_firmware(system_directory, firmware)) return false;
+
+    ballercade_machine *candidate = ballercade_create();
+    if (candidate == NULL) return false;
+    ballercade_span firmware_span = {firmware, sizeof(firmware)};
+    ballercade_span cart_span = {(const uint8_t *)game->data, game->size};
+    ballercade_status status = ballercade_load(candidate, BALLERCADE_PROFILE_ID,
+                                               firmware_span, cart_span);
+    if (status != BALLERCADE_OK) {
+        ballercade_destroy(candidate);
+        return false;
+    }
+
+    ballercade_machine *previous = core.machine;
+    core.machine = candidate;
+    if (previous != NULL) ballercade_destroy(previous);
+    (void)core.environment(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, input_descriptors);
+    return true;
+}
+
+RETRO_API bool retro_load_game_special(unsigned game_type,
+                                      const struct retro_game_info *info,
+                                      size_t num_info) {
+    (void)game_type;
+    (void)info;
+    (void)num_info;
+    return false;
+}
+
+RETRO_API void retro_unload_game(void) {
+    if (core.machine != NULL) {
+        ballercade_destroy(core.machine);
+        core.machine = NULL;
+    }
+}
+
+RETRO_API unsigned retro_get_region(void) {
+    return RETRO_REGION_NTSC;
+}
+
+RETRO_API void *retro_get_memory_data(unsigned id) {
+    (void)id;
+    return NULL;
+}
+
+RETRO_API size_t retro_get_memory_size(unsigned id) {
+    (void)id;
+    return 0u;
+}

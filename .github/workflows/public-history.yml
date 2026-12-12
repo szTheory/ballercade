@@ -10,6 +10,43 @@ permissions:
   contents: read
 
 jobs:
+  public-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Run public host gates
+        run: sh tools/test-public.sh
+      - name: Run public host gates with sanitizers
+        run: sh tools/test-public.sh --sanitizers
+      - name: Qualify the provider source and moved SDK
+        env:
+          BALLERCADE_PROVIDER_EVIDENCE_DIR: ${{ runner.temp }}/ballercade-provider-evidence
+        run: sh tools/test-libfuturo-provider.sh
+      - name: Qualify the provider source with sanitizers
+        run: sh tools/test-libfuturo-provider.sh --sanitizers
+      - name: Record checked revision
+        env:
+          CHECKED_SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            printf 'Checked commit: %s\n' "$CHECKED_SHA"
+            printf 'Workflow run: %s\n' "$RUN_URL"
+            echo 'Commands: sh tools/test-public.sh; sh tools/test-public.sh --sanitizers; sh tools/test-libfuturo-provider.sh; sh tools/test-libfuturo-provider.sh --sanitizers'
+            echo 'The provider command appends its exact build identity, installed archive digests, canonical report digest, and relative moved-install manifest above.'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain the canonical SDK qualification report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: libfuturo-qualification
+          path: ${{ runner.temp }}/ballercade-provider-evidence/
+          if-no-files-found: error
+
   private-paths:
     runs-on: ubuntu-latest
     steps:
