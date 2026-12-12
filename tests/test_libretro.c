@@ -86,9 +86,7 @@ typedef struct retro_api {
 } retro_api;
 
 typedef struct frontend_observer {
-    bool input_right;
-    bool input_a;
-    unsigned keypad_joypad;
+    unsigned joypad_buttons;
     unsigned number_row;
     unsigned number_pad;
     bool polled_this_run;
@@ -270,12 +268,15 @@ static int16_t frontend_input_state(unsigned port, unsigned device,
     if (device == RETRO_DEVICE_JOYPAD) {
         observer.state_calls++;
         switch (id) {
-            case RETRO_DEVICE_ID_JOYPAD_RIGHT: return observer.input_right;
-            case RETRO_DEVICE_ID_JOYPAD_A: return observer.input_a;
+            case RETRO_DEVICE_ID_JOYPAD_UP:
+            case RETRO_DEVICE_ID_JOYPAD_DOWN:
+            case RETRO_DEVICE_ID_JOYPAD_LEFT:
+            case RETRO_DEVICE_ID_JOYPAD_RIGHT:
+            case RETRO_DEVICE_ID_JOYPAD_A:
             case RETRO_DEVICE_ID_JOYPAD_X:
             case RETRO_DEVICE_ID_JOYPAD_Y:
             case RETRO_DEVICE_ID_JOYPAD_B:
-                return (observer.keypad_joypad & (1u << id)) != 0u;
+                return (observer.joypad_buttons & (1u << id)) != 0u;
         }
     } else if (device == RETRO_DEVICE_KEYBOARD) {
         observer.keyboard_calls++;
@@ -342,12 +343,12 @@ static bool run_and_compare_frame(const retro_api *api, ballercade_machine *base
     REQUIRE(advance_native_frame(baseline, &input, rgb24, mono, &expected_samples));
 
     memset(&observer, 0, sizeof(observer));
-    observer.input_right = frontend_right;
-    observer.input_a = frontend_trigger;
+    if (frontend_right) observer.joypad_buttons |= 1u << RETRO_DEVICE_ID_JOYPAD_RIGHT;
+    if (frontend_trigger) observer.joypad_buttons |= 1u << RETRO_DEVICE_ID_JOYPAD_A;
     api->run();
 
     REQUIRE(observer.poll_calls == 1u);
-    REQUIRE(observer.state_calls == (expect_input_queries ? 5u : 0u));
+    REQUIRE(observer.state_calls == (expect_input_queries ? 8u : 0u));
     REQUIRE(observer.keyboard_calls == (expect_input_queries ? 20u : 0u));
     REQUIRE(observer.bad_input_order == 0u);
     REQUIRE(observer.bad_input_query == 0u);
@@ -379,14 +380,14 @@ static bool no_frontend_delivery(void) {
            observer.scalar_calls == 0u;
 }
 
-static bool check_keypad_frame(const retro_api *api, unsigned number_row,
-                               unsigned number_pad, unsigned joypad,
-                               uint32_t expected_matrix) {
+static bool check_input_frame(const retro_api *api, unsigned number_row,
+                              unsigned number_pad, unsigned joypad,
+                              uint32_t expected_matrix, uint8_t expected_switches) {
     static const uint32_t colors[] = {0x000000, 0x494949, 0x929292, 0xffffff};
     memset(&observer, 0, sizeof(observer));
     observer.number_row = number_row;
     observer.number_pad = number_pad;
-    observer.keypad_joypad = joypad;
+    observer.joypad_buttons = joypad;
     api->run();
     REQUIRE(observer.poll_calls == 1u && observer.bad_input_order == 0u &&
             observer.bad_input_query == 0u && observer.bad_video == 0u &&
@@ -398,11 +399,15 @@ static bool check_keypad_frame(const retro_api *api, unsigned number_row,
             REQUIRE(observed_pixel(4u * column + pixel, 0u) == colors[color]);
         }
     }
+    for (unsigned pixel = 0; pixel < 4u; pixel++) {
+        unsigned color = (expected_switches >> (6u - 2u * pixel)) & 3u;
+        REQUIRE(observed_pixel(16u + pixel, 0u) == colors[color]);
+    }
     return true;
 }
 
-static bool test_keypad(const retro_api *api) {
-    /* Show the four keypad column values as four adjacent packed screen bytes. */
+static bool test_input_mapping(const retro_api *api) {
+    /* Show the keypad columns and port-one switches as adjacent packed screen bytes. */
     static const uint8_t program[] = {
         0x3e, 0x02, 0xd3, 0x01,       /* Palette index 1, intensity 2. */
         0x3e, 0x04, 0xd3, 0x02,       /* Palette index 2, intensity 4. */
@@ -411,11 +416,23 @@ static bool test_keypad(const retro_api *api) {
         0xdb, 0x15, 0x32, 0x01, 0x40, /* Column 1. */
         0xdb, 0x16, 0x32, 0x02, 0x40, /* Column 2. */
         0xdb, 0x17, 0x32, 0x03, 0x40, /* Column 3. */
+        0xdb, 0x10, 0x32, 0x04, 0x40, /* Port-one controller switches. */
         0xc3, 0x0c, 0x20              /* Poll again. */
     };
     static const unsigned digit_bits[] = {17, 22, 16, 10, 21, 15, 9, 20, 14, 8};
     static const unsigned menu_buttons[] = {
         RETRO_DEVICE_ID_JOYPAD_X, RETRO_DEVICE_ID_JOYPAD_Y, RETRO_DEVICE_ID_JOYPAD_B
+    };
+    static const struct {
+        unsigned button;
+        uint8_t guest_switch;
+        const char *label;
+    } controller[] = {
+        {RETRO_DEVICE_ID_JOYPAD_UP, 0x01, "Move Up"},
+        {RETRO_DEVICE_ID_JOYPAD_DOWN, 0x02, "Move Down"},
+        {RETRO_DEVICE_ID_JOYPAD_LEFT, 0x04, "Move Left"},
+        {RETRO_DEVICE_ID_JOYPAD_RIGHT, 0x08, "Move Right"},
+        {RETRO_DEVICE_ID_JOYPAD_A, 0x10, "Trigger"}
     };
     uint8_t cart[BALLERCADE_CART_BYTES] = {0};
     memcpy(cart, program, sizeof(program));
@@ -423,26 +440,39 @@ static bool test_keypad(const retro_api *api) {
     REQUIRE(api->load_game(&game));
     for (unsigned digit = 0; digit < 10u; digit++) {
         uint32_t expected = UINT32_C(1) << digit_bits[digit];
-        REQUIRE(check_keypad_frame(api, 1u << digit, 0u, 0u, expected));
-        REQUIRE(check_keypad_frame(api, 0u, 1u << digit, 0u, expected));
+        REQUIRE(check_input_frame(api, 1u << digit, 0u, 0u, expected, 0u));
+        REQUIRE(check_input_frame(api, 0u, 1u << digit, 0u, expected, 0u));
     }
     for (unsigned i = 0; i < 3u; i++) {
         unsigned button = 1u << menu_buttons[i];
         uint32_t expected = UINT32_C(1) << digit_bits[i + 1u];
-        REQUIRE(check_keypad_frame(api, 0u, 0u, button, expected));
+        REQUIRE(check_input_frame(api, 0u, 0u, button, expected, 0u));
     }
-    REQUIRE(check_keypad_frame(api, 1u << 1, 1u << 3, 1u << menu_buttons[1],
-                               (UINT32_C(1) << 22) | (UINT32_C(1) << 16) |
-                               (UINT32_C(1) << 10)));
-    REQUIRE(check_keypad_frame(api, 0u, 0u, 0u, 0u));
+    for (size_t i = 0; i < sizeof(controller) / sizeof(controller[0]); i++) {
+        REQUIRE(check_input_frame(api, 0u, 0u, 1u << controller[i].button,
+                                  0u, controller[i].guest_switch));
+    }
+    unsigned diagonal_and_trigger = (1u << RETRO_DEVICE_ID_JOYPAD_UP) |
+                                    (1u << RETRO_DEVICE_ID_JOYPAD_LEFT) |
+                                    (1u << RETRO_DEVICE_ID_JOYPAD_A);
+    unsigned combined = diagonal_and_trigger | (1u << menu_buttons[1]);
+    REQUIRE(check_input_frame(api, 1u << 1, 1u << 3, combined,
+                              (UINT32_C(1) << 22) | (UINT32_C(1) << 16) |
+                              (UINT32_C(1) << 10), 0x15));
+    REQUIRE(check_input_frame(api, 0u, 0u, 0u, 0u, 0u));
     api->set_controller_port_device(0u, RETRO_DEVICE_KEYBOARD);
-    REQUIRE(check_keypad_frame(api, 1u << 1, 0u, 1u << menu_buttons[1],
-                               UINT32_C(1) << 22));
+    REQUIRE(check_input_frame(api, 1u << 1, 0u, combined, UINT32_C(1) << 22, 0u));
     api->set_controller_port_device(0u, RETRO_DEVICE_NONE);
-    REQUIRE(check_keypad_frame(api, 1u << 1, 1u << 3, 1u << menu_buttons[1], 0u));
+    REQUIRE(check_input_frame(api, 1u << 1, 1u << 3, combined, 0u, 0u));
     REQUIRE(observer.keyboard_calls == 0u && observer.state_calls == 0u);
     api->set_controller_port_device(0u, RETRO_DEVICE_JOYPAD);
     REQUIRE(input_descriptors != NULL);
+    for (size_t i = 0; i < sizeof(controller) / sizeof(controller[0]); i++) {
+        const struct retro_input_descriptor *entry = input_descriptors;
+        while (entry->description != NULL && entry->id != controller[i].button) entry++;
+        REQUIRE(entry->description != NULL && strcmp(entry->description, controller[i].label) == 0);
+        REQUIRE(entry->port == 0u && entry->device == RETRO_DEVICE_JOYPAD && entry->index == 0u);
+    }
     for (unsigned i = 0; i < 3u; i++) {
         const struct retro_input_descriptor *entry = input_descriptors;
         while (entry->description != NULL && entry->id != menu_buttons[i]) entry++;
@@ -759,7 +789,7 @@ static bool test_success(const char *module_path,
                                 true, false, &active_witness));
     CHECK(active_witness == UINT32_C(0x00ffffff));
     CHECK(active_witness != neutral_witness);
-    CHECK(test_keypad(&api));
+    CHECK(test_input_mapping(&api));
     success = true;
 
 cleanup:

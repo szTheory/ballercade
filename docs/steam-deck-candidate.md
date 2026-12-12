@@ -174,10 +174,10 @@ keyboard digits 0–9 on the number row or numeric pad. Enable RetroArch Game
 Focus if a frontend hotkey consumes a digit. The same mapping applies when
 ES-DE launches this core. [RetroArch input and controls](https://docs.libretro.com/guides/input-and-controls/)
 
-This early guest profile has low-resolution video, player-one Right and A
-for the right switch and trigger, and deterministic mono S16 audio projected
-to stereo. Broader retail compatibility, additional joystick directions,
-analog audio levels and hardware equivalence remain unqualified. Save-state
+This early guest profile has low-resolution video, the player-one D-pad
+and RetroPad A for the trigger, and deterministic mono S16 audio projected
+to stereo. Broader retail compatibility, rotary control, analog audio levels
+and hardware equivalence remain unqualified. Save-state
 exports are unsupported.
 
 ## Add the same route to ES-DE
@@ -239,6 +239,7 @@ Route: direct RetroArch | ES-DE
 Core/content load:
 First frame:
 First Right response:
+Other D-pad directions exercised in the owner scenario:
 First A response:
 First audio:
 Sustained elapsed play:

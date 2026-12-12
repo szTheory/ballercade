@@ -38,7 +38,21 @@ static const unsigned keypad_menu_button[] = {
     RETRO_DEVICE_ID_JOYPAD_X, RETRO_DEVICE_ID_JOYPAD_Y, RETRO_DEVICE_ID_JOYPAD_B
 };
 
+static const struct {
+    unsigned button;
+    uint8_t guest_switch;
+} controller_switches[] = {
+    {RETRO_DEVICE_ID_JOYPAD_UP, BALLERCADE_PLAYER_UP},
+    {RETRO_DEVICE_ID_JOYPAD_DOWN, BALLERCADE_PLAYER_DOWN},
+    {RETRO_DEVICE_ID_JOYPAD_LEFT, BALLERCADE_PLAYER_LEFT},
+    {RETRO_DEVICE_ID_JOYPAD_RIGHT, BALLERCADE_PLAYER_RIGHT},
+    {RETRO_DEVICE_ID_JOYPAD_A, BALLERCADE_PLAYER_TRIGGER}
+};
+
 static struct retro_input_descriptor input_descriptors[] = {
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_UP, "Move Up"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_DOWN, "Move Down"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_LEFT, "Move Left"},
     {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_RIGHT, "Move Right"},
     {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_A, "Trigger"},
     {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_X, "Keypad 1"},
@@ -197,13 +211,9 @@ RETRO_API void retro_run(void) {
 
     ballercade_input input = {{0u, 0u, 0u, 0u}, {128u, 128u, 128u, 128u}, 0u};
     if (core.controller_device == RETRO_DEVICE_JOYPAD && core.input_state != NULL) {
-        if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u,
-                             RETRO_DEVICE_ID_JOYPAD_RIGHT) == 1) {
-            input.ports[0] = (uint8_t)(input.ports[0] | BALLERCADE_PLAYER_RIGHT);
-        }
-        if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u,
-                             RETRO_DEVICE_ID_JOYPAD_A) == 1) {
-            input.ports[0] = (uint8_t)(input.ports[0] | BALLERCADE_PLAYER_TRIGGER);
+        for (size_t i = 0; i < sizeof(controller_switches) / sizeof(controller_switches[0]); i++) {
+            if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, controller_switches[i].button) == 1)
+                input.ports[0] |= controller_switches[i].guest_switch;
         }
         for (unsigned i = 0; i < sizeof(keypad_menu_button) / sizeof(keypad_menu_button[0]); i++) {
             if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, keypad_menu_button[i]) != 0)
