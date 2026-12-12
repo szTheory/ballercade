@@ -32,6 +32,21 @@ static libretro_state core = {
     .controller_device = RETRO_DEVICE_JOYPAD
 };
 
+/* Column-major bits for the Astrocade's four columns of six keys. */
+static const uint8_t keypad_digit_bit[] = {17, 22, 16, 10, 21, 15, 9, 20, 14, 8};
+static const unsigned keypad_menu_button[] = {
+    RETRO_DEVICE_ID_JOYPAD_X, RETRO_DEVICE_ID_JOYPAD_Y, RETRO_DEVICE_ID_JOYPAD_B
+};
+
+static struct retro_input_descriptor input_descriptors[] = {
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_RIGHT, "Move Right"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_A, "Trigger"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_X, "Keypad 1"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_Y, "Keypad 2"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_B, "Keypad 3"},
+    {0u, 0u, 0u, 0u, NULL}
+};
+
 static bool select_xrgb8888(void) {
     if (core.environment == NULL) return false;
     enum retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
@@ -190,6 +205,18 @@ RETRO_API void retro_run(void) {
                              RETRO_DEVICE_ID_JOYPAD_A) == 1) {
             input.ports[0] = (uint8_t)(input.ports[0] | BALLERCADE_PLAYER_TRIGGER);
         }
+        for (unsigned i = 0; i < sizeof(keypad_menu_button) / sizeof(keypad_menu_button[0]); i++) {
+            if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, keypad_menu_button[i]) != 0)
+                input.keypad |= UINT32_C(1) << keypad_digit_bit[i + 1u];
+        }
+    }
+    if (core.input_state != NULL && (core.controller_device == RETRO_DEVICE_JOYPAD ||
+                                     core.controller_device == RETRO_DEVICE_KEYBOARD)) {
+        for (unsigned i = 0; i < sizeof(keypad_digit_bit) / sizeof(keypad_digit_bit[0]); i++) {
+            if (core.input_state(0u, RETRO_DEVICE_KEYBOARD, 0u, RETROK_0 + i) != 0 ||
+                core.input_state(0u, RETRO_DEVICE_KEYBOARD, 0u, RETROK_KP0 + i) != 0)
+                input.keypad |= UINT32_C(1) << keypad_digit_bit[i];
+        }
     }
 
     size_t audio_samples = 0u;
@@ -258,6 +285,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     ballercade_machine *previous = core.machine;
     core.machine = candidate;
     if (previous != NULL) ballercade_destroy(previous);
+    (void)core.environment(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, input_descriptors);
     return true;
 }
 

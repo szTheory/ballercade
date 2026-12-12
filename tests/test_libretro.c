@@ -88,9 +88,13 @@ typedef struct retro_api {
 typedef struct frontend_observer {
     bool input_right;
     bool input_a;
+    unsigned keypad_joypad;
+    unsigned number_row;
+    unsigned number_pad;
     bool polled_this_run;
     unsigned poll_calls;
     unsigned state_calls;
+    unsigned keyboard_calls;
     unsigned bad_input_order;
     unsigned bad_input_query;
     unsigned video_calls;
@@ -113,6 +117,7 @@ static bool support_system_directory = true;
 static unsigned pixel_format_calls;
 static unsigned system_directory_calls;
 static enum retro_pixel_format negotiated_pixel_format;
+static const struct retro_input_descriptor *input_descriptors;
 
 #define RESOLVE(member, symbol_name) do { \
     void *symbol_address = dlsym(module, symbol_name); \
@@ -206,6 +211,10 @@ static bool frontend_environment(unsigned command, void *data) {
         *(const char **)data = frontend_system_directory;
         return true;
     }
+    if (command == RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS) {
+        input_descriptors = data;
+        return data != NULL;
+    }
     return false;
 }
 
@@ -253,15 +262,30 @@ static void frontend_input_poll(void) {
 
 static int16_t frontend_input_state(unsigned port, unsigned device,
                                     unsigned index, unsigned id) {
-    observer.state_calls++;
     if (!observer.polled_this_run) observer.bad_input_order++;
-    if (port != 0u || device != RETRO_DEVICE_JOYPAD || index != 0u ||
-        (id != RETRO_DEVICE_ID_JOYPAD_RIGHT && id != RETRO_DEVICE_ID_JOYPAD_A)) {
+    if (port != 0u || index != 0u) {
         observer.bad_input_query++;
         return 0;
     }
-    if (id == RETRO_DEVICE_ID_JOYPAD_RIGHT) return observer.input_right ? 1 : 0;
-    return observer.input_a ? 1 : 0;
+    if (device == RETRO_DEVICE_JOYPAD) {
+        observer.state_calls++;
+        switch (id) {
+            case RETRO_DEVICE_ID_JOYPAD_RIGHT: return observer.input_right;
+            case RETRO_DEVICE_ID_JOYPAD_A: return observer.input_a;
+            case RETRO_DEVICE_ID_JOYPAD_X:
+            case RETRO_DEVICE_ID_JOYPAD_Y:
+            case RETRO_DEVICE_ID_JOYPAD_B:
+                return (observer.keypad_joypad & (1u << id)) != 0u;
+        }
+    } else if (device == RETRO_DEVICE_KEYBOARD) {
+        observer.keyboard_calls++;
+        if (id >= RETROK_0 && id <= RETROK_9)
+            return (observer.number_row & (1u << (id - RETROK_0))) != 0u;
+        if (id >= RETROK_KP0 && id <= RETROK_KP9)
+            return (observer.number_pad & (1u << (id - RETROK_KP0))) != 0u;
+    }
+    observer.bad_input_query++;
+    return 0;
 }
 
 static ballercade_input make_input(bool right, bool trigger) {
@@ -323,7 +347,8 @@ static bool run_and_compare_frame(const retro_api *api, ballercade_machine *base
     api->run();
 
     REQUIRE(observer.poll_calls == 1u);
-    REQUIRE(observer.state_calls == (expect_input_queries ? 2u : 0u));
+    REQUIRE(observer.state_calls == (expect_input_queries ? 5u : 0u));
+    REQUIRE(observer.keyboard_calls == (expect_input_queries ? 20u : 0u));
     REQUIRE(observer.bad_input_order == 0u);
     REQUIRE(observer.bad_input_query == 0u);
     REQUIRE(observer.video_calls == 1u && observer.bad_video == 0u);
@@ -349,8 +374,83 @@ static bool run_and_compare_frame(const retro_api *api, ballercade_machine *base
 
 static bool no_frontend_delivery(void) {
     return observer.poll_calls == 0u && observer.state_calls == 0u &&
+           observer.keyboard_calls == 0u &&
            observer.video_calls == 0u && observer.batch_calls == 0u &&
            observer.scalar_calls == 0u;
+}
+
+static bool check_keypad_frame(const retro_api *api, unsigned number_row,
+                               unsigned number_pad, unsigned joypad,
+                               uint32_t expected_matrix) {
+    static const uint32_t colors[] = {0x000000, 0x494949, 0x929292, 0xffffff};
+    memset(&observer, 0, sizeof(observer));
+    observer.number_row = number_row;
+    observer.number_pad = number_pad;
+    observer.keypad_joypad = joypad;
+    api->run();
+    REQUIRE(observer.poll_calls == 1u && observer.bad_input_order == 0u &&
+            observer.bad_input_query == 0u && observer.bad_video == 0u &&
+            observer.video_calls == 1u);
+    for (unsigned column = 0; column < 4u; column++) {
+        uint32_t packed = (expected_matrix >> (6u * column)) & 0x3fu;
+        for (unsigned pixel = 0; pixel < 4u; pixel++) {
+            unsigned color = (packed >> (6u - 2u * pixel)) & 3u;
+            REQUIRE(observed_pixel(4u * column + pixel, 0u) == colors[color]);
+        }
+    }
+    return true;
+}
+
+static bool test_keypad(const retro_api *api) {
+    /* Show the four keypad column values as four adjacent packed screen bytes. */
+    static const uint8_t program[] = {
+        0x3e, 0x02, 0xd3, 0x01,       /* Palette index 1, intensity 2. */
+        0x3e, 0x04, 0xd3, 0x02,       /* Palette index 2, intensity 4. */
+        0x3e, 0x07, 0xd3, 0x03,       /* Palette index 3, intensity 7. */
+        0xdb, 0x14, 0x32, 0x00, 0x40, /* Column 0. */
+        0xdb, 0x15, 0x32, 0x01, 0x40, /* Column 1. */
+        0xdb, 0x16, 0x32, 0x02, 0x40, /* Column 2. */
+        0xdb, 0x17, 0x32, 0x03, 0x40, /* Column 3. */
+        0xc3, 0x0c, 0x20              /* Poll again. */
+    };
+    static const unsigned digit_bits[] = {17, 22, 16, 10, 21, 15, 9, 20, 14, 8};
+    static const unsigned menu_buttons[] = {
+        RETRO_DEVICE_ID_JOYPAD_X, RETRO_DEVICE_ID_JOYPAD_Y, RETRO_DEVICE_ID_JOYPAD_B
+    };
+    uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+    memcpy(cart, program, sizeof(program));
+    struct retro_game_info game = {.data = cart, .size = sizeof(cart)};
+    REQUIRE(api->load_game(&game));
+    for (unsigned digit = 0; digit < 10u; digit++) {
+        uint32_t expected = UINT32_C(1) << digit_bits[digit];
+        REQUIRE(check_keypad_frame(api, 1u << digit, 0u, 0u, expected));
+        REQUIRE(check_keypad_frame(api, 0u, 1u << digit, 0u, expected));
+    }
+    for (unsigned i = 0; i < 3u; i++) {
+        unsigned button = 1u << menu_buttons[i];
+        uint32_t expected = UINT32_C(1) << digit_bits[i + 1u];
+        REQUIRE(check_keypad_frame(api, 0u, 0u, button, expected));
+    }
+    REQUIRE(check_keypad_frame(api, 1u << 1, 1u << 3, 1u << menu_buttons[1],
+                               (UINT32_C(1) << 22) | (UINT32_C(1) << 16) |
+                               (UINT32_C(1) << 10)));
+    REQUIRE(check_keypad_frame(api, 0u, 0u, 0u, 0u));
+    api->set_controller_port_device(0u, RETRO_DEVICE_KEYBOARD);
+    REQUIRE(check_keypad_frame(api, 1u << 1, 0u, 1u << menu_buttons[1],
+                               UINT32_C(1) << 22));
+    api->set_controller_port_device(0u, RETRO_DEVICE_NONE);
+    REQUIRE(check_keypad_frame(api, 1u << 1, 1u << 3, 1u << menu_buttons[1], 0u));
+    REQUIRE(observer.keyboard_calls == 0u && observer.state_calls == 0u);
+    api->set_controller_port_device(0u, RETRO_DEVICE_JOYPAD);
+    REQUIRE(input_descriptors != NULL);
+    for (unsigned i = 0; i < 3u; i++) {
+        const struct retro_input_descriptor *entry = input_descriptors;
+        while (entry->description != NULL && entry->id != menu_buttons[i]) entry++;
+        const char *name = i == 0u ? "Keypad 1" : i == 1u ? "Keypad 2" : "Keypad 3";
+        REQUIRE(entry->description != NULL && strcmp(entry->description, name) == 0);
+        REQUIRE(entry->port == 0u && entry->device == RETRO_DEVICE_JOYPAD && entry->index == 0u);
+    }
+    return true;
 }
 
 static bool refused_load_is_quiet(const retro_api *api,
@@ -659,6 +759,7 @@ static bool test_success(const char *module_path,
                                 true, false, &active_witness));
     CHECK(active_witness == UINT32_C(0x00ffffff));
     CHECK(active_witness != neutral_witness);
+    CHECK(test_keypad(&api));
     success = true;
 
 cleanup:

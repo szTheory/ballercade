@@ -167,12 +167,18 @@ cp /path/to/authorized/cart.bin "$rom_root/ballercadecandidate/owner-scenario.bi
 "$root/launch.sh" "$rom_root/ballercadecandidate/owner-scenario.bin"
 ~~~
 
-This early guest profile has an 8 KiB firmware image, an 8 KiB cart image,
-low-resolution video, player-one Right and A input, and deterministic mono S16
-audio projected to stereo. Other controls, broader firmware and retail-cart
-behavior, analog audio levels and hardware equivalence are unqualified.
-Save-state exports are unsupported. A passing generated fixture proves the
-configured control path only.
+The stock BIOS menus accept Astrocade keypad digits. For choices 1, 2 and 3,
+use RetroPad X, Y and B, respectively. These are logical RetroPad names. The
+physical buttons follow your RetroArch controller bindings. You can also use
+keyboard digits 0–9 on the number row or numeric pad. Enable RetroArch Game
+Focus if a frontend hotkey consumes a digit. The same mapping applies when
+ES-DE launches this core. [RetroArch input and controls](https://docs.libretro.com/guides/input-and-controls/)
+
+This early guest profile has low-resolution video, player-one Right and A
+for the right switch and trigger, and deterministic mono S16 audio projected
+to stereo. Broader retail compatibility, additional joystick directions,
+analog audio levels and hardware equivalence remain unqualified. Save-state
+exports are unsupported.
 
 ## Add the same route to ES-DE
 

@@ -66,10 +66,12 @@ documents only the synthetic route; it does not qualify historical content.
   converted to native-endian packed XRGB8888 values (`0x00RRGGBB`) with a
   640-byte pitch. The reported frame rate is derived from the stock profile's
   rational raster timing: `(14,318,181 / 8) / (59,605 / 2)` frames per second.
-- Input is polled once per loaded `retro_run`. Joypad Right maps to the native
-  right switch and joypad A maps to the native trigger. An unavailable or
-  unsupported controller device is neutral; other buttons and device types
-  are outside this profile.
+- Input is polled once per loaded `retro_run`. RetroPad Right maps to the native
+  right switch and RetroPad A maps to the native trigger. RetroPad X, Y and B
+  press Astrocade keypad 1, 2 and 3, respectively. Both sets of keyboard
+  digits (number row and numeric pad) press keypad 0–9. In RetroArch, use Game
+  Focus if a frontend hotkey consumes a digit. An unavailable or unsupported
+  controller device is neutral. [Libretro input guide](https://docs.libretro.com/guides/input-and-controls/)
 - Native mono S16 samples at 48 kHz are duplicated to left and right. The core
   uses the stereo batch callback when registered and otherwise sends each pair
   through the scalar callback.
@@ -78,7 +80,10 @@ documents only the synthetic route; it does not qualify historical content.
   special loads return false; cheats are no-ops; memory exports return null
   and size zero. The region export reports NTSC.
 
-`ballercade_libretro` exercises normal frame callbacks. The separate
+`ballercade_libretro` exercises normal frame callbacks and renders the actual
+keypad columns from guest I/O. It checks each keyboard digit on both sets of
+keys, the three RetroPad shortcuts and labels, simultaneous input, release,
+and disabled input. The separate
 `ballercade_libretro_boundaries` case checks malformed and absent content,
 firmware sizes 8,191 / 8,192 / 8,193 bytes, unavailable system-directory and
 pixel-format support, callback quiescence after unload, reset/reload replay,
