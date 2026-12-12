@@ -363,11 +363,13 @@ ballercade_status ballercade_load(ballercade_machine *machine,
     if (machine == NULL || profile == NULL) return BALLERCADE_INVALID_ARGUMENT;
     if (strcmp(profile, BALLERCADE_PROFILE_ID) != 0) return BALLERCADE_UNSUPPORTED_PROFILE;
     if (firmware.data == NULL || cart.data == NULL) return BALLERCADE_INVALID_ARGUMENT;
-    if (firmware.size != BALLERCADE_FIRMWARE_BYTES || cart.size != BALLERCADE_CART_BYTES)
+    if (firmware.size != BALLERCADE_FIRMWARE_BYTES ||
+        (cart.size != BALLERCADE_CART_4K_BYTES && cart.size != BALLERCADE_CART_BYTES))
         return BALLERCADE_UNSUPPORTED_EXTENT;
 
     memcpy(machine->firmware, firmware.data, BALLERCADE_FIRMWARE_BYTES);
-    memcpy(machine->cart, cart.data, BALLERCADE_CART_BYTES);
+    memcpy(machine->cart, cart.data, cart.size);
+    memset(machine->cart + cart.size, 0xff, sizeof(machine->cart) - cart.size);
     machine->loaded = true;
     return ballercade_reset(machine);
 }

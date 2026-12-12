@@ -499,7 +499,42 @@ static bool test_devices(const fixture *f) {
     return true;
 }
 
+static bool test_cartridge_extents(const fixture *f) {
+    uint8_t short_cart[BALLERCADE_CART_4K_BYTES] = {[0x0fff] = 0x5au};
+    uint8_t full_cart[BALLERCADE_CART_BYTES] = {
+        [0x0fff] = 0x6bu, [0x1000] = 0x12u, [0x1fff] = 0x34u
+    };
+    ballercade_span firmware = {f->boot, BALLERCADE_FIRMWARE_BYTES};
+    ballercade_span cart = {full_cart, sizeof(full_cart)};
+    ballercade_machine *m = ballercade_create();
+    REQUIRE(m != NULL);
+    REQUIRE(ballercade_load(m, BALLERCADE_PROFILE_ID, firmware, cart) == BALLERCADE_OK);
+    uint8_t value = 0;
+    REQUIRE(ballercade_inspect(m, 0x3000, &value) == BALLERCADE_OK && value == 0x12u);
+
+    ballercade_span smaller = {short_cart, sizeof(short_cart)};
+    ballercade_status status = ballercade_load(m, BALLERCADE_PROFILE_ID, firmware, smaller);
+    if (status != BALLERCADE_OK) ballercade_destroy(m);
+    REQUIRE(status == BALLERCADE_OK);
+    REQUIRE(ballercade_inspect(m, 0x2fff, &value) == BALLERCADE_OK && value == 0x5au);
+    REQUIRE(ballercade_inspect(m, 0x3000, &value) == BALLERCADE_OK && value == 0xffu);
+    REQUIRE(ballercade_inspect(m, 0x3fff, &value) == BALLERCADE_OK && value == 0xffu);
+
+    smaller.size--;
+    REQUIRE(ballercade_load(m, BALLERCADE_PROFILE_ID, firmware, smaller) ==
+            BALLERCADE_UNSUPPORTED_EXTENT);
+    REQUIRE(ballercade_inspect(m, 0x2fff, &value) == BALLERCADE_OK && value == 0x5au);
+    REQUIRE(ballercade_inspect(m, 0x3000, &value) == BALLERCADE_OK && value == 0xffu);
+    REQUIRE(ballercade_load(m, BALLERCADE_PROFILE_ID, firmware, cart) == BALLERCADE_OK);
+    REQUIRE(ballercade_inspect(m, 0x2fff, &value) == BALLERCADE_OK && value == 0x6bu);
+    REQUIRE(ballercade_inspect(m, 0x3000, &value) == BALLERCADE_OK && value == 0x12u);
+    REQUIRE(ballercade_inspect(m, 0x3fff, &value) == BALLERCADE_OK && value == 0x34u);
+    ballercade_destroy(m);
+    return true;
+}
+
 static bool test_boundaries(const fixture *f) {
+    REQUIRE(test_cartridge_extents(f));
     ballercade_machine *m = new_loaded_machine(f);
     ballercade_machine *control = new_loaded_machine(f);
     REQUIRE(m != NULL && control != NULL);

@@ -11,13 +11,13 @@ are not copies of the historical system ROM or a commercial cartridge.
 | Guest range | Read | Write |
 | --- | --- | --- |
 | `0x0000..0x1fff` | Firmware image | Magic RAM alias for `0x0000..0x0fff`; other writes ignored |
-| `0x2000..0x3fff` | Cart image | Ignored |
+| `0x2000..0x3fff` | Cart image, then `0xff` beyond its extent | Ignored |
 | `0x4000..0x4fff` | 4 KiB screen RAM | 4 KiB screen RAM |
 | Other addresses | `0xff` open bus | Ignored |
 
 The profile follows the Bally low-resolution memory map: 8 KiB resident ROM,
-8 KiB cartridge ROM, and 4 KiB screen RAM. Only the first 4 KiB of writes into
-the ROM space reach the Magic RAM window. The selected Magic subset supports
+an 8 KiB cartridge ROM window, and 4 KiB screen RAM. Only the first 4 KiB of
+writes into the ROM space reach the Magic RAM window. The selected Magic subset supports
 direct writes, two-color expansion, OR and XOR. Control bit 3 expands one
 nibble per Magic write, alternating high and low. A write to the Magic
 control port `0x0c` restarts at the high nibble. Port `0x19` supplies the 2-bit
@@ -97,9 +97,12 @@ with the same CPU timing.
 
 ## Native contract and limits
 
-`ballercade_load` requires the exact profile identifier and two non-null 8 KiB
-spans. It copies accepted images into the instance, so the caller may release
-the source spans after a successful load. Refused loads and advances leave
+`ballercade_load` requires the exact profile identifier, a non-null 8 KiB
+firmware span, and a non-null raw 4 KiB or 8 KiB cartridge span. A 4 KiB
+cartridge maps at `0x2000..0x2fff` and reads return `0xff` at
+`0x3000..0x3fff`. The profile metadata reports the full 8 KiB cartridge
+window. The machine copies accepted images into the instance, so the caller
+may release the source spans after a successful load. Refused loads and advances leave
 machine state and output buffers unchanged. A caller-owned RGB24 buffer is
 written only on a completed frame; mono S16 is written only for produced
 samples, and each output span must remain writable for the duration of the

@@ -271,7 +271,8 @@ RETRO_API void retro_cheat_set(unsigned index, bool enabled, const char *code) {
 
 RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     if (!core.initialized || game == NULL || game->data == NULL ||
-        game->size != BALLERCADE_CART_BYTES || !select_xrgb8888()) return false;
+        (game->size != BALLERCADE_CART_4K_BYTES && game->size != BALLERCADE_CART_BYTES) ||
+        !select_xrgb8888()) return false;
     if (core.environment == NULL) return false;
 
     const char *system_directory = NULL;

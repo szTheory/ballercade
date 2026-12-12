@@ -516,6 +516,37 @@ static bool write_sized_firmware(const char *path,
     return write_file(path, firmware, size);
 }
 
+static bool check_cartridge_frame(const retro_api *api, uint32_t upper_pixel) {
+    memset(&observer, 0, sizeof(observer));
+    api->run();
+    REQUIRE(observer.video_calls == 1u && observer.bad_video == 0u);
+    REQUIRE(observed_pixel(0u, 0u) == UINT32_C(0x00ffffff));
+    REQUIRE(observed_pixel(4u, 0u) == upper_pixel);
+    return true;
+}
+
+static bool test_cartridge_extents(const retro_api *api) {
+    static const uint8_t program[] = {
+        0x3e, 0x07, 0xd3, 0x03,       /* Make palette index 3 white. */
+        0x3a, 0xff, 0x2f, 0x32, 0x00, 0x40, /* Show byte at 0x2fff. */
+        0x3a, 0x00, 0x30, 0x32, 0x01, 0x40, /* Show byte at 0x3000. */
+        0x76                          /* HALT. */
+    };
+    uint8_t short_cart[BALLERCADE_CART_4K_BYTES] = {[0x0fff] = 0xc0u};
+    uint8_t full_cart[BALLERCADE_CART_BYTES] = {[0x0fff] = 0xc0u};
+    memcpy(short_cart, program, sizeof(program));
+    memcpy(full_cart, program, sizeof(program));
+    struct retro_game_info full_game = {.data = full_cart, .size = sizeof(full_cart)};
+    struct retro_game_info short_game = {.data = short_cart, .size = sizeof(short_cart)};
+    REQUIRE(api->load_game(&full_game));
+    REQUIRE(check_cartridge_frame(api, UINT32_C(0x00000000)));
+    REQUIRE(api->load_game(&short_game));
+    REQUIRE(check_cartridge_frame(api, UINT32_C(0x00ffffff)));
+    REQUIRE(api->load_game(&full_game));
+    REQUIRE(check_cartridge_frame(api, UINT32_C(0x00000000)));
+    return true;
+}
+
 static bool test_boundaries(const char *module_path,
                             const char *boot_path,
                             const char *cart_path) {
@@ -685,6 +716,7 @@ static bool test_boundaries(const char *module_path,
                                 true, false, &witness));
     CHECK(witness == UINT32_C(0x00ffffff));
 
+    CHECK(test_cartridge_extents(&api));
     success = true;
 
 cleanup:

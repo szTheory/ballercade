@@ -145,17 +145,17 @@ These are synthetic control-path checks, not a hardware color or analog-audio
 measurement.
 
 For a separate owner-content attempt, select only a pair you are authorized to
-use. The current frontend adapter accepts exactly 8,192 uncompressed bytes for
-each firmware and cartridge image. The firmware must be installed locally as
-`ballercade-boot.bin`; use a `.bin` cartridge. Check the source files before
-copying:
+use. The frontend adapter accepts exactly 8,192 bytes of firmware and a
+raw cartridge of exactly 4,096 or 8,192 bytes. Install the firmware locally
+as `ballercade-boot.bin` and use a `.bin` cartridge. Check the source files
+before copying:
 
 ~~~sh
 wc -c -- /path/to/authorized/firmware.bin /path/to/authorized/cart.bin
 sha256sum -- /path/to/authorized/firmware.bin /path/to/authorized/cart.bin
 ~~~
 
-Both sizes must be 8192. A size or profile mismatch is a stop: do not pad,
+An unsupported size or profile is a stop: do not pad,
 truncate, rename compressed content to make it look raw, or search for
 third-party firmware or games. Keep these local identities, files and raw logs
 private. Install the pair into the same candidate system and ROM locations;

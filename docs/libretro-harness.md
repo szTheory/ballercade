@@ -58,7 +58,7 @@ documents only the synthetic route; it does not qualify historical content.
   from `RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY`, and passes the borrowed cart
   span directly to `ballercade_load`. Only this host adapter opens the firmware
   file; the native machine stays path-agnostic.
-- Each load requires a non-null cart pointer of exactly 8 KiB, a readable
+- Each load requires a non-null raw cart of exactly 4 KiB or 8 KiB, a readable
   firmware file of exactly 8 KiB, a system directory, and successful
   `RETRO_PIXEL_FORMAT_XRGB8888` negotiation. Refused loads leave an existing
   machine active and emit no video or audio callback.

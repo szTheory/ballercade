@@ -35,3 +35,23 @@ execute_process(COMMAND "${RUNNER}" --firmware "${BOOT}.missing" --cart "${CART}
 if(NOT missing_exit EQUAL 1 OR NOT missing_err MATCHES "unavailable")
   message(FATAL_ERROR "missing input did not produce an actionable refusal, exit=${missing_exit}, stderr=${missing_err}")
 endif()
+
+# The generated boot jumps to 0x2000. A cartridge of Z80 HALT bytes provides
+# a small raw image with a fetch witness and no dependency on retail content.
+set(short_cart "${CART}.runner-4k")
+string(REPEAT "v" 4096 halt_bytes)
+file(WRITE "${short_cart}" "${halt_bytes}")
+execute_process(
+  COMMAND "${RUNNER}" --firmware "${BOOT}" --cart "${short_cart}" --ticks 32 --trace
+  RESULT_VARIABLE short_exit OUTPUT_VARIABLE short_out ERROR_VARIABLE short_err TIMEOUT 5)
+file(APPEND "${short_cart}" "v")
+execute_process(
+  COMMAND "${RUNNER}" --firmware "${BOOT}" --cart "${short_cart}" --ticks 32
+  RESULT_VARIABLE invalid_exit ERROR_VARIABLE invalid_err TIMEOUT 5)
+file(REMOVE "${short_cart}")
+if(NOT short_exit EQUAL 2 OR NOT short_out MATCHES "kind=fetch address=0x2000.*value=0x76")
+  message(FATAL_ERROR "expected a fetch from a 4 KiB cart, exit=${short_exit}, stdout=${short_out}, stderr=${short_err}")
+endif()
+if(NOT invalid_exit EQUAL 1 OR NOT invalid_err MATCHES "unsupported image extent")
+  message(FATAL_ERROR "4 KiB plus one byte must be refused, exit=${invalid_exit}, stderr=${invalid_err}")
+endif()

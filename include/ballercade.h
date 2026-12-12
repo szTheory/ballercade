@@ -11,6 +11,7 @@ extern "C" {
 
 #define BALLERCADE_PROFILE_ID "ballercade-astrocade-home-v1"
 #define BALLERCADE_FIRMWARE_BYTES 8192u
+#define BALLERCADE_CART_4K_BYTES 4096u
 #define BALLERCADE_CART_BYTES 8192u
 #define BALLERCADE_VIDEO_WIDTH 160u
 #define BALLERCADE_VIDEO_HEIGHT 102u
@@ -50,7 +51,7 @@ typedef struct ballercade_profile_metadata {
     const char *id;
     const char *name;
     uint32_t firmware_bytes;
-    uint32_t cart_bytes;
+    uint32_t cart_bytes; /* Cartridge ROM window size in bytes. */
     uint32_t video_width;
     uint32_t video_height;
     uint32_t audio_rate;

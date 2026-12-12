@@ -803,6 +803,14 @@ static int test_load_transactionality(void) {
              LF_INVALID_ARGUMENT,
          "reject BCF1 descriptor with wrong image length");
   memcpy(temp, envelope, ENVELOPE_BYTES);
+  write_u32_le(temp + 16U, 4096U);
+  EXPECT(malformed_load(instance, temp, ENVELOPE_BYTES - 4096U, NULL,
+                        "load.short_cartridge") == LF_INVALID_ARGUMENT,
+         "reject compact BCF1 with a 4 KiB cartridge");
+  EXPECT(malformed_load(instance, temp, ENVELOPE_BYTES, NULL,
+                        "load.short_cartridge_descriptor") == LF_INVALID_ARGUMENT,
+         "reject the 4 KiB cartridge descriptor at the fixed BCF1 envelope size");
+  memcpy(temp, envelope, ENVELOPE_BYTES);
   EXPECT(malformed_load(instance, temp, ENVELOPE_BYTES,
                         "wrong-configuration", "load.wrong_configuration") ==
              LF_UNSUPPORTED,

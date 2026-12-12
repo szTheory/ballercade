@@ -7,14 +7,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-static bool read_image(const char *path, uint8_t *buffer, size_t capacity) {
+static size_t read_image(const char *path, uint8_t *buffer, size_t capacity) {
     FILE *file = fopen(path, "rb");
-    if (file == NULL) return false;
+    if (file == NULL) return 0u;
     size_t count = fread(buffer, 1, capacity, file);
     int extra = fgetc(file);
-    bool ok = count == capacity && extra == EOF && ferror(file) == 0;
+    bool ok = extra == EOF && ferror(file) == 0;
     fclose(file);
-    return ok;
+    return ok ? count : 0u;
 }
 
 static bool parse_ticks(const char *text, uint64_t *ticks) {
@@ -29,6 +29,7 @@ static bool parse_ticks(const char *text, uint64_t *ticks) {
 
 static void usage(FILE *out) {
     fputs("Usage: ballercade-run --firmware FILE --cart FILE --ticks N [--trace]\n"
+          "Provide 8 KiB of firmware and a raw 4 KiB or 8 KiB cartridge.\n"
           "A completed frame exits 0; a valid budget reached before a frame exits 2;\n"
           "unavailable inputs, invalid requests and other failures exit 1.\n", out);
 }
@@ -77,8 +78,10 @@ int main(int argc, char **argv) {
 
     uint8_t firmware[BALLERCADE_FIRMWARE_BYTES];
     uint8_t cart[BALLERCADE_CART_BYTES];
-    if (!read_image(firmware_path, firmware, sizeof(firmware)) ||
-        !read_image(cart_path, cart, sizeof(cart))) {
+    size_t firmware_size = read_image(firmware_path, firmware, sizeof(firmware));
+    size_t cart_size = firmware_size == sizeof(firmware)
+        ? read_image(cart_path, cart, sizeof(cart)) : 0u;
+    if (cart_size == 0u) {
         fputs("ballercade-run: fixture input is unavailable or has an unsupported extent\n", stderr);
         return 1;
     }
@@ -89,7 +92,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     ballercade_span firmware_span = {firmware, sizeof(firmware)};
-    ballercade_span cart_span = {cart, sizeof(cart)};
+    ballercade_span cart_span = {cart, cart_size};
     ballercade_status status = ballercade_load(machine, BALLERCADE_PROFILE_ID,
                                                firmware_span, cart_span);
     if (status != BALLERCADE_OK) {
