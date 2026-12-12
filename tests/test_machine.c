@@ -313,6 +313,101 @@ static bool test_block_io(const fixture *f) {
     return true;
 }
 
+static bool test_magic_expand(const fixture *f) {
+    static const uint8_t program[] = {
+        0x3e, 0x09, 0xd3, 0x19,       /* Map zero to 1 and one to 2. */
+        0x3e, 0x08, 0xd3, 0x0c,       /* Expand, starting at the high nibble. */
+        0x3e, 0xa3, 0x32, 0x00, 0x00, /* 1010 => 2,1,2,1. */
+        0x32, 0x05, 0x40,             /* Direct RAM does not advance the nibble. */
+        0x32, 0x01, 0x00,             /* 0011 => 1,1,2,2. */
+        0x32, 0x04, 0x00,             /* High nibble again. */
+        0x3e, 0xf0, 0x32, 0x02, 0x40,
+        0x3e, 0x28, 0xd3, 0x0c,       /* Reprogramming resets to high. */
+        0x3e, 0xa3, 0x32, 0x02, 0x00, /* Expand, then XOR with 0xf0. */
+        0x3e, 0x30, 0x32, 0x03, 0x40,
+        0x3e, 0x18, 0xd3, 0x0c,
+        0x3e, 0xa3, 0x32, 0x03, 0x00, /* Expand, then OR with 0x30. */
+        0x76
+    };
+    static const uint8_t expected[] = {0x99, 0x5a, 0x69, 0xb9, 0x99, 0xa3};
+    uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+    memcpy(cart, program, sizeof(program));
+    fixture test = {f->boot, cart};
+    ballercade_machine *machine = new_loaded_machine(&test);
+    REQUIRE(machine != NULL);
+    uint8_t video[FRAME_BYTES];
+    int16_t audio[800];
+    ballercade_input input = make_input(0);
+    ballercade_advance_request request;
+    request_buffers(&request, &input, video, sizeof(video), audio, 800,
+                    NULL, 0, BALLERCADE_MAX_ADVANCE_TSTATES);
+    ballercade_advance_result result = ballercade_advance(machine, &request);
+    REQUIRE(result.status == BALLERCADE_OK && result.frame_complete);
+    for (size_t i = 0; i < sizeof(expected); i++) {
+        uint8_t packed = 0;
+        REQUIRE(ballercade_inspect(machine, (uint16_t)(0x4000u + i), &packed) == BALLERCADE_OK);
+        REQUIRE(packed == expected[i]);
+    }
+    ballercade_destroy(machine);
+    return true;
+}
+
+static bool test_scanline_irq(const fixture *f) {
+    static const uint8_t startup[] = {
+        0x31, 0xf0, 0x4f,             /* LD SP, 0x4ff0 */
+        0x3e, 0x21, 0xed, 0x47,       /* LD I, 0x21 (via A) */
+        0xed, 0x5e,                   /* IM 2 */
+        0x3e, 0x4a, 0xd3, 0x0d,       /* Vector at 0x214a. */
+        0x3e, 0x28, 0xd3, 0x0f,       /* Home line 40. */
+        0x3e, 0x08, 0xd3, 0x0e,       /* Enable scanline IRQ. */
+        0xfb,                         /* EI */
+        0x76, 0x18, 0xfd,             /* Halt, then loop back after IRQ. */
+    };
+    static const uint8_t handler[] = {
+        0x21, 0x00, 0x40, 0x34,       /* INC (HL) at 0x4000. */
+        0xfb, 0xed, 0x4d,             /* EI, RETI */
+    };
+    static const uint8_t controls[] = {0x08, 0x00, 0x0c};
+    uint8_t video[FRAME_BYTES];
+    int16_t audio[800];
+    ballercade_input input = make_input(0);
+    for (size_t mode = 0; mode < sizeof(controls); mode++) {
+        uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+        memcpy(cart, startup, sizeof(startup));
+        cart[18] = controls[mode];
+        memcpy(cart + 0x100, handler, sizeof(handler));
+        cart[0x14a] = 0x00;
+        cart[0x14b] = 0x21;
+        fixture test = {f->boot, cart};
+        ballercade_machine *machine = new_loaded_machine(&test);
+        REQUIRE(machine != NULL);
+        ballercade_advance_request request;
+        /* Line 40 begins at (40 + 22) * 455 / 4 CPU T-states. */
+        request_buffers(&request, &input, video, sizeof(video), audio, 800,
+                        NULL, 0, 7052);
+        ballercade_advance_result result = ballercade_advance(machine, &request);
+        uint8_t marker = 0;
+        REQUIRE(result.status == BALLERCADE_OK && !result.frame_complete);
+        REQUIRE(ballercade_inspect(machine, 0x4000, &marker) == BALLERCADE_OK);
+        REQUIRE(marker == 0);
+        request.tstates = 128;
+        result = ballercade_advance(machine, &request);
+        REQUIRE(result.status == BALLERCADE_OK && !result.frame_complete);
+        REQUIRE(ballercade_inspect(machine, 0x4000, &marker) == BALLERCADE_OK);
+        REQUIRE(marker == (controls[mode] == 0 ? 0 : 1));
+        request.tstates = BALLERCADE_MAX_ADVANCE_TSTATES;
+        REQUIRE(ballercade_advance(machine, &request).frame_complete);
+        REQUIRE(ballercade_advance(machine, &request).frame_complete);
+        REQUIRE(ballercade_inspect(machine, 0x4000, &marker) == BALLERCADE_OK);
+        REQUIRE(marker == (controls[mode] == 0 ? 0 : 2));
+        REQUIRE(ballercade_reset(machine) == BALLERCADE_OK);
+        REQUIRE(ballercade_inspect(machine, 0x4000, &marker) == BALLERCADE_OK);
+        REQUIRE(marker == 0);
+        ballercade_destroy(machine);
+    }
+    return true;
+}
+
 static bool test_devices(const fixture *f) {
     static const uint8_t inputs[] = {0x00u, 0x08u, 0x10u, 0x18u};
     static const uint8_t expected_bytes[] = {0x00u, 0xc0u, 0x30u, 0xf0u};
@@ -632,8 +727,10 @@ int main(int argc, char **argv) {
     }
     bool ok = false;
     if (strcmp(case_name, "magic") == 0) ok = test_magic(&f);
+    else if (strcmp(case_name, "magic_expand") == 0) ok = test_magic_expand(&f);
     else if (strcmp(case_name, "bus") == 0) ok = test_bus(&f);
     else if (strcmp(case_name, "block_io") == 0) ok = test_block_io(&f);
+    else if (strcmp(case_name, "scanline_irq") == 0) ok = test_scanline_irq(&f);
     else if (strcmp(case_name, "devices") == 0) ok = test_devices(&f);
     else if (strcmp(case_name, "boundaries") == 0) ok = test_boundaries(&f);
     else if (strcmp(case_name, "determinism") == 0) ok = test_determinism(&f);

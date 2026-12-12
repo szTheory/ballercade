@@ -11,7 +11,10 @@
 enum {
     SCREEN_SIZE = 4096,
     SCREEN_BYTES_PER_ROW = 40,
-    RASTER_FRAME_NUMERATOR = 59605,
+    RASTER_CLOCKS_PER_LINE = 455,
+    RASTER_LINES_PER_FRAME = 262,
+    RASTER_TOP_BORDER = 22,
+    RASTER_FRAME_NUMERATOR = RASTER_CLOCKS_PER_LINE * RASTER_LINES_PER_FRAME / 2,
     SAMPLE_RATE_NUMERATOR = 384000
 };
 
@@ -26,6 +29,7 @@ struct ballercade_machine {
     uint8_t palette[8];
     uint8_t io_registers[32];
     uint8_t magic_control;
+    bool magic_low_nibble_next;
     uint8_t horizontal_boundary;
     ballercade_input input;
     bool loaded;
@@ -33,6 +37,8 @@ struct ballercade_machine {
     uint8_t master_counter;
     uint8_t tone_a_counter;
     bool tone_a_high;
+    bool scanline_irq_pending;
+    uint8_t scanline_irq_vector;
     uint64_t frame_phase;
     uint64_t sample_phase;
     uint64_t total_tstates;
@@ -112,12 +118,26 @@ static uint8_t read_memory(const ballercade_machine *machine, uint16_t address) 
     return 0xffu;
 }
 
+static uint8_t expand_magic_pixels(ballercade_machine *machine, uint8_t packed) {
+    unsigned bits = machine->magic_low_nibble_next ? packed : packed >> 4u;
+    unsigned colors = machine->io_registers[0x19u];
+    uint8_t pixels = 0;
+    machine->magic_low_nibble_next = !machine->magic_low_nibble_next;
+    for (unsigned i = 0; i < 4u; i++) {
+        unsigned index = (bits >> i) & 1u;
+        unsigned color = (colors >> (2u * index)) & 3u;
+        pixels = (uint8_t)(pixels | (color << (2u * i)));
+    }
+    return pixels;
+}
+
 static void write_memory(ballercade_machine *machine, uint16_t address,
                          uint8_t value, uint64_t timestamp) {
     if (address < 0x1000u) {
         uint16_t destination = (uint16_t)(0x4000u + address);
         uint8_t previous = machine->screen[address];
-        uint8_t transformed = value;
+        uint8_t transformed = (machine->magic_control & 0x08u) != 0u ?
+            expand_magic_pixels(machine, value) : value;
         if ((machine->magic_control & 0x20u) != 0u) transformed ^= previous;
         else if ((machine->magic_control & 0x10u) != 0u) transformed |= previous;
         machine->screen[address] = transformed;
@@ -155,11 +175,17 @@ static void write_port(ballercade_machine *machine, uint16_t address,
         machine->palette[(address >> 8u) & 7u] = value;
     } else if (port == 0x0cu) {
         machine->magic_control = value;
+        machine->magic_low_nibble_next = false;
         machine->io_registers[port] = value;
+    } else if (port >= 0x0du && port <= 0x0fu) {
+        machine->io_registers[port] = value;
+        machine->scanline_irq_pending = false;
     } else if (port >= 0x10u && port <= 0x17u) {
         machine->io_registers[port] = value;
     } else if (port == 0x18u) {
         machine->io_registers[0x10u + ((address >> 8u) & 7u)] = value;
+    } else if (port == 0x19u) {
+        machine->io_registers[port] = value;
     }
     trace_event(machine, timestamp, BALLERCADE_DEVICE_CPU,
                 BALLERCADE_TRACE_IO_WRITE, port, 0, value, 0);
@@ -183,7 +209,8 @@ static void service_bus(ballercade_machine *machine, uint64_t *pins,
         }
     } else if ((*pins & Z80_IORQ) != 0u) {
         if ((*pins & Z80_M1) != 0u) {
-            Z80_SET_DATA(*pins, 0xffu);
+            Z80_SET_DATA(*pins, machine->scanline_irq_vector);
+            machine->scanline_irq_pending = false;
         } else if ((*pins & Z80_RD) != 0u) {
             value = read_port(machine, address);
             *pins = (*pins & ~UINT64_C(0x00ff0000)) | ((uint64_t)value << 16);
@@ -192,6 +219,22 @@ static void service_bus(ballercade_machine *machine, uint64_t *pins,
         } else if ((*pins & Z80_WR) != 0u) {
             write_port(machine, address, value, timestamp);
         }
+    }
+}
+
+static void scanline_irq_clock(ballercade_machine *machine) {
+    uint8_t control = machine->io_registers[0x0eu];
+    if ((control & 0x08u) == 0u) return;
+    unsigned line = ((unsigned)machine->io_registers[0x0fu] + RASTER_TOP_BORDER) %
+                    RASTER_LINES_PER_FRAME;
+    unsigned target = line * RASTER_CLOCKS_PER_LINE;
+    uint64_t before = 2u * machine->frame_phase;
+    uint64_t after = before + 4u;
+    bool wraps = after >= (uint64_t)RASTER_FRAME_NUMERATOR * 2u;
+    if (wraps) machine->scanline_irq_pending = false;
+    if ((target == 0u && wraps) || (before < target && after >= target)) {
+        machine->scanline_irq_pending = true;
+        machine->scanline_irq_vector = machine->io_registers[0x0du];
     }
 }
 
@@ -336,6 +379,7 @@ ballercade_status ballercade_reset(ballercade_machine *machine) {
     memset(machine->palette, 0, sizeof(machine->palette));
     memset(machine->io_registers, 0, sizeof(machine->io_registers));
     machine->magic_control = 0;
+    machine->magic_low_nibble_next = false;
     machine->horizontal_boundary = 0;
     memset(&machine->input, 0, sizeof(machine->input));
     for (size_t i = 0; i < 4u; i++) machine->input.rotary[i] = 128u;
@@ -343,6 +387,8 @@ ballercade_status ballercade_reset(ballercade_machine *machine) {
     machine->tone_a_counter = 0;
     machine->tone_a_high = false;
     machine->frame_phase = 0;
+    machine->scanline_irq_pending = false;
+    machine->scanline_irq_vector = 0xffu;
     machine->sample_phase = 0;
     machine->total_tstates = 0;
     machine->complete_frames = 0;
@@ -407,9 +453,16 @@ ballercade_advance_result ballercade_advance(ballercade_machine *machine,
 
     for (uint64_t i = 0; i < actual; i++) {
         uint64_t timestamp = machine->total_tstates + 1u;
+        machine->pins &= ~Z80_INT;
+        if (machine->scanline_irq_pending) {
+            machine->pins |= Z80_INT;
+            if ((machine->io_registers[0x0eu] & 0x04u) != 0u)
+                machine->scanline_irq_pending = false;
+        }
         machine->pins = z80_tick(&machine->cpu, machine->pins);
         service_bus(machine, &machine->pins, timestamp);
         sound_clock_tstate(machine, timestamp);
+        scanline_irq_clock(machine);
         machine->frame_phase += 2u;
         machine->total_tstates = timestamp;
         if (machine->frame_phase >= (uint64_t)RASTER_FRAME_NUMERATOR) {

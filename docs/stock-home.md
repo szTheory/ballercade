@@ -18,10 +18,12 @@ are not copies of the historical system ROM or a commercial cartridge.
 The profile follows the Bally low-resolution memory map: 8 KiB resident ROM,
 8 KiB cartridge ROM, and 4 KiB screen RAM. Only the first 4 KiB of writes into
 the ROM space reach the Magic RAM window. The selected Magic subset supports
-direct writes, OR, and XOR; the fixture uses XOR through control bit 5. Other
-Magic operations and expansion aliases remain unverified. In particular, the
-documented stock low-resolution map places Magic RAM at `0x0000..0x0fff`; the
-fixture checks `0x0fff` and confirms that a write at `0x1000` does not wrap.
+direct writes, two-color expansion, OR and XOR. Control bit 3 expands one
+nibble per Magic write, alternating high and low. A write to the Magic
+control port `0x0c` restarts at the high nibble. Port `0x19` supplies the 2-bit
+color indices for zero and one in bits 0–1 and 2–3. Expansion precedes OR or
+XOR. Shift, rotate and pixel reversal remain outside this subset. The fixture
+checks `0x0fff` and confirms that a write at `0x1000` leaves screen RAM alone.
 
 The low-resolution screen has 40 packed bytes per row and 102 active rows.
 Each byte contains four 2-bit pixels, with the most significant pair at the
@@ -44,6 +46,13 @@ half-ticks per CPU state against 59,605 half-ticks per frame. Frame `n` is
 visible at `ceil(n * 59,605 / 2)` T-states: the first four events are 29,803,
 59,605, 89,408, and 119,210. A positive call stops at its guest budget or the
 next complete frame, whichever comes first. It never uses host wall time.
+
+The scanline interrupt uses port `0x0f` for the home raster line, `0x0e` bit
+3 for enable, and `0x0d` for the Z80 acknowledge byte. The scanline count
+starts at the active image, 22 lines into this raster. Interrupt control bit
+2 selects a one-CPU-tick pulse. In level mode the request clears on
+acknowledge, frame wrap or a write to any of the three interrupt registers.
+Lightpen interrupts are outside the stock subset.
 
 The controller subset reads four independent active-high digital ports at
 `0x10..0x13`; port 0 assigns right to bit 3 and trigger to bit 4. These switch
