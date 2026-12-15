@@ -37,6 +37,10 @@ def write_config(profile: Path) -> Path:
         "savestate_directory": profile / "states",
         "playlist_directory": profile / "playlists",
         "log_dir": profile / "logs",
+        "rgui_config_directory": profile / "config",
+        "input_remapping_directory": profile / "remaps",
+        "core_options_path": profile / "config/core-options.cfg",
+        "screenshot_directory": profile / "screenshots",
         "config_save_on_exit": "false",
         "history_list_enable": "false",
         "auto_overrides_enable": "false",
@@ -74,19 +78,23 @@ def run_retroarch(
     digests: list[str] = []
     for attempt in range(1, args.repeat + 1):
         profile = run_dir / f"attempt-{attempt}"
-        for folder in ("system", "saves", "states", "logs", "playlists", "xdg-config",
-                       "xdg-data", "xdg-cache", "xdg-state"):
+        for folder in ("system", "saves", "states", "logs", "playlists", "config",
+                       "remaps", "screenshots", "xdg-config", "xdg-data", "xdg-cache",
+                       "xdg-state"):
             (profile / folder).mkdir(parents=True)
         shutil.copyfile(firmware, profile / "system/ballercade-boot.bin")
         config = write_config(profile)
         screenshot = profile / "last-frame.png"
         log = profile / "logs/retroarch.log"
-        env = os.environ.copy()
-        for key in ("CONFIG", "DATA", "CACHE", "STATE"):
-            env[f"XDG_{key}_HOME"] = str(profile / f"xdg-{key.lower()}")
+        xdg = {f"XDG_{key}_HOME": str(profile / f"xdg-{key.lower()}")
+               for key in ("CONFIG", "DATA", "CACHE", "STATE")}
+        env = {**os.environ, **xdg}
         if args.flatpak:
+            # Flatpak replaces the XDG homes, including any passed with --env, so
+            # set them by running env(1) inside the sandbox.
             command = ["flatpak", "run", "--die-with-parent", f"--filesystem={run_dir}",
-                       "org.libretro.RetroArch"]
+                       "--command=env", "org.libretro.RetroArch",
+                       *(f"{key}={value}" for key, value in xdg.items()), "retroarch"]
         else:
             command = [args.retroarch]
         command += ["--verbose", "--config", str(config), "-L", str(core),

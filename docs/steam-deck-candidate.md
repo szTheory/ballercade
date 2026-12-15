@@ -59,7 +59,9 @@ python3 tools/replay-deck-candidate.py /path/to/private/candidate.json \
 
 Omit both media options for the bundled smoke pair. Use `--flatpak` for
 the installed RetroArch Flatpak or `--retroarch PATH` for another native
-binary. For a headless Linux session, start RetroArch in a virtual display.
+binary. The replay points RetroArch's configuration, remap, core option and
+screenshot paths into its own profile. The Flatpak route has not been checked
+on a Flatpak install. For a headless Linux session, start RetroArch in a virtual display.
 The command defaults to two cold 180-frame launches. Each attempt stores
 its own config, saves, states, playlists, log and last-frame screenshot
 under `.local/retroarch-replays/`. The automated replay disables frontend
