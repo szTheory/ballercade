@@ -141,8 +141,8 @@ static void write_memory(ballercade_machine *machine, uint16_t address,
         uint8_t previous = machine->screen[address];
         uint8_t transformed = (machine->magic_control & 0x08u) != 0u ?
             expand_magic_pixels(machine, value) : value;
-        if ((machine->magic_control & 0x20u) != 0u) transformed ^= previous;
-        else if ((machine->magic_control & 0x10u) != 0u) transformed |= previous;
+        if ((machine->magic_control & 0x10u) != 0u) transformed |= previous;
+        else if ((machine->magic_control & 0x20u) != 0u) transformed ^= previous;
         machine->screen[address] = transformed;
         trace_event(machine, timestamp, BALLERCADE_DEVICE_MAGIC,
                     BALLERCADE_TRACE_MAGIC_WRITE, address, destination,
