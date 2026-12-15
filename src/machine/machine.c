@@ -40,6 +40,7 @@ struct ballercade_machine {
     uint8_t tone_a_counter;
     bool tone_a_high;
     bool scanline_irq_pending;
+    bool scanline_irq_driven_last_tick;
     uint8_t scanline_irq_vector;
     uint64_t frame_phase;
     uint64_t sample_phase;
@@ -399,6 +400,7 @@ ballercade_status ballercade_reset(ballercade_machine *machine) {
     machine->tone_a_high = false;
     machine->frame_phase = 0;
     machine->scanline_irq_pending = false;
+    machine->scanline_irq_driven_last_tick = false;
     machine->scanline_irq_vector = 0xffu;
     machine->sample_phase = 0;
     machine->total_tstates = 0;
@@ -464,13 +466,19 @@ ballercade_advance_result ballercade_advance(ballercade_machine *machine,
 
     for (uint64_t i = 0; i < actual; i++) {
         uint64_t timestamp = machine->total_tstates + 1u;
+        bool driven = machine->scanline_irq_pending;
         machine->pins &= ~Z80_INT;
-        if (machine->scanline_irq_pending) {
-            machine->pins |= Z80_INT;
-            if ((machine->io_registers[0x0eu] & 0x04u) != 0u)
-                machine->scanline_irq_pending = false;
-        }
+        if (driven) machine->pins |= Z80_INT;
         machine->pins = z80_tick(&machine->cpu, machine->pins);
+        /* The CPU checks, at an instruction boundary, the INT level of the
+           tick before it. A pulse-mode request lasts until the first boundary
+           that saw it, whether or not interrupts were enabled there. An
+           accepted request is cleared by its acknowledge cycle instead. */
+        if (driven && machine->scanline_irq_driven_last_tick &&
+            (machine->io_registers[0x0eu] & 0x04u) != 0u &&
+            z80_opdone(&machine->cpu))
+            machine->scanline_irq_pending = false;
+        machine->scanline_irq_driven_last_tick = driven;
         service_bus(machine, &machine->pins, timestamp);
         sound_clock_tstate(machine, timestamp);
         scanline_irq_clock(machine);

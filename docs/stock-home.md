@@ -58,9 +58,16 @@ next complete frame, whichever comes first. It never uses host wall time.
 
 The scanline interrupt uses port `0x0f` for the home raster line, `0x0e` bit
 3 for enable, and `0x0d` for the Z80 acknowledge byte. The scanline count
-starts at the active image, 22 lines into this raster. Interrupt control bit
-2 selects a one-CPU-tick pulse. In level mode the request clears on
-acknowledge, frame wrap or a write to any of the three interrupt registers.
+starts at the active image, 22 lines into this raster. In level mode (control
+bit 2 clear) the request clears on acknowledge, frame wrap or a write to any of
+the three interrupt registers. Bit 2 selects pulse mode: the request is held
+until the CPU reaches its first instruction boundary that can see it. The CPU
+takes it there if interrupts are enabled, including from HALT, and the request
+is discarded otherwise. The boundary that ends `EI` counts as one where
+interrupts are disabled. The pinned
+[MAME Astrocade video model](https://github.com/mamedev/mame/blob/148ff819fe7d13dde7a208f65566f4e747b5f3c5/src/mame/bally/astrocde_v.cpp#L441)
+describes this mode as asserting for one instruction; exact hardware pulse
+timing is unverified.
 Lightpen interrupts are outside the stock subset.
 
 The controller subset reads four independent active-high digital ports at

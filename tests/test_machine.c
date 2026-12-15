@@ -408,6 +408,74 @@ static bool test_scanline_irq(const fixture *f) {
     return true;
 }
 
+/* Run `cart` for one complete frame per call with neutral input. */
+static bool run_frame(ballercade_machine *machine, uint8_t *video) {
+    int16_t audio[800];
+    ballercade_input input = make_input(0);
+    ballercade_advance_request request;
+    request_buffers(&request, &input, video, FRAME_BYTES, audio, 800,
+                    NULL, 0, BALLERCADE_MAX_ADVANCE_TSTATES);
+    ballercade_advance_result result = ballercade_advance(machine, &request);
+    return result.status == BALLERCADE_OK && result.frame_complete;
+}
+
+/* Pulse mode must deliver every request to a CPU that leaves interrupts on,
+   wherever the scanline falls inside an instruction. */
+static bool test_irq_pulse(const fixture *f) {
+    enum { FRAMES = 8 };
+    static const uint8_t startup[] = {
+        0x31, 0xf0, 0x4f,             /* LD SP, 0x4ff0 */
+        0x3e, 0x21, 0xed, 0x47,       /* LD I, 0x21 */
+        0xed, 0x5e,                   /* IM 2 */
+        0x3e, 0x00, 0xd3, 0x0d,       /* Vector at 0x2100. */
+        0x3e, 0x00, 0xd3, 0x0f,       /* Home line, patched below. */
+        0x3e, 0x0c, 0xd3, 0x0e,       /* Enable pulse-mode scanline IRQ. */
+        0xfb,                         /* EI */
+    };
+    static const uint8_t handler[] = {
+        0x21, 0x00, 0x40, 0x34,       /* INC (HL) at 0x4000. */
+        0xfb, 0xed, 0x4d,             /* EI, RETI */
+    };
+    static const struct { uint8_t bytes[9]; size_t size; } loops[] = {
+        {{0x76, 0x18, 0xfd}, 3},                         /* HALT */
+        {{0x00, 0x00, 0x18, 0xfc}, 4},                   /* NOP, NOP */
+        {{0x3a, 0x00, 0x40, 0x23, 0x18, 0xfa}, 6},       /* 13 T and 6 T. */
+        {{0xdd, 0x23, 0xed, 0x44, 0xcb, 0x00, 0x18, 0xf8}, 8}, /* Prefixed. */
+    };
+    static const uint8_t lines[] = {0, 1, 39, 40, 41, 101, 150, 239, 240};
+    uint8_t video[FRAME_BYTES];
+    for (size_t loop = 0; loop < sizeof(loops) / sizeof(loops[0]); loop++) {
+        for (size_t line = 0; line < sizeof(lines); line++) {
+            uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+            memcpy(cart, startup, sizeof(startup));
+            cart[14] = lines[line];
+            memcpy(cart + sizeof(startup), loops[loop].bytes, loops[loop].size);
+            cart[0x100] = 0x80;
+            cart[0x101] = 0x21;
+            memcpy(cart + 0x180, handler, sizeof(handler));
+            fixture test = {f->boot, cart};
+            ballercade_machine *machine = new_loaded_machine(&test);
+            REQUIRE(machine != NULL);
+            for (unsigned frame = 1; frame <= FRAMES; frame++) {
+                REQUIRE(run_frame(machine, video));
+                /* Home line 240 is raster line 0: it is raised at the wrap
+                   and taken in the following frame. */
+                unsigned expected = lines[line] == 240u ? frame - 1u : frame;
+                uint8_t taken = 0;
+                REQUIRE(ballercade_inspect(machine, 0x4000, &taken) == BALLERCADE_OK);
+                if (taken != expected) {
+                    fprintf(stderr, "loop %zu line %u frame %u: taken %u, expected %u\n",
+                            loop, lines[line], frame, taken, expected);
+                    ballercade_destroy(machine);
+                    return false;
+                }
+            }
+            ballercade_destroy(machine);
+        }
+    }
+    return true;
+}
+
 static bool test_vertical_blank(const fixture *f) {
     static const uint8_t program[] = {
         0x3e, 0x07, 0xd3, 0x01,       /* Right palette, pixel 1. */
@@ -805,6 +873,7 @@ int main(int argc, char **argv) {
     else if (strcmp(case_name, "bus") == 0) ok = test_bus(&f);
     else if (strcmp(case_name, "block_io") == 0) ok = test_block_io(&f);
     else if (strcmp(case_name, "scanline_irq") == 0) ok = test_scanline_irq(&f);
+    else if (strcmp(case_name, "irq_pulse") == 0) ok = test_irq_pulse(&f);
     else if (strcmp(case_name, "devices") == 0) ok = test_devices(&f);
     else if (strcmp(case_name, "boundaries") == 0) ok = test_boundaries(&f);
     else if (strcmp(case_name, "determinism") == 0) ok = test_determinism(&f);
