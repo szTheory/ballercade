@@ -693,6 +693,55 @@ static bool test_magic_carry_replay(const fixture *f) {
     return ok;
 }
 
+/* An interrupt between two Magic writes keeps the carry, including a handler
+   that rewrites the interrupt ports. The HALT puts the interrupt between them. */
+static bool check_carry_interrupt(const fixture *f) {
+    static const uint8_t startup[] = {
+        0x31, 0xf0, 0x4f,             /* LD SP, 0x4ff0 */
+        0x3e, 0x21, 0xed, 0x47,       /* LD I, 0x21 (via A) */
+        0xed, 0x5e,                   /* IM 2 */
+        0x3e, 0x4a, 0xd3, 0x0d,       /* Vector at 0x214a. */
+        0x3e, 0x28, 0xd3, 0x0f,       /* Home line 40. */
+        0x3e, 0x01, 0xd3, 0x0c,       /* Shift 1. */
+        0x3e, 0x1b, 0x32, 0x00, 0x00,
+        0x3e, 0x08, 0xd3, 0x0e,       /* Enable scanline IRQ. */
+        0xfb, 0x76,                   /* EI, then wait for it. */
+        0x3e, 0x00, 0x32, 0x01, 0x00,
+        0xf3, 0x76
+    };
+    static const uint8_t handler[] = {
+        0x3e, 0x4a, 0xd3, 0x0d,       /* Rewrite the vector, */
+        0x3e, 0x28, 0xd3, 0x0f,       /* the line */
+        0xaf, 0xd3, 0x0e,             /* and the control, turning it off. */
+        0x21, 0x00, 0x41, 0x34,       /* Count at 0x4100. */
+        0xed, 0x4d                    /* RETI */
+    };
+    uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+    memcpy(cart, startup, sizeof(startup));
+    memcpy(cart + 0x100, handler, sizeof(handler));
+    cart[0x14a] = 0x00;
+    cart[0x14b] = 0x21;
+    fixture test = {f->boot, cart};
+    ballercade_machine *machine = new_loaded_machine(&test);
+    uint8_t video[FRAME_BYTES];
+    bool ok = machine != NULL && run_frame(machine, video);
+    if (!ok) fprintf(stderr, "MAGIC_TRANSFORM_ORACLE carry_interrupt: did not run\n");
+    static const uint16_t addresses[] = {0x4000, 0x4001, 0x4100};
+    static const uint8_t expected[] = {0x06, 0xc0, 0x01};
+    for (size_t i = 0; ok && i < 3; i++) {
+        uint8_t actual = 0;
+        if (ballercade_inspect(machine, addresses[i], &actual) != BALLERCADE_OK ||
+            actual != expected[i]) {
+            fprintf(stderr, "MAGIC_TRANSFORM_ORACLE carry_interrupt: "
+                            "0x%04x is 0x%02x, not 0x%02x\n",
+                    addresses[i], actual, expected[i]);
+            ok = false;
+        }
+    }
+    ballercade_destroy(machine);
+    return ok;
+}
+
 /* Every expectation runs so that each failing name is printed. */
 static bool test_magic_transform(const fixture *f) {
     bool ok = true;
@@ -712,6 +761,7 @@ static bool test_magic_transform(const fixture *f) {
     ok = check_carry_screen(machine) && ok;
     ballercade_destroy(machine);
     ok = test_magic_carry_replay(f) && ok;
+    ok = check_carry_interrupt(f) && ok;
     REQUIRE(ok);
     return true;
 }
