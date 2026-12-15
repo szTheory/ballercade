@@ -5,6 +5,7 @@
 #include "z80.h"
 
 #include <limits.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -76,6 +77,26 @@ static const ballercade_profile_metadata profile_metadata = {
     .cpu_clock_denominator = BALLERCADE_CPU_CLOCK_DENOMINATOR
 };
 
+/* Kinds that a full trace keeps in preference to ordinary bus records. */
+static bool is_retained_kind(uint8_t kind) {
+    return kind == BALLERCADE_TRACE_MAGIC_WRITE || kind == BALLERCADE_TRACE_FRAME ||
+           kind == BALLERCADE_TRACE_INTERRUPT_ACK;
+}
+
+/* The record a full trace gives up for a retained `kind`: the latest one that is
+   not retained or, for an acknowledge only, else the latest Magic write. Returns
+   SIZE_MAX when there is none. */
+static size_t replaceable_record(const ballercade_machine *machine, uint8_t kind) {
+    for (size_t i = machine->active_trace_written; i > 0u; i--)
+        if (!is_retained_kind(machine->active_trace[i - 1u].kind)) return i - 1u;
+    if (kind == BALLERCADE_TRACE_INTERRUPT_ACK) {
+        for (size_t i = machine->active_trace_written; i > 0u; i--)
+            if (machine->active_trace[i - 1u].kind == BALLERCADE_TRACE_MAGIC_WRITE)
+                return i - 1u;
+    }
+    return SIZE_MAX;
+}
+
 static void trace_event(ballercade_machine *machine, uint64_t timestamp,
                         uint8_t device, uint8_t kind, uint16_t address,
                         uint16_t destination, uint8_t value, uint8_t previous) {
@@ -86,27 +107,16 @@ static void trace_event(ballercade_machine *machine, uint64_t timestamp,
     size_t index = machine->active_trace_written;
     if (index >= machine->active_trace_capacity) {
         machine->active_trace_truncated = true;
-        if (kind == BALLERCADE_TRACE_MAGIC_WRITE || kind == BALLERCADE_TRACE_FRAME) {
-            /* Preserve selected device/frame witnesses in a full bounded trace. */
-            index = machine->active_trace_capacity;
-            while (index > 0u) {
-                index--;
-                uint8_t retained_kind = machine->active_trace[index].kind;
-                if (retained_kind != BALLERCADE_TRACE_MAGIC_WRITE &&
-                    retained_kind != BALLERCADE_TRACE_FRAME) break;
-            }
-            if (index == 0u &&
-                (machine->active_trace[index].kind == BALLERCADE_TRACE_MAGIC_WRITE ||
-                 machine->active_trace[index].kind == BALLERCADE_TRACE_FRAME)) return;
-            size_t last = machine->active_trace_written - 1u;
-            if (index < last) {
-                memmove(&machine->active_trace[index], &machine->active_trace[index + 1u],
-                        (last - index) * sizeof(*machine->active_trace));
-            }
-            index = last;
-        } else {
-            return;
+        if (!is_retained_kind(kind)) return;
+        size_t dropped = replaceable_record(machine, kind);
+        if (dropped == SIZE_MAX) return;
+        /* Close the gap so the records stay in time order. */
+        size_t last = machine->active_trace_written - 1u;
+        if (dropped < last) {
+            memmove(&machine->active_trace[dropped], &machine->active_trace[dropped + 1u],
+                    (last - dropped) * sizeof(*machine->active_trace));
         }
+        index = last;
     } else {
         machine->active_trace_written++;
     }
