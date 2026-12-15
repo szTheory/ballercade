@@ -331,9 +331,17 @@ static bool test_magic_expand(const fixture *f) {
         0x3e, 0x30, 0xd3, 0x0c,       /* OR and XOR both set: OR wins. */
         0x3e, 0x3c, 0x32, 0x06, 0x40,
         0x3e, 0x66, 0x32, 0x06, 0x00,
+        0x3e, 0x08, 0xd3, 0x0c,       /* Expand only. */
+        0x3e, 0xa3, 0x32, 0x07, 0x00, /* High nibble. */
+        0x3e, 0x08, 0xd3, 0x0c,       /* The same value also restarts at high. */
+        0x3e, 0xa3, 0x32, 0x08, 0x00,
+        0x3e, 0x06, 0xd3, 0x19,       /* New colors keep the nibble phase, */
+        0x32, 0x00, 0x10,             /* as does a write past the Magic window. */
+        0x3e, 0xa3, 0x32, 0x09, 0x00, /* Low nibble: 0011 => 2,2,1,1. */
         0x76
     };
-    static const uint8_t expected[] = {0x99, 0x5a, 0x69, 0xb9, 0x99, 0xa3, 0x7e};
+    static const uint8_t expected[] = {0x99, 0x5a, 0x69, 0xb9, 0x99, 0xa3, 0x7e,
+                                       0x99, 0x99, 0xa5};
     uint8_t cart[BALLERCADE_CART_BYTES] = {0};
     memcpy(cart, program, sizeof(program));
     fixture test = {f->boot, cart};
@@ -615,9 +623,69 @@ static ballercade_machine *new_irq_gate_machine(const fixture *f, uint8_t contro
     return new_loaded_machine(&test);
 }
 
+/* Interrupts stay enabled while the program copies each new controller value to
+   `port`, so the test can reprogram the interrupt registers while it runs. */
+static ballercade_machine *new_irq_watch_machine(const fixture *f, uint8_t control,
+                                                 uint8_t line, uint8_t port) {
+    static const uint8_t program[] = {
+        0x31, 0xf0, 0x4f,             /* LD SP, 0x4ff0 */
+        0x3e, 0x21, 0xed, 0x47,       /* LD I, 0x21 */
+        0xed, 0x5e,                   /* IM 2 */
+        0x3e, 0x00, 0xd3, 0x0d,       /* Vector at 0x2100. */
+        0x3e, 0x00, 0xd3, 0x0f,       /* Home line, patched. */
+        0x3e, 0x00, 0xd3, 0x0e,       /* Control, patched. */
+        0x06, 0x00,                   /* LD B, 0 */
+        0xfb,                         /* EI */
+        0xdb, 0x10, 0xb8, 0x28, 0xfb, /* Wait until the value differs from B. */
+        0x47, 0xd3, 0x00,             /* LD B, A; OUT (port), A, patched. */
+        0x18, 0xf6,                   /* JR to the wait. */
+    };
+    static const uint8_t handler[] = {
+        0x21, 0x00, 0x40, 0x34,       /* INC (HL) at 0x4000. */
+        0xfb, 0xed, 0x4d,             /* EI, RETI */
+    };
+    uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+    memcpy(cart, program, sizeof(program));
+    cart[14] = line;
+    cart[18] = control;
+    cart[31] = port;
+    cart[0x100] = 0x80;
+    cart[0x101] = 0x21;
+    memcpy(cart + 0x180, handler, sizeof(handler));
+    fixture test = {f->boot, cart};
+    return new_loaded_machine(&test);
+}
+
+/* Only port 0x0e bit 3 enables the scanline interrupt, and clearing it after
+   interrupts have been arriving stops them. */
+static bool test_irq_disable(const fixture *f) {
+    static const struct { uint8_t control, total; } frames[] = {
+        {0x08, 1},                    /* Enabled. */
+        {0x00, 1}, {0x00, 1},         /* Disabled after use. */
+        {0x08, 2},                    /* Enabled again. */
+        {0x07, 2},                    /* Pulse and lightpen bits do not enable. */
+        {0xf7, 2},                    /* Nor does any other bit. */
+        {0x0c, 3},
+    };
+    ballercade_machine *machine = new_irq_watch_machine(f, 0x00, 40, 0x0e);
+    REQUIRE(machine != NULL);
+    for (size_t i = 0; i < sizeof(frames) / sizeof(frames[0]); i++) {
+        uint8_t taken = 0;
+        REQUIRE(advance_and_count(machine, frames[i].control,
+                                  BALLERCADE_MAX_ADVANCE_TSTATES, &taken));
+        if (taken != frames[i].total)
+            fprintf(stderr, "frame %zu control 0x%02x: taken %u, expected %u\n",
+                    i, frames[i].control, taken, frames[i].total);
+        REQUIRE(taken == frames[i].total);
+    }
+    ballercade_destroy(machine);
+    return true;
+}
+
 static bool test_irq_clearing(const fixture *f) {
     static const uint8_t controls[] = {0x08, 0x0c};
     uint8_t taken = 0;
+    REQUIRE(test_irq_disable(f));
     for (size_t mode = 0; mode < sizeof(controls); mode++) {
         const uint8_t control = controls[mode];
         const bool level = control == 0x08;
@@ -783,8 +851,71 @@ static bool test_reset(const fixture *f) {
     return true;
 }
 
+/* Advance once and return the number of acknowledges and the last one's time. */
+static bool advance_for_ack(ballercade_machine *machine, uint8_t buttons,
+                            uint64_t tstates, unsigned *count, uint64_t *when) {
+    static ballercade_trace_event trace[RESET_TRACE_CAPACITY];
+    uint8_t video[FRAME_BYTES];
+    int16_t audio[800];
+    ballercade_input input = make_input(buttons);
+    ballercade_advance_request request;
+    request_buffers(&request, &input, video, sizeof(video), audio, 800,
+                    trace, RESET_TRACE_CAPACITY, tstates);
+    ballercade_advance_result result = ballercade_advance(machine, &request);
+    if (result.status != BALLERCADE_OK || result.trace_truncated) return false;
+    for (size_t i = 0; i < result.trace_written; i++) {
+        if (trace[i].kind != BALLERCADE_TRACE_INTERRUPT_ACK) continue;
+        (*count)++;
+        *when = trace[i].guest_tstates;
+    }
+    return true;
+}
+
+/* A request for home line n is raised at raster line (n + 22) mod 262, 455
+   clocks per line and four clocks per T-state, then taken within the current
+   instruction and the interrupt response. */
+static bool arrives_on_line(uint64_t when, unsigned line) {
+    unsigned raster_line = (line + 22u) % 262u;
+    uint64_t raised = raster_line == 0u ? 29803u : (raster_line * 455u + 3u) / 4u;
+    return when > raised && when <= raised + 32u;
+}
+
+static bool test_irq_lines(const fixture *f) {
+    static const uint8_t lines[] = {0, 1, 40, 41, 101, 151, 239, 240, 255};
+    for (size_t i = 0; i < sizeof(lines); i++) {
+        ballercade_machine *machine = new_irq_watch_machine(f, 0x08, lines[i], 0x0f);
+        REQUIRE(machine != NULL);
+        unsigned count = 0;
+        uint64_t when = 0;
+        REQUIRE(advance_for_ack(machine, 0, BALLERCADE_MAX_ADVANCE_TSTATES, &count, &when));
+        /* Home line 240 is raised at the wrap and taken in the next frame. */
+        if (lines[i] == 240u) {
+            REQUIRE(count == 0u);
+            REQUIRE(advance_for_ack(machine, 0, 100, &count, &when));
+        }
+        if (count != 1u || !arrives_on_line(when, lines[i]))
+            fprintf(stderr, "line %u: %u acknowledges, last at %llu\n",
+                    lines[i], count, (unsigned long long)when);
+        REQUIRE(count == 1u && arrives_on_line(when, lines[i]));
+        ballercade_destroy(machine);
+    }
+
+    /* Reprogramming the line while enabled takes effect in the same frame. */
+    ballercade_machine *machine = new_irq_watch_machine(f, 0x08, 40, 0x0f);
+    REQUIRE(machine != NULL);
+    unsigned count = 0;
+    uint64_t when = 0;
+    REQUIRE(advance_for_ack(machine, 0, 10000, &count, &when));
+    REQUIRE(count == 1u && arrives_on_line(when, 40));
+    REQUIRE(advance_for_ack(machine, 150, 19803, &count, &when));
+    REQUIRE(count == 2u && arrives_on_line(when, 150));
+    ballercade_destroy(machine);
+    return true;
+}
+
 /* A trace shows when a request was taken and which vector byte it supplied. */
 static bool test_irq_trace(const fixture *f) {
+    REQUIRE(test_irq_lines(f));
     ballercade_machine *machine = new_irq_gate_machine(f, 0x08, 40, -1, 0);
     REQUIRE(machine != NULL);
     ballercade_trace_event *trace = calloc(TEST_TRACE_CAPACITY, sizeof(*trace));
