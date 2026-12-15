@@ -151,6 +151,13 @@ static uint8_t shift_magic_pixels(ballercade_machine *machine, uint8_t pixels) {
     return (uint8_t)(wide >> (2u * (machine->magic_control & 0x03u)));
 }
 
+/* Reverse the four 2-bit pixels. */
+static uint8_t flop_magic_pixels(uint8_t packed) {
+    unsigned bits = packed;
+    return (uint8_t)(((bits & 0x03u) << 6u) | ((bits & 0x0cu) << 2u) |
+                     ((bits & 0x30u) >> 2u) | ((bits & 0xc0u) >> 6u));
+}
+
 /* Bits 4-7 flag the pixels that collided in the latest OR or XOR write and bits
    0-3 those since the last read of port 0x08. Bit 0 and bit 4 are the leftmost
    pixel. A collision is a nonzero pixel written over a nonzero pixel. */
@@ -172,6 +179,7 @@ static void write_memory(ballercade_machine *machine, uint16_t address,
         uint8_t transformed = (machine->magic_control & 0x08u) != 0u ?
             expand_magic_pixels(machine, value) : value;
         transformed = shift_magic_pixels(machine, transformed);
+        if ((machine->magic_control & 0x40u) != 0u) transformed = flop_magic_pixels(transformed);
         if ((machine->magic_control & 0x30u) != 0u)
             record_intercept(machine, previous, transformed);
         if ((machine->magic_control & 0x10u) != 0u) transformed |= previous;
