@@ -243,6 +243,9 @@ static void service_bus(ballercade_machine *machine, uint64_t *pins,
         if ((*pins & Z80_M1) != 0u) {
             Z80_SET_DATA(*pins, machine->scanline_irq_vector);
             machine->scanline_irq_pending = false;
+            trace_event(machine, timestamp, BALLERCADE_DEVICE_CPU,
+                        BALLERCADE_TRACE_INTERRUPT_ACK, 0, 0,
+                        machine->scanline_irq_vector, 0);
         } else if ((*pins & Z80_RD) != 0u) {
             value = read_port(machine, address);
             *pins = (*pins & ~UINT64_C(0x00ff0000)) | ((uint64_t)value << 16);

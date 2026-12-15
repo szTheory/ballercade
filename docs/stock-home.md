@@ -144,8 +144,9 @@ call. Calls on one instance must be serialized. Separate instances own
 independent CPU, memory, timing, input, video, audio, and trace state.
 
 The per-call guest-work cap is 29,803 T-states. The optional trace is bounded by
-the caller's record capacity; it reports memory and I/O bus events, transformed
-Magic bytes, completed frames, guest time and CPU PC, and marks truncation. The
+the caller's record capacity; it reports memory and I/O bus events, interrupt
+acknowledges with the supplied vector byte, transformed Magic bytes, completed
+frames, guest time and CPU PC, and marks truncation. The
 trace remains chronological; when full, a new Magic or frame event can replace
 the latest ordinary bus record so the selected witness stays visible. A trace
 containing only retained Magic/frame events may still be unable to fit another

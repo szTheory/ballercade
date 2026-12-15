@@ -87,7 +87,8 @@ typedef enum ballercade_trace_kind {
     BALLERCADE_TRACE_IO_READ,
     BALLERCADE_TRACE_IO_WRITE,
     BALLERCADE_TRACE_MAGIC_WRITE,
-    BALLERCADE_TRACE_FRAME
+    BALLERCADE_TRACE_FRAME,
+    BALLERCADE_TRACE_INTERRUPT_ACK /* value is the supplied vector byte */
 } ballercade_trace_kind;
 
 typedef struct ballercade_trace_event {

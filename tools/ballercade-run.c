@@ -53,6 +53,7 @@ static const char *kind_name(uint8_t kind) {
         case BALLERCADE_TRACE_IO_WRITE: return "io-write";
         case BALLERCADE_TRACE_MAGIC_WRITE: return "magic-write";
         case BALLERCADE_TRACE_FRAME: return "frame";
+        case BALLERCADE_TRACE_INTERRUPT_ACK: return "interrupt-ack";
         default: return "unknown";
     }
 }

@@ -783,6 +783,36 @@ static bool test_reset(const fixture *f) {
     return true;
 }
 
+/* A trace shows when a request was taken and which vector byte it supplied. */
+static bool test_irq_trace(const fixture *f) {
+    ballercade_machine *machine = new_irq_gate_machine(f, 0x08, 40, -1, 0);
+    REQUIRE(machine != NULL);
+    ballercade_trace_event *trace = calloc(TEST_TRACE_CAPACITY, sizeof(*trace));
+    REQUIRE(trace != NULL);
+    uint8_t video[FRAME_BYTES];
+    int16_t audio[800];
+    ballercade_input input = make_input(1);
+    ballercade_advance_request request;
+    request_buffers(&request, &input, video, sizeof(video), audio, 800,
+                    trace, TEST_TRACE_CAPACITY, 7200);
+    ballercade_advance_result result = ballercade_advance(machine, &request);
+    REQUIRE(result.status == BALLERCADE_OK && !result.trace_truncated);
+    size_t count = 0;
+    ballercade_trace_event ack = {0};
+    for (size_t i = 0; i < result.trace_written; i++) {
+        if (trace[i].kind != BALLERCADE_TRACE_INTERRUPT_ACK) continue;
+        ack = trace[i];
+        count++;
+    }
+    REQUIRE(count == 1u);
+    REQUIRE(ack.device == BALLERCADE_DEVICE_CPU && ack.value == 0x00u);
+    /* Line 40 is raised at raster clock 62 * 455, four clocks per T-state. */
+    REQUIRE(ack.guest_tstates > 7052u && ack.guest_tstates < 7100u);
+    free(trace);
+    ballercade_destroy(machine);
+    return true;
+}
+
 static bool test_vertical_blank_line(const fixture *f, uint8_t first_blank) {
     static const uint8_t program[] = {
         0x3e, 0x07, 0xd3, 0x01,       /* Right palette, pixel 1. */
@@ -1274,6 +1304,7 @@ int main(int argc, char **argv) {
     else if (strcmp(case_name, "scanline_irq") == 0) ok = test_scanline_irq(&f);
     else if (strcmp(case_name, "irq_pulse") == 0) ok = test_irq_pulse(&f);
     else if (strcmp(case_name, "irq_clearing") == 0) ok = test_irq_clearing(&f);
+    else if (strcmp(case_name, "irq_trace") == 0) ok = test_irq_trace(&f);
     else if (strcmp(case_name, "reset") == 0) ok = test_reset(&f);
     else if (strcmp(case_name, "devices") == 0) ok = test_devices(&f);
     else if (strcmp(case_name, "boundaries") == 0) ok = test_boundaries(&f);
