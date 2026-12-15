@@ -15,10 +15,15 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+    env:
+      CHECKED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          ref: ${{ env.CHECKED_SHA }}
           persist-credentials: false
+      - name: Verify the candidate checkout
+        run: test "$(git rev-parse HEAD)" = "$CHECKED_SHA"
       - name: Run public host gates
         run: sh tools/test-public.sh
       - name: Run public host gates with sanitizers
@@ -31,7 +36,6 @@ jobs:
         run: sh tools/test-libfuturo-provider.sh --sanitizers
       - name: Record checked revision
         env:
-          CHECKED_SHA: ${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           {
