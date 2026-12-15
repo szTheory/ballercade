@@ -4,7 +4,7 @@ set -eu
 usage() {
     printf '%s\n' \
         "Usage: $0 [--sanitizers]" \
-        "Prove the public Magic XOR test rejects a temporary XOR-to-AND mutant." >&2
+        "Check that the public Magic tests reject single-rule mutants of the machine." >&2
 }
 
 sanitizers=OFF
@@ -35,7 +35,7 @@ mutant_build="$tmp_root/mutant-build"
 cmake -S . -B "$build_dir" -DBALLERCADE_SANITIZERS="$sanitizers"
 cmake --build "$build_dir" --parallel "$parallelism" --target ballercade_native_gate
 ctest --test-dir "$build_dir" --output-on-failure --stop-on-failure \
-    --no-tests=error -R '^ballercade_magic$'
+    --no-tests=error -R '^ballercade_(magic|magic_transform)$'
 
 mkdir -p "$source_dir/src/machine" "$source_dir/include" \
     "$source_dir/tests" "$source_dir/tools"
@@ -47,41 +47,93 @@ cp tests/check_runner.cmake tests/generate_fixture.c tests/test_machine.c \
     "$source_dir/tests/"
 cp tools/ballercade-run.c "$source_dir/tools/ballercade-run.c"
 
-python3 - "$source_dir/src/machine/machine.c" <<'PY'
+# Removing the carry clear from reset is not a mutant: no guest program can
+# observe it, because enabling shift needs a port 0x0C write that clears it too.
+apply_mutant() {
+    cp src/machine/machine.c "$source_dir/src/machine/machine.c"
+    python3 - "$source_dir/src/machine/machine.c" "$1" <<'PY'
 from pathlib import Path
 import sys
 
 path = Path(sys.argv[1])
+name = sys.argv[2]
 source = path.read_text()
-original = "transformed ^= previous;"
-mutant = "transformed &= previous;"
-if source.count(original) != 1:
-    raise SystemExit("expected exactly one Magic XOR transform to mutate")
-path.write_text(source.replace(original, mutant, 1))
+shift = "        transformed = shift_magic_pixels(machine, transformed);\n"
+flop = ("        if ((machine->magic_control & 0x40u) != 0u) "
+        "transformed = flop_magic_pixels(transformed);\n")
+collide = ("        if ((machine->magic_control & 0x30u) != 0u)\n"
+           "            record_intercept(machine, previous, transformed);\n")
+or_line = ("        if ((machine->magic_control & 0x10u) != 0u) "
+           "transformed |= previous;\n")
+xor_line = ("        else if ((machine->magic_control & 0x20u) != 0u) "
+            "transformed ^= previous;\n")
+carry_clear = "        machine->magic_shift_data = 0;\n"
+control_write = ("        machine->magic_control = value;\n"
+                 "        machine->magic_low_nibble_next = false;\n" + carry_clear)
+edits = {
+    "xor_to_and": [("transformed ^= previous;", "transformed &= previous;")],
+    "flop_before_shift": [(shift + flop, flop + shift)],
+    "carry_not_stored": [("machine->magic_shift_data = pixels;", "(void)pixels;")],
+    "carry_kept_on_control_write": [
+        (control_write, control_write.replace(carry_clear, ""))],
+    "collide_before_flop": [(collide, ""), (flop, collide + flop)],
+    "xor_before_or": [(or_line + xor_line,
+        "        if ((machine->magic_control & 0x20u) != 0u) transformed ^= previous;\n"
+        "        else if ((machine->magic_control & 0x10u) != 0u) transformed |= previous;\n")],
+}
+for original, mutant in edits[name]:
+    if source.count(original) != 1:
+        raise SystemExit("mutant %s: expected each source anchor exactly once" % name)
+    source = source.replace(original, mutant, 1)
+path.write_text(source)
 PY
+}
+
+check_mutant() {
+    name=$1
+    test_name=$2
+    marker=$3
+    log="$tmp_root/$name.log"
+
+    apply_mutant "$name"
+    cmake --build "$mutant_build" --parallel "$parallelism" --clean-first \
+        --target ballercade_native_gate
+
+    set +e
+    ctest --test-dir "$mutant_build" --output-on-failure --stop-on-failure \
+        --no-tests=error -R "^${test_name}\$" >"$log" 2>&1
+    mutant_status=$?
+    set -e
+    cat "$log"
+    if [ "$mutant_status" -eq 0 ]; then
+        printf 'Magic mutant %s survived the public oracle.\n' "$name" >&2
+        exit 1
+    fi
+    if ! grep -Fq "$marker" "$log" ||
+       ! grep -q 'ASSERTION:' "$log" ||
+       grep -Eq 'Timeout|AddressSanitizer|UndefinedBehaviorSanitizer|runtime error:' \
+           "$log"; then
+        printf 'Magic mutant %s failed for a reason other than the intended assertion.\n' \
+            "$name" >&2
+        exit 1
+    fi
+    printf 'Magic mutant %s rejected at %s\n' "$name" "$marker"
+}
 
 cmake -S "$source_dir" -B "$mutant_build" \
     -DBALLERCADE_SANITIZERS="$sanitizers"
-cmake --build "$mutant_build" --parallel "$parallelism" --target ballercade_native_gate
 
-set +e
-ctest --test-dir "$mutant_build" --output-on-failure --stop-on-failure \
-    --no-tests=error -R '^ballercade_magic$' >"$tmp_root/mutant-ctest.log" 2>&1
-mutant_status=$?
-set -e
-cat "$tmp_root/mutant-ctest.log"
-if [ "$mutant_status" -eq 0 ]; then
-    printf '%s\n' 'Magic XOR mutation survived the public oracle.' >&2
-    exit 1
-fi
-if ! grep -q 'MAGIC_XOR_ORACLE' "$tmp_root/mutant-ctest.log" ||
-   ! grep -q 'ASSERTION:' "$tmp_root/mutant-ctest.log" ||
-   grep -Eq 'Timeout|AddressSanitizer|UndefinedBehaviorSanitizer|runtime error:' \
-       "$tmp_root/mutant-ctest.log"; then
-    printf '%s\n' \
-        'Mutant failed for a reason other than the intended Magic XOR assertion.' >&2
-    exit 1
-fi
+check_mutant xor_to_and ballercade_magic MAGIC_XOR_ORACLE
+check_mutant flop_before_shift ballercade_magic_transform \
+    'MAGIC_TRANSFORM_ORACLE shift1_flop:'
+check_mutant carry_not_stored ballercade_magic_transform \
+    'MAGIC_TRANSFORM_ORACLE shift1:'
+check_mutant carry_kept_on_control_write ballercade_magic_transform \
+    'MAGIC_TRANSFORM_ORACLE carry_same_value_control:'
+check_mutant collide_before_flop ballercade_magic_transform \
+    'MAGIC_TRANSFORM_ORACLE shift1_flop_xor:'
+check_mutant xor_before_or ballercade_magic_transform \
+    'MAGIC_TRANSFORM_ORACLE shift1_flop_or_wins:'
 
-printf 'Magic XOR mutation check passed: clean oracle passed; XOR-to-AND mutant failed at the intended assertion (sanitizers=%s).\n' \
+printf 'Magic mutation check passed: clean oracle passed; every single-rule mutant failed at its intended assertion (sanitizers=%s).\n' \
     "$sanitizers"

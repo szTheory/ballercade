@@ -620,6 +620,79 @@ static bool check_carry_screen(ballercade_machine *machine) {
     return ok;
 }
 
+/* The carry program must not depend on advance division, another instance or an
+   earlier run, and the carry must cross a frame boundary. */
+static bool test_magic_carry_replay(const fixture *f) {
+    uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+    build_carry_cart(cart);
+    fixture test = {f->boot, cart};
+    uint8_t video[FRAME_BYTES];
+    int16_t audio[800];
+    ballercade_input input = make_input(0);
+    ballercade_advance_request request;
+    request_buffers(&request, &input, video, FRAME_BYTES, audio, 800, NULL, 0, 1);
+    ballercade_machine *machines[2] = {new_loaded_machine(&test), new_loaded_machine(&test)};
+    REQUIRE(machines[0] != NULL && machines[1] != NULL);
+    bool complete[2] = {false, false};
+    while (!complete[0] || !complete[1]) {
+        for (size_t i = 0; i < 2; i++) {
+            if (complete[i]) continue;
+            ballercade_advance_result result = ballercade_advance(machines[i], &request);
+            REQUIRE(result.status == BALLERCADE_OK && result.actual_tstates == 1u);
+            complete[i] = result.frame_complete;
+        }
+    }
+    bool ok = check_carry_screen(machines[0]);
+    ok = check_carry_screen(machines[1]) && ok;
+    ballercade_destroy(machines[0]);
+    ballercade_destroy(machines[1]);
+
+    ballercade_machine *machine = new_loaded_machine(&test);
+    REQUIRE(machine != NULL);
+    request.tstates = 100;
+    ballercade_advance_result partial = ballercade_advance(machine, &request);
+    REQUIRE(partial.status == BALLERCADE_OK && !partial.frame_complete);
+    for (unsigned run = 0; run < 2; run++) {
+        REQUIRE(ballercade_reset(machine) == BALLERCADE_OK);
+        REQUIRE(run_frame(machine, video));
+        ok = check_carry_screen(machine) && ok;
+    }
+    ballercade_destroy(machine);
+
+    static const uint8_t program[] = {
+        0x3e, 0x0c, 0x32, 0x00, 0x40,
+        0x3e, 0xc0, 0x32, 0x01, 0x40,
+        0x3e, 0x21, 0xd3, 0x0c,       /* Shift 1 and XOR. */
+        0x3e, 0x1b, 0x32, 0x00, 0x00,
+        0x01, 0x00, 0x06,             /* LD BC, 0x0600 */
+        0x0b, 0x78, 0xb1, 0x20, 0xfb, /* Delay into the second frame. */
+        0x32, 0x01, 0x00,             /* A is zero here. */
+        0xdb, 0x08, 0x32, 0x00, 0x41,
+        0x76
+    };
+    memset(cart, 0, sizeof(cart));
+    memcpy(cart, program, sizeof(program));
+    machine = new_loaded_machine(&test);
+    REQUIRE(machine != NULL);
+    static const uint16_t addresses[] = {0x4000, 0x4001, 0x4100};
+    static const uint8_t frames[2][3] = {{0x0a, 0xc0, 0x00}, {0x0a, 0x00, 0x15}};
+    for (unsigned frame = 0; frame < 2; frame++) {
+        REQUIRE(run_frame(machine, video));
+        for (size_t i = 0; i < 3; i++) {
+            uint8_t actual = 0;
+            if (ballercade_inspect(machine, addresses[i], &actual) != BALLERCADE_OK ||
+                actual != frames[frame][i]) {
+                fprintf(stderr, "MAGIC_TRANSFORM_ORACLE carry_frame_boundary: "
+                                "frame %u 0x%04x is 0x%02x, not 0x%02x\n",
+                        frame + 1u, addresses[i], actual, frames[frame][i]);
+                ok = false;
+            }
+        }
+    }
+    ballercade_destroy(machine);
+    return ok;
+}
+
 /* Every expectation runs so that each failing name is printed. */
 static bool test_magic_transform(const fixture *f) {
     bool ok = true;
@@ -638,6 +711,7 @@ static bool test_magic_transform(const fixture *f) {
     REQUIRE(run_frame(machine, video));
     ok = check_carry_screen(machine) && ok;
     ballercade_destroy(machine);
+    ok = test_magic_carry_replay(f) && ok;
     REQUIRE(ok);
     return true;
 }
@@ -1503,7 +1577,7 @@ static bool test_partitioned_devices(const fixture *f) {
         0x3e, 0x07, 0xd3, 0x01, 0xd3, 0x05,
         0x3e, 0x45, 0xd3, 0x09,       /* Background and split. */
         0x3e, 0x50, 0xd3, 0x0a,       /* Blank from raster line 80. */
-        0x3e, 0x28, 0xd3, 0x0c,       /* Expand and XOR. */
+        0x3e, 0x69, 0xd3, 0x0c,       /* Expand, shift, flop and XOR. */
         0x21, 0x00, 0x00,             /* LD HL, Magic window */
         0xf3, 0x3e, 0xa3, 0x77,       /* DI; first nibble, */
         0x23, 0x23, 0x23, 0x77,       /* second nibble. */

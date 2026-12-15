@@ -18,7 +18,8 @@ are not copies of the historical system ROM or a commercial cartridge.
 The profile follows the Bally low-resolution memory map: 8 KiB resident ROM,
 an 8 KiB cartridge ROM window, and 4 KiB screen RAM. Only the first 4 KiB of
 writes into the ROM space reach the Magic RAM window. The selected Magic subset supports
-direct writes, two-color expansion, OR and XOR. Control bit 3 expands one
+direct writes, two-color expansion, shift by 0 to 3 pixels, flop, OR and XOR.
+Control bit 3 expands one
 nibble per Magic write, alternating high and low. A write to the Magic
 control port `0x0c` restarts at the high nibble. Port `0x19` supplies the 2-bit
 color indices for zero and one in bits 0–1 and 2–3. Expansion precedes OR or
@@ -27,13 +28,14 @@ the pinned
 [MAME function generator](https://github.com/mamedev/mame/blob/148ff819fe7d13dde7a208f65566f4e747b5f3c5/src/mame/bally/astrocde_v.cpp#L669).
 
 Port `0x08` reads the intercept (collision) register for OR and XOR writes. A
-pixel collides when the data being written, after expansion, and the screen byte
-both hold a nonzero color there. Bits 0–3 accumulate collisions since the last
-read, from the leftmost pixel in bit 0 to the rightmost in bit 3. Bits 4–7 use
+pixel collides when the data being written, after expansion, shift and flop, and
+the screen byte both hold a nonzero color there. Bits 0–3 accumulate collisions
+since the last read, from the leftmost pixel in bit 0 to the rightmost in bit 3.
+Bits 4–7 use
 the same order and describe only the latest OR or XOR write. A read returns the
 register and clears it. Direct writes leave it unchanged, and reset clears it.
 The bit layout follows the pinned MAME function generator.
-Shift, rotate and pixel reversal remain outside this subset. The fixture
+Rotate remains outside this subset. The fixture
 checks `0x0fff` and confirms that a write at `0x1000` leaves screen RAM alone.
 
 The low-resolution screen has 40 packed bytes per row and 102 active rows.
