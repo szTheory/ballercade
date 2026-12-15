@@ -783,14 +783,14 @@ static bool test_reset(const fixture *f) {
     return true;
 }
 
-static bool test_vertical_blank(const fixture *f) {
+static bool test_vertical_blank_line(const fixture *f, uint8_t first_blank) {
     static const uint8_t program[] = {
         0x3e, 0x07, 0xd3, 0x01,       /* Right palette, pixel 1. */
         0x3e, 0x04, 0xd3, 0x02,       /* Right palette, background pixel 2. */
         0x3e, 0x07, 0xd3, 0x05,       /* Left palette, pixel 1. */
         0x3e, 0x02, 0xd3, 0x06,       /* Left palette, background pixel 2. */
         0x3e, 0x81, 0xd3, 0x09,       /* Background pixel 2, split at x=4. */
-        0x3e, 0x03, 0xd3, 0x0a,       /* First blank raster line is 3. */
+        0x3e, 0x00, 0xd3, 0x0a,       /* First blank raster line, patched. */
         0x3e, 0x55, 0x32, 0x28, 0x40, /* Last displayed RAM row, x=0. */
         0x32, 0x29, 0x40,             /* Last displayed RAM row, x=4. */
         0x32, 0x50, 0x40,             /* Hidden RAM row, x=0. */
@@ -799,6 +799,7 @@ static bool test_vertical_blank(const fixture *f) {
     };
     uint8_t cart[BALLERCADE_CART_BYTES] = {0};
     memcpy(cart, program, sizeof(program));
+    cart[21] = first_blank;
     fixture test = {f->boot, cart};
     ballercade_machine *machine = new_loaded_machine(&test);
     REQUIRE(machine != NULL);
@@ -814,10 +815,21 @@ static bool test_vertical_blank(const fixture *f) {
     ballercade_destroy(machine);
     REQUIRE(result.status == BALLERCADE_OK && result.frame_complete);
     REQUIRE(hidden == 0x55u);
-    REQUIRE(video[BALLERCADE_VIDEO_STRIDE] == 255u);
-    REQUIRE(video[BALLERCADE_VIDEO_STRIDE + 4u * 3u] == 255u);
-    REQUIRE(video[2u * BALLERCADE_VIDEO_STRIDE] == 73u);
-    REQUIRE(video[2u * BALLERCADE_VIDEO_STRIDE + 4u * 3u] == 146u);
+    /* Output row y samples raster line 2y and is blank from first_blank on. */
+    for (unsigned y = 1; y <= 2u; y++) {
+        const bool blank = y * 2u >= first_blank;
+        const uint8_t *row = video + (size_t)y * BALLERCADE_VIDEO_STRIDE;
+        REQUIRE(row[0] == (blank ? 73u : 255u));
+        REQUIRE(row[4u * 3u] == (blank ? 146u : 255u));
+    }
+    return true;
+}
+
+static bool test_vertical_blank(const fixture *f) {
+    /* 4 is the case that separates ">=" from ">". */
+    static const uint8_t lines[] = {0, 3, 4, 5};
+    for (size_t i = 0; i < sizeof(lines); i++)
+        REQUIRE(test_vertical_blank_line(f, lines[i]));
     return true;
 }
 
@@ -1093,7 +1105,85 @@ static uint64_t expected_frame_tick(unsigned frame) {
     return ((uint64_t)frame * UINT64_C(59605) + 1u) / 2u;
 }
 
+/* Interrupts, alternating expansion nibbles, collisions, blanking and the split
+   must not depend on where the caller divides its advances. */
+static bool test_partitioned_devices(const fixture *f) {
+    enum { FRAMES = 8 };
+    static const uint8_t program[] = {
+        0x31, 0xf0, 0x4f,             /* LD SP, 0x4ff0 */
+        0x3e, 0x21, 0xed, 0x47,       /* LD I, 0x21 */
+        0xed, 0x5e,                   /* IM 2 */
+        0x3e, 0x00, 0xd3, 0x0d,       /* Vector at 0x2100. */
+        0x3e, 0x28, 0xd3, 0x0f,       /* Home line 40. */
+        0x3e, 0x0c, 0xd3, 0x0e,       /* Pulse mode. */
+        0x3e, 0x1b, 0xd3, 0x19,       /* Expand colors. */
+        0x3e, 0x07, 0xd3, 0x01, 0xd3, 0x05,
+        0x3e, 0x45, 0xd3, 0x09,       /* Background and split. */
+        0x3e, 0x50, 0xd3, 0x0a,       /* Blank from raster line 80. */
+        0x3e, 0x28, 0xd3, 0x0c,       /* Expand and XOR. */
+        0x21, 0x00, 0x00,             /* LD HL, Magic window */
+        0xf3, 0x3e, 0xa3, 0x77,       /* DI; first nibble, */
+        0x23, 0x23, 0x23, 0x77,       /* second nibble. */
+        0xfb, 0x23,                   /* EI */
+        0x7c, 0xe6, 0x07, 0x67,       /* Keep HL below the stack. */
+        0xdb, 0x08, 0x32, 0xff, 0x4f, /* Copy the intercept register. */
+        0x00, 0x00, 0x00, 0x00, 0x00,
+        0x18, 0xe5,                   /* Loop to DI. */
+    };
+    static const uint8_t handler[] = {
+        0xf5, 0x3a, 0xfe, 0x4f, 0x3c, 0x32, 0xfe, 0x4f, /* Count at 0x4ffe. */
+        0xf1, 0xfb, 0xed, 0x4d,
+    };
+    uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+    memcpy(cart, program, sizeof(program));
+    cart[0x100] = 0x80;
+    cart[0x101] = 0x21;
+    memcpy(cart + 0x180, handler, sizeof(handler));
+    fixture test = {f->boot, cart};
+    ballercade_machine *whole = new_loaded_machine(&test);
+    ballercade_machine *split = new_loaded_machine(&test);
+    REQUIRE(whole != NULL && split != NULL);
+    uint8_t whole_video[FRAME_BYTES], split_video[FRAME_BYTES];
+    int16_t whole_audio[800], split_audio[800], chunk_audio[800];
+    ballercade_input input = make_input(0);
+    ballercade_advance_request request;
+    for (unsigned frame = 0; frame < FRAMES; frame++) {
+        request_buffers(&request, &input, whole_video, FRAME_BYTES, whole_audio, 800,
+                        NULL, 0, BALLERCADE_MAX_ADVANCE_TSTATES);
+        ballercade_advance_result expected = ballercade_advance(whole, &request);
+        REQUIRE(expected.status == BALLERCADE_OK && expected.frame_complete);
+        /* One T-state per call divides every pair of device operations. */
+        request_buffers(&request, &input, split_video, FRAME_BYTES, chunk_audio, 800,
+                        NULL, 0, 1);
+        size_t samples = 0;
+        ballercade_advance_result result;
+        do {
+            result = ballercade_advance(split, &request);
+            REQUIRE(result.status == BALLERCADE_OK && result.actual_tstates == 1u);
+            REQUIRE(samples + result.audio_samples <= 800u);
+            memcpy(split_audio + samples, chunk_audio, result.audio_samples * sizeof(int16_t));
+            samples += result.audio_samples;
+        } while (!result.frame_complete);
+        REQUIRE(samples == expected.audio_samples);
+        REQUIRE(memcmp(whole_audio, split_audio, samples * sizeof(int16_t)) == 0);
+        REQUIRE(memcmp(whole_video, split_video, FRAME_BYTES) == 0);
+        for (unsigned address = 0x4000; address < 0x5000; address++) {
+            uint8_t a = 0, b = 0;
+            REQUIRE(ballercade_inspect(whole, (uint16_t)address, &a) == BALLERCADE_OK);
+            REQUIRE(ballercade_inspect(split, (uint16_t)address, &b) == BALLERCADE_OK);
+            REQUIRE(a == b);
+        }
+    }
+    uint8_t taken = 0;
+    REQUIRE(ballercade_inspect(whole, 0x4ffe, &taken) == BALLERCADE_OK);
+    /* Some pulses meet the DI window, so both outcomes are compared. */
+    REQUIRE(taken > 0 && taken < FRAMES);
+    ballercade_destroy(whole); ballercade_destroy(split);
+    return true;
+}
+
 static bool test_determinism(const fixture *f) {
+    REQUIRE(test_partitioned_devices(f));
     enum { FRAMES = 10, CHUNK_COUNT = 9 };
     static const uint64_t chunks[CHUNK_COUNT] = {1, 113, 997, 29, 4096, 271, 17, 2048, 83};
     ballercade_machine *whole = new_loaded_machine(f);
