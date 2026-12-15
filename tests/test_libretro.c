@@ -838,12 +838,167 @@ cleanup:
     return success;
 }
 
+/* One frame of the graphics cart. Every expected value is a literal or follows
+   from the frame number n. */
+static bool check_graphics_frame(unsigned n) {
+    static const uint32_t colors[] = {0x000000, 0x494949, 0x929292, 0xffffff};
+    static const uint8_t drawn[] = {0xc8, 0x22, 0x02};
+    enum { DRAW, COLLISION, INTERRUPT, SCREEN, NAME_COUNT };
+    static const char *const names[NAME_COUNT] = {"draw", "collision", "interrupt", "screen"};
+    char differed[NAME_COUNT][96] = {{0}};
+
+    for (unsigned y = 0; y < BALLERCADE_VIDEO_HEIGHT; y++) {
+        for (unsigned x = 0; x < BALLERCADE_VIDEO_WIDTH; x++) {
+            unsigned column = x / 4u;
+            uint8_t packed = 0u;
+            unsigned name = SCREEN;
+            if (y == 0u && column < 3u) {
+                packed = drawn[column];
+                name = DRAW;
+            } else if (y == 0u && column == 3u) {
+                packed = (uint8_t)n; /* The handler's interrupt count. */
+                name = INTERRUPT;
+            } else if (y == 1u && column == 0u) {
+                packed = 0x01u;      /* Port 0x08 after the three writes. */
+                name = COLLISION;
+            }
+            uint32_t expected = colors[(packed >> (6u - 2u * (x % 4u))) & 3u];
+            uint32_t actual = observed_pixel(x, y);
+            if (actual != expected && differed[name][0] == '\0')
+                (void)snprintf(differed[name], sizeof(differed[name]),
+                               "pixel %u,%u is %06x, expected %06x",
+                               x, y, (unsigned)actual, (unsigned)expected);
+        }
+    }
+
+    int largest = 0;
+    for (size_t i = 0u; i < observer.audio_frames && i < MAX_AUDIO_SAMPLES; i++)
+        if (observer.stereo[i * 2u] > largest) largest = observer.stereo[i * 2u];
+    if (largest != (int)n * 546 && differed[INTERRUPT][0] == '\0')
+        (void)snprintf(differed[INTERRUPT], sizeof(differed[INTERRUPT]),
+                       "largest left sample is %d, expected %d", largest, (int)n * 546);
+
+    bool ok = true;
+    for (unsigned name = 0; name < NAME_COUNT; name++) {
+        if (differed[name][0] == '\0') continue;
+        fprintf(stderr, "ASSERTION: GRAPHICS_ORACLE %s: frame %u: %s\n",
+                names[name], n, differed[name]);
+        ok = false;
+    }
+    return ok;
+}
+
+/* A scanline interrupt each frame draws with expansion, shift, flop and XOR and
+   reads port 0x08. Both routes run the same machine, so the literals in
+   check_graphics_frame are what catches a wrong transform. */
+static bool test_graphics(const char *module_path, const char *boot_path) {
+    static const uint8_t startup[] = {
+        0x31, 0x00, 0x50,             /* LD SP, 0x5000, below the visible rows. */
+        0x3e, 0x02, 0xd3, 0x01,       /* Palette index 1, intensity 2. */
+        0x3e, 0x04, 0xd3, 0x02,       /* Palette index 2, intensity 4. */
+        0x3e, 0x07, 0xd3, 0x03,       /* Palette index 3, intensity 7. */
+        0x3e, 0x1f, 0xd3, 0x10,       /* Tone A master. */
+        0x3e, 0x03, 0xd3, 0x11,       /* Tone A divider. */
+        0x3e, 0x08, 0xd3, 0x19,       /* Expand 0 to color 0 and 1 to color 2. */
+        0x3e, 0x21, 0xed, 0x47,       /* LD I, 0x21 (via A). */
+        0xed, 0x5e,                   /* IM 2. */
+        0x3e, 0x00, 0xd3, 0x0d,       /* Vector at 0x2100. */
+        0x3e, 0x28, 0xd3, 0x0f,       /* Home line 40. */
+        0x3e, 0x08, 0xd3, 0x0e,       /* Enable scanline IRQ. */
+        0xfb, 0x76, 0x18, 0xfc        /* EI, HALT, back to EI. */
+    };
+    static const uint8_t vector[] = {0x80, 0x21}; /* Handler at 0x2180. */
+    static const uint8_t handler[] = {
+        0x21, 0x03, 0x40, 0x34,       /* Count interrupts at 0x4003. */
+        0x7e, 0xd3, 0x16,             /* Tone A volume is the count. */
+        0x3e, 0x40, 0x32, 0x00, 0x40, /* Reset the background: 40 00 00. */
+        0xaf, 0x32, 0x01, 0x40, 0x32, 0x02, 0x40,
+        0x3e, 0x69, 0xd3, 0x0c,       /* Expand, shift 1, flop, XOR. */
+        0x3e, 0xb5, 0x32, 0x00, 0x00, 0x32, 0x01, 0x00, /* Two Magic writes. */
+        0xaf, 0x32, 0x02, 0x00,       /* Flush the shift carry. */
+        0xdb, 0x08, 0x32, 0x28, 0x40, /* Collision register to row 1. */
+        0xfb, 0xed, 0x4d              /* EI, RETI. */
+    };
+    uint8_t firmware[BALLERCADE_FIRMWARE_BYTES];
+    uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+    char system_directory[SYSTEM_PATH_CAPACITY] = {0};
+    char firmware_path[SYSTEM_PATH_CAPACITY] = {0};
+    frontend_system_directory = NULL;
+    pixel_format_calls = 0u;
+    system_directory_calls = 0u;
+    accept_pixel_format = true;
+    support_system_directory = true;
+    bool directory_created = false;
+    bool initialized = false;
+    bool loaded = false;
+    bool success = false;
+    void *module = NULL;
+    ballercade_machine *baseline = NULL;
+    retro_api api = {0};
+
+    memcpy(cart, startup, sizeof(startup));
+    memcpy(cart + 0x100, vector, sizeof(vector));
+    memcpy(cart + 0x180, handler, sizeof(handler));
+    CHECK(read_exact_file(boot_path, firmware, sizeof(firmware)));
+    CHECK(make_system_directory(system_directory, firmware_path, firmware));
+    directory_created = true;
+    frontend_system_directory = system_directory;
+
+    module = dlopen(module_path, RTLD_NOW | RTLD_LOCAL);
+    CHECK(module != NULL);
+    CHECK(resolve_api(module, &api));
+    api.set_environment(frontend_environment);
+    api.set_video_refresh(frontend_video);
+    api.set_audio_sample(frontend_audio_sample);
+    api.set_audio_sample_batch(frontend_audio_batch);
+    api.set_input_poll(frontend_input_poll);
+    api.set_input_state(frontend_input_state);
+    api.init();
+    initialized = true;
+
+    struct retro_game_info game = {.data = cart, .size = sizeof(cart)};
+    CHECK(api.load_game(&game));
+    loaded = true;
+
+    baseline = ballercade_create();
+    CHECK(baseline != NULL);
+    ballercade_span firmware_span = {firmware, sizeof(firmware)};
+    ballercade_span cart_span = {cart, sizeof(cart)};
+    CHECK(ballercade_load(baseline, BALLERCADE_PROFILE_ID,
+                          firmware_span, cart_span) == BALLERCADE_OK);
+
+    bool ok = true;
+    for (unsigned n = 1u; n <= 3u; n++) {
+        uint32_t witness = 0u;
+        CHECK(run_and_compare_frame(&api, baseline, false, false, false, false,
+                                    true, false, &witness));
+        ok = check_graphics_frame(n) && ok;
+    }
+    success = ok;
+
+cleanup:
+    if (loaded && api.unload_game != NULL) api.unload_game();
+    if (initialized && api.deinit != NULL) api.deinit();
+    if (baseline != NULL) ballercade_destroy(baseline);
+    frontend_system_directory = NULL;
+    if (module != NULL) (void)dlclose(module);
+    if (directory_created) {
+        (void)unlink(firmware_path);
+        (void)rmdir(system_directory);
+    }
+    if (success) puts("Libretro graphics frames match the literal expectations.");
+    return success;
+}
+
 int main(int argc, char **argv) {
     bool boundaries = argc == 5 && strcmp(argv[4], "--boundaries") == 0;
-    if ((!boundaries && argc != 4) || (boundaries && argc != 5)) {
-        fputs("usage: ballercade_libretro_tests MODULE BOOT CART [--boundaries]\n", stderr);
+    bool graphics = argc == 5 && strcmp(argv[4], "--graphics") == 0;
+    if (argc != 4 && !boundaries && !graphics) {
+        fputs("usage: ballercade_libretro_tests MODULE BOOT CART [--boundaries|--graphics]\n",
+              stderr);
         return 2;
     }
     if (boundaries) return test_boundaries(argv[1], argv[2], argv[3]) ? 0 : 1;
+    if (graphics) return test_graphics(argv[1], argv[2]) ? 0 : 1;
     return test_success(argv[1], argv[2], argv[3]) ? 0 : 1;
 }

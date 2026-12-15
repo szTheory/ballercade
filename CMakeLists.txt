@@ -134,6 +134,9 @@ if(BALLERCADE_LIBRETRO)
     add_test(NAME ballercade_libretro_boundaries COMMAND ballercade_libretro_tests
       "$<TARGET_FILE:ballercade_libretro>" "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}" --boundaries)
     set_tests_properties(ballercade_libretro_boundaries PROPERTIES LABELS ballercade TIMEOUT 10)
+    add_test(NAME ballercade_libretro_graphics COMMAND ballercade_libretro_tests
+      "$<TARGET_FILE:ballercade_libretro>" "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}" --graphics)
+    set_tests_properties(ballercade_libretro_graphics PROPERTIES LABELS ballercade TIMEOUT 10)
     add_custom_target(ballercade_libretro_gate
       DEPENDS ballercade_libretro ballercade_libretro_tests ballercade_fixture_files)
   endif()

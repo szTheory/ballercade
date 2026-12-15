@@ -15,7 +15,7 @@ trap 'rm -rf "$build_dir"' EXIT
 cmake -S . -B "$build_dir" -DBALLERCADE_LIBRETRO=ON
 cmake --build "$build_dir" --target ballercade_libretro_gate
 ctest --test-dir "$build_dir" --output-on-failure \
-  -R '^ballercade_libretro(_boundaries)?$'
+  -R '^ballercade_libretro(_boundaries|_graphics)?$'
 ```
 
 The CMake module target is `ballercade_libretro`; it produces
@@ -91,3 +91,9 @@ firmware sizes 8,191 / 8,192 / 8,193 bytes, unavailable system-directory and
 pixel-format support, callback quiescence after unload, reset/reload replay,
 unsupported input neutrality, and scalar audio delivery. Both compare callback
 video and audio with the same generated pair on the native API.
+
+The `ballercade_libretro_graphics` case uses its own generated cartridge, kept
+in `tests/test_libretro.c`. The cartridge takes a scanline interrupt each frame,
+draws with expansion, shift, flop and XOR, and reads port `0x08`. For three
+frames the case checks the Libretro pixels and peak sample against literal
+values and compares both routes.
