@@ -35,6 +35,15 @@ projection is `(intensity * 255 + 3) / 7`, yielding RGB values 0, 73, 146, and
 and the eight output color-register ports; it does not define this host RGB
 conversion as an analog capture.
 
+Port `0x0a` selects the first blank raster line in home coordinates. In
+low-resolution mode each output row samples the first of its two raster
+lines. At and beyond the blank line, the renderer uses the background pixel
+from bits 7–6 of port `0x09` and the same left/right palette split as visible
+rows. Screen RAM remains readable and writable there. The profile starts
+with the full crop visible for generated firmware, and evaluates these
+registers at frame delivery. Mid-frame palette and blanking transitions
+remain outside the renderer. [MAME Astrocade video model](https://github.com/mamedev/mame/blob/148ff819fe7d13dde7a208f65566f4e747b5f3c5/src/mame/bally/astrocde_v.cpp#L274)
+
 Port `0x0b` writes the same eight color registers as the direct ports. The
 low three bits of the Z80 I/O address's high byte select the register.
 

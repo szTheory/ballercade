@@ -31,6 +31,8 @@ struct ballercade_machine {
     uint8_t magic_control;
     bool magic_low_nibble_next;
     uint8_t horizontal_boundary;
+    uint8_t background_pixels;
+    uint8_t vertical_blank;
     ballercade_input input;
     bool loaded;
 
@@ -171,6 +173,9 @@ static void write_port(ballercade_machine *machine, uint16_t address,
         machine->palette[port] = value;
     } else if (port == 0x09u) {
         machine->horizontal_boundary = (uint8_t)(value & 0x3fu);
+        machine->background_pixels = (uint8_t)((value >> 6u) * 0x55u);
+    } else if (port == 0x0au) {
+        machine->vertical_blank = value;
     } else if (port == 0x0bu) {
         machine->palette[(address >> 8u) & 7u] = value;
     } else if (port == 0x0cu) {
@@ -276,10 +281,12 @@ static uint8_t pixel_component(uint8_t color_register) {
 
 static void render_rgb24(const ballercade_machine *machine, uint8_t *rgb24) {
     for (unsigned y = 0; y < BALLERCADE_VIDEO_HEIGHT; y++) {
+        bool blank = y * 2u >= machine->vertical_blank;
         for (unsigned x = 0; x < BALLERCADE_VIDEO_WIDTH; x++) {
             size_t byte_index = (size_t)y * SCREEN_BYTES_PER_ROW + x / 4u;
             unsigned shift = (3u - (x % 4u)) * 2u;
-            uint8_t pixel = (uint8_t)((machine->screen[byte_index] >> shift) & 0x03u);
+            uint8_t packed = blank ? machine->background_pixels : machine->screen[byte_index];
+            uint8_t pixel = (uint8_t)((packed >> shift) & 0x03u);
             uint8_t register_index = pixel;
             if ((x / 4u) < machine->horizontal_boundary) register_index = (uint8_t)(register_index + 4u);
             uint8_t component = pixel_component(machine->palette[register_index]);
@@ -383,6 +390,8 @@ ballercade_status ballercade_reset(ballercade_machine *machine) {
     machine->magic_control = 0;
     machine->magic_low_nibble_next = false;
     machine->horizontal_boundary = 0;
+    machine->background_pixels = 0;
+    machine->vertical_blank = BALLERCADE_VIDEO_HEIGHT * 2u;
     memset(&machine->input, 0, sizeof(machine->input));
     for (size_t i = 0; i < 4u; i++) machine->input.rotary[i] = 128u;
     machine->master_counter = 0;

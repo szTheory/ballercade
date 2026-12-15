@@ -408,7 +408,46 @@ static bool test_scanline_irq(const fixture *f) {
     return true;
 }
 
+static bool test_vertical_blank(const fixture *f) {
+    static const uint8_t program[] = {
+        0x3e, 0x07, 0xd3, 0x01,       /* Right palette, pixel 1. */
+        0x3e, 0x04, 0xd3, 0x02,       /* Right palette, background pixel 2. */
+        0x3e, 0x07, 0xd3, 0x05,       /* Left palette, pixel 1. */
+        0x3e, 0x02, 0xd3, 0x06,       /* Left palette, background pixel 2. */
+        0x3e, 0x81, 0xd3, 0x09,       /* Background pixel 2, split at x=4. */
+        0x3e, 0x03, 0xd3, 0x0a,       /* First blank raster line is 3. */
+        0x3e, 0x55, 0x32, 0x28, 0x40, /* Last displayed RAM row, x=0. */
+        0x32, 0x29, 0x40,             /* Last displayed RAM row, x=4. */
+        0x32, 0x50, 0x40,             /* Hidden RAM row, x=0. */
+        0x32, 0x51, 0x40,             /* Hidden RAM row, x=4. */
+        0x76
+    };
+    uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+    memcpy(cart, program, sizeof(program));
+    fixture test = {f->boot, cart};
+    ballercade_machine *machine = new_loaded_machine(&test);
+    REQUIRE(machine != NULL);
+    uint8_t video[FRAME_BYTES];
+    int16_t audio[800];
+    ballercade_input input = make_input(0);
+    ballercade_advance_request request;
+    request_buffers(&request, &input, video, sizeof(video), audio, 800,
+                    NULL, 0, BALLERCADE_MAX_ADVANCE_TSTATES);
+    ballercade_advance_result result = ballercade_advance(machine, &request);
+    uint8_t hidden = 0;
+    REQUIRE(ballercade_inspect(machine, 0x4050, &hidden) == BALLERCADE_OK);
+    ballercade_destroy(machine);
+    REQUIRE(result.status == BALLERCADE_OK && result.frame_complete);
+    REQUIRE(hidden == 0x55u);
+    REQUIRE(video[BALLERCADE_VIDEO_STRIDE] == 255u);
+    REQUIRE(video[BALLERCADE_VIDEO_STRIDE + 4u * 3u] == 255u);
+    REQUIRE(video[2u * BALLERCADE_VIDEO_STRIDE] == 73u);
+    REQUIRE(video[2u * BALLERCADE_VIDEO_STRIDE + 4u * 3u] == 146u);
+    return true;
+}
+
 static bool test_devices(const fixture *f) {
+    REQUIRE(test_vertical_blank(f));
     static const uint8_t inputs[] = {0x00u, 0x08u, 0x10u, 0x18u};
     static const uint8_t expected_bytes[] = {0x00u, 0xc0u, 0x30u, 0xf0u};
     static const uint8_t expected_rgb[] = {0u, 255u, 0u, 255u};

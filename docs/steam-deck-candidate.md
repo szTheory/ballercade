@@ -44,7 +44,29 @@ python3 tools/verify-deck-candidate.py candidate.zip \
   --core-sha 'PASTE_THE_JOB_SUMMARY_CORE_SHA256'
 ~~~
 
-## Prepare a private local launch
+## Run a bounded RetroArch replay
+
+On Linux x86_64, run the verifier and installed RetroArch together from the
+checkout. The candidate record is a local JSON file with `archive_sha256`
+and `core_sha256` from the Actions job and a `local_zip` path. Use
+`--archive` when the ZIP lives at a different path.
+
+~~~sh
+python3 tools/replay-deck-candidate.py /path/to/private/candidate.json \
+  --firmware /path/to/authorized/firmware.bin \
+  --cart /path/to/authorized/cart.bin
+~~~
+
+Omit both media options for the bundled smoke pair. Use `--flatpak` for
+the installed RetroArch Flatpak or `--retroarch PATH` for another native
+binary. For a headless Linux session, start RetroArch in a virtual display.
+The command defaults to two cold 180-frame launches. Each attempt stores
+its own config, saves, states, playlists, log and last-frame screenshot
+under `.local/retroarch-replays/`. The automated replay disables frontend
+audio. Check the screenshot for recognizable content and the log for the
+load and clean exit.
+
+## Prepare a private interactive launch
 
 Use a directory you control on the Deck, outside the project checkout if you
 have one. The examples below use `~/Games/ballercade-candidate`; replace that
@@ -61,29 +83,28 @@ original config or install the candidate into RetroArch's shared core folder.
 
 ~~~sh
 root="$HOME/Games/ballercade-candidate"
-mkdir -p "$root/core" "$root/system" "$root/save" "$root/logs"
+mkdir -p "$root/core" "$root/system" "$root/save" "$root/logs" "$root/playlists"
 cp /path/to/candidate/core/ballercade_libretro.so "$root/core/"
 cp /path/to/installed/retroarch.cfg "$root/retroarch.cfg"
 cat > "$root/candidate.cfg" <<EOF
 system_directory = "$root/system"
 savefile_directory = "$root/save"
 savestate_directory = "$root/save"
+playlist_directory = "$root/playlists"
+log_dir = "$root/logs"
 config_save_on_exit = "false"
 history_list_enable = "false"
 EOF
 ~~~
 
-Place the bundled generated firmware in the candidate system directory with
-the filename expected by the core, then add the smoke cartridge to the ROM
-folder used by ES-DE:
+Place the bundled generated firmware in the private system directory with
+the filename expected by the core. Keep the smoke cartridge beside the
+private profile, outside the scanned ROM tree.
 
 ~~~sh
 cp /path/to/candidate/smoke/system/ballercade-boot.bin \
   "$root/system/ballercade-boot.bin"
-rom_root="$HOME/ROMs"
-mkdir -p "$rom_root/ballercadecandidate"
-cp /path/to/candidate/smoke/ballercade-cart.bin \
-  "$rom_root/ballercadecandidate/ballercade-cart.bin"
+cp /path/to/candidate/smoke/ballercade-cart.bin "$root/ballercade-cart.bin"
 ~~~
 
 Create one wrapper that takes one content path, selects the candidate core by
@@ -135,7 +156,7 @@ copy and candidate override separate from the normal config.
 Run the bundled generated pair first:
 
 ~~~sh
-"$root/launch.sh" "$rom_root/ballercadecandidate/ballercade-cart.bin"
+"$root/launch.sh" "$root/ballercade-cart.bin"
 ~~~
 
 The generated picture is grayscale. The loop responds to the RetroPad's Right
@@ -158,13 +179,12 @@ sha256sum -- /path/to/authorized/firmware.bin /path/to/authorized/cart.bin
 An unsupported size or profile is a stop: do not pad,
 truncate, rename compressed content to make it look raw, or search for
 third-party firmware or games. Keep these local identities, files and raw logs
-private. Install the pair into the same candidate system and ROM locations;
-use that same cart path for direct RetroArch and ES-DE.
+private. Install the firmware into the private candidate system directory. Use the
+same existing cart path for direct RetroArch and ES-DE.
 
 ~~~sh
 cp /path/to/authorized/firmware.bin "$root/system/ballercade-boot.bin"
-cp /path/to/authorized/cart.bin "$rom_root/ballercadecandidate/owner-scenario.bin"
-"$root/launch.sh" "$rom_root/ballercadecandidate/owner-scenario.bin"
+"$root/launch.sh" "/path/to/existing/authorized/cart.bin"
 ~~~
 
 The stock BIOS menus accept Astrocade keypad digits. For choices 1, 2 and 3,
@@ -180,49 +200,20 @@ to stereo. Broader retail compatibility, rotary control, analog audio levels
 and hardware equivalence remain unqualified. Save-state
 exports are unsupported.
 
-## Add the same route to ES-DE
+## Use the existing Bally Astrocade entry in ES-DE
 
-ES-DE reads a complementary `custom_systems/es_systems.xml` under its
-application home, normally `~/ES-DE/custom_systems/es_systems.xml`. Check the
-ES-DE launch options for `--home` and for a portable installation marker; use
-the active home for that running package. Its install/resource directory is
-not the custom configuration directory. The official ES-DE reference explains
-the active home, complementary custom file, `%ROMPATH%`, and `%ROM%` rules.
+Keep the existing Bally Astrocade system and game entry. When a Deck run
+is needed, add a labeled candidate launch command to that system's custom
+definition and select it only for the existing game through its alternative
+emulator setting. Keep the stable command available for rollback. Back up
+the active custom systems and game metadata before changing them. Store the
+pinned package, wrapper and generated smoke cart outside the scanned ROM tree.
 
-Create the folder named by your ES-DE `ROMDirectory` setting, then add one
-system entry to the existing custom file. Preserve its existing XML and other
-system entries. If the file does not exist, create a normal `systemList` with
-this one entry. Do not add `loadExclusive` and do not edit the bundled
-`es_systems.xml`.
-
-~~~xml
-<system>
-  <name>ballercadecandidate</name>
-  <fullname>Ballercade Candidate</fullname>
-  <path>%ROMPATH%/ballercadecandidate</path>
-  <extension>.bin .BIN</extension>
-  <command>"/absolute/path/to/ballercade-candidate/launch.sh" %ROM%</command>
-  <platform>arcade</platform>
-  <theme>arcade</theme>
-</system>
-~~~
-
-Replace the wrapper path with its absolute local path. ES-DE escapes the
-selected content path when it expands `%ROM%`; leave that token unquoted.
-The wrapper uses the resulting argument as-is for both routes. If the ES-DE
-process cannot read the wrapper, core, config,
-firmware or cart, diagnose that package's access boundary locally; do not
-replace a shared core or weaken sandbox permissions globally. The wrapper's
-Flatpak branch adds only temporary access to its candidate directory and the
-selected ROM directory for that launch.
-
-In ES-DE, select `Ballercade Candidate` and run the smoke cart with the
-bundled smoke firmware. If you already ran the direct owner test, first copy
-the bundled firmware back to `$root/system/ballercade-boot.bin`. Then copy the
-authorized firmware into that location again and select the same owner cart
-used in direct RetroArch. Quit and relaunch the owner cart through ES-DE
-once. Record whether failure occurred before the core loaded, before the
-first frame, at the first control/audio response or during sustained play.
+Use the wrapper's absolute path followed by ES-DE's `%ROM%` token. ES-DE
+quotes the selected cart path when expanding the token. Check the resolved
+command and core checksum before asking for a physical run. Use the same
+owner cart and firmware as in direct RetroArch, then quit and relaunch the
+same game once.
 
 ## Record the owner result locally
 
@@ -253,12 +244,9 @@ reviewed separately.
 
 ## Roll back
 
-Quit RetroArch and ES-DE. Remove only the `ballercadecandidate` system element
-from your custom systems file (or remove that file only if it contains no
-other custom systems), then delete the candidate's private wrapper, config
-copy, override, downloaded staging directory and candidate-only firmware/cart
-copies. Keep any original owner files wherever they were stored. Leave
-RetroArch's installed cores, default config and other ES-DE systems untouched.
+Quit the game, then restore its previous per-game emulator selection and
+candidate command from the backup. Keep the original media and default
+RetroArch configuration in place.
 
 References: [RetroArch CLI](https://docs.libretro.com/guides/cli-intro/),
 [ES-DE advanced configuration](https://docs.es-de.org/install/),
