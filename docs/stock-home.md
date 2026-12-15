@@ -152,11 +152,11 @@ The per-call guest-work cap is 29,803 T-states. The optional trace is bounded by
 the caller's record capacity; it reports memory and I/O bus events, interrupt
 acknowledges with the supplied vector byte, transformed Magic bytes, completed
 frames, guest time and CPU PC, and marks truncation. The
-trace remains chronological; when full, a new Magic or frame event can replace
-the latest ordinary bus record so the selected witness stays visible. A trace
-containing only retained Magic/frame events may still be unable to fit another
-special event, and the truncation flag remains set. The
-headless runner reads files at the host edge and never includes private paths or
+trace remains chronological; when full, a new Magic, frame or
+interrupt-acknowledge event replaces the latest ordinary bus record. If none
+remains, an acknowledge replaces the latest Magic record and other events are
+dropped. The truncation flag remains set. The headless runner makes one bounded
+advance, so it shows only the acknowledges taken in that first frame. It reads files at the host edge and never includes private paths or
 input contents in diagnostics. Wider firmware compatibility, commercial cart
 rules, other Magic functions, colorimetric equivalence, analog audio levels,
 rotary mapping, keypad behavior beyond direct column values, lightpen

@@ -842,7 +842,7 @@ cleanup:
    from the frame number n. */
 static bool check_graphics_frame(unsigned n) {
     static const uint32_t colors[] = {0x000000, 0x494949, 0x929292, 0xffffff};
-    static const uint8_t drawn[] = {0xc8, 0x22, 0x02};
+    static const uint8_t drawn[] = {0x48, 0x22, 0x02};
     enum { DRAW, COLLISION, INTERRUPT, SCREEN, NAME_COUNT };
     static const char *const names[NAME_COUNT] = {"draw", "collision", "interrupt", "screen"};
     char differed[NAME_COUNT][96] = {{0}};
@@ -911,7 +911,7 @@ static bool test_graphics(const char *module_path, const char *boot_path) {
     static const uint8_t handler[] = {
         0x21, 0x03, 0x40, 0x34,       /* Count interrupts at 0x4003. */
         0x7e, 0xd3, 0x16,             /* Tone A volume is the count. */
-        0x3e, 0x40, 0x32, 0x00, 0x40, /* Reset the background: 40 00 00. */
+        0x3e, 0xc0, 0x32, 0x00, 0x40, /* Reset the background: c0 00 00. */
         0xaf, 0x32, 0x01, 0x40, 0x32, 0x02, 0x40,
         0x3e, 0x69, 0xd3, 0x0c,       /* Expand, shift 1, flop, XOR. */
         0x3e, 0xb5, 0x32, 0x00, 0x00, 0x32, 0x01, 0x00, /* Two Magic writes. */

@@ -84,6 +84,7 @@ edits = {
     "xor_before_or": [(or_line + xor_line,
         "        if ((machine->magic_control & 0x20u) != 0u) transformed ^= previous;\n"
         "        else if ((machine->magic_control & 0x10u) != 0u) transformed |= previous;\n")],
+    "xor_to_or": [("transformed ^= previous;", "transformed |= previous;")],
     "irq_never_raised": [("machine->scanline_irq_pending = true;",
                           "machine->scanline_irq_pending = false;")],
 }
@@ -146,6 +147,8 @@ check_mutant carry_not_stored ballercade_libretro_graphics \
     'GRAPHICS_ORACLE draw:'
 check_mutant collide_before_flop ballercade_libretro_graphics \
     'GRAPHICS_ORACLE collision:'
+check_mutant xor_to_or ballercade_libretro_graphics \
+    'GRAPHICS_ORACLE draw:'
 check_mutant irq_never_raised ballercade_libretro_graphics \
     'GRAPHICS_ORACLE interrupt: frame 3:'
 
