@@ -404,7 +404,7 @@ static int test_profile_and_capabilities(void) {
                     default_profile.effective_configuration_id) == 0,
          "default and explicit lookup resolve the same configuration");
   EXPECT(default_profile.api_revision == 1U &&
-             default_profile.behavior_revision == 1U &&
+             default_profile.behavior_revision == 2U &&
              default_profile.input_mask == 3U &&
              default_profile.max_work_units == 1U &&
              default_profile.max_guest_units == 8U &&

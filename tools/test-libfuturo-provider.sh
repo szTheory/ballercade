@@ -115,8 +115,8 @@ grep -Fx 'configuration=ballercade-home-default' "$source_report" >/dev/null ||
     fail "the source report is missing the effective configuration"
 grep -Fx 'api_revision=1' "$source_report" >/dev/null ||
     fail "the source report is missing API revision 1"
-grep -Fx 'behavior_revision=1' "$source_report" >/dev/null ||
-    fail "the source report is missing behavior revision 1"
+grep -Fx 'behavior_revision=2' "$source_report" >/dev/null ||
+    fail "the source report is missing behavior revision 2"
 grep '^canonical_trace_bytes=[1-9][0-9]*$' "$source_report" >/dev/null ||
     fail "the source report is missing its full canonical trace length"
 
@@ -302,6 +302,8 @@ ctest --test-dir "$consumer_build" --build-config Release \
     -R '^ballercade_libfuturo_relocated$'
 cmp "$tmp_root/source.report" "$tmp_root/moved.report" >/dev/null ||
     fail "the moved consumer report differs from the source report"
+grep -Fx 'behavior_revision=2' "$tmp_root/moved.report" >/dev/null ||
+    fail "the moved report is missing behavior revision 2"
 
 find "$moved_prefix/lib/cmake" -type f -name '*.cmake' -print > "$tmp_root/package-configs"
 while IFS= read -r config_file; do
@@ -331,7 +333,7 @@ receipt="$tmp_root/receipt.md"
     printf 'Toolchain: %s; %s %s; %s; %s; %s\n' \
         "$(uname -s)/$(uname -m)" "$compiler_id" "$compiler_version" \
         "$cmake_version" "$generator" "$configuration"
-    printf 'Profile: `ballercade-astrocade-home-v1`; configuration: `ballercade-home-default`; API/behavior: `1/1`; build ID: `%s`\n' "$build_id"
+    printf 'Profile: `ballercade-astrocade-home-v1`; configuration: `ballercade-home-default`; API/behavior: `1/2`; build ID: `%s`\n' "$build_id"
     printf 'Archive SHA-256: LibFuturo `%s`, Nesturbator `%s`\n' \
         "$libfuturo_archive_sha" "$nesturbator_archive_sha"
     printf 'Source/moved canonical report SHA-256: `%s`\n' "$trace_sha"
