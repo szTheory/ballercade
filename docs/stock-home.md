@@ -53,7 +53,10 @@ from bits 7–6 of port `0x09` and the same left/right palette split as visible
 rows. Screen RAM remains readable and writable there. The profile starts
 with the full crop visible for generated firmware, and evaluates these
 registers at frame delivery. Mid-frame palette and blanking transitions
-remain outside the renderer. [MAME Astrocade video model](https://github.com/mamedev/mame/blob/148ff819fe7d13dde7a208f65566f4e747b5f3c5/src/mame/bally/astrocde_v.cpp#L274)
+remain outside the renderer. Screen RAM is sampled at the same moment, at the
+raster wrap, after the bottom blank period. A program that changes visible
+rows during that period, for example from a scanline interrupt, has the change
+shown one scanout earlier than a raster display would show it. [MAME Astrocade video model](https://github.com/mamedev/mame/blob/148ff819fe7d13dde7a208f65566f4e747b5f3c5/src/mame/bally/astrocde_v.cpp#L274)
 
 Port `0x0b` writes the same eight color registers as the direct ports. The
 low three bits of the Z80 I/O address's high byte select the register.
