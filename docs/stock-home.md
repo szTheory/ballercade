@@ -153,8 +153,8 @@ special event, and the truncation flag remains set. The
 headless runner reads files at the host edge and never includes private paths or
 input contents in diagnostics. Wider firmware compatibility, commercial cart
 rules, other Magic functions, colorimetric equivalence, analog audio levels,
-rotary mapping, keypad behavior beyond direct column values, interrupts and
-other hardware variants remain outside this profile.
+rotary mapping, keypad behavior beyond direct column values, lightpen
+interrupts and other hardware variants remain outside this profile.
 
 ## Evidence and references
 
