@@ -566,6 +566,99 @@ static bool test_irq_pulse(const fixture *f) {
     return true;
 }
 
+static bool advance_and_count(ballercade_machine *machine, uint8_t buttons,
+                              uint64_t tstates, uint8_t *taken) {
+    uint8_t video[FRAME_BYTES];
+    int16_t audio[800];
+    ballercade_input input = make_input(buttons);
+    ballercade_advance_request request;
+    request_buffers(&request, &input, video, sizeof(video), audio, 800,
+                    NULL, 0, tstates);
+    return ballercade_advance(machine, &request).status == BALLERCADE_OK &&
+           ballercade_inspect(machine, 0x4000, taken) == BALLERCADE_OK;
+}
+
+/* The program keeps interrupts disabled until a controller switch is closed,
+   then optionally writes an interrupt register and enables interrupts. */
+static ballercade_machine *new_irq_gate_machine(const fixture *f, uint8_t control,
+                                                uint8_t line, int write_port,
+                                                uint8_t write_value) {
+    static const uint8_t program[] = {
+        0x31, 0xf0, 0x4f,             /* LD SP, 0x4ff0 */
+        0x3e, 0x21, 0xed, 0x47,       /* LD I, 0x21 */
+        0xed, 0x5e,                   /* IM 2 */
+        0x3e, 0x00, 0xd3, 0x0d,       /* Vector at 0x2100. */
+        0x3e, 0x00, 0xd3, 0x0f,       /* Home line, patched. */
+        0x3e, 0x00, 0xd3, 0x0e,       /* Control, patched. */
+        0xdb, 0x10, 0xcb, 0x47, 0x28, 0xfa, /* Wait for the switch. */
+        0x00, 0x00, 0x00, 0x00,       /* Optional register write, patched. */
+        0xfb,                         /* EI */
+        0x18, 0xfe,                   /* JR $ */
+    };
+    static const uint8_t handler[] = {
+        0x21, 0x00, 0x40, 0x34,       /* INC (HL) at 0x4000. */
+        0xfb, 0xed, 0x4d,             /* EI, RETI */
+    };
+    uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+    memcpy(cart, program, sizeof(program));
+    cart[14] = line;
+    cart[18] = control;
+    if (write_port >= 0) {
+        cart[27] = 0x3e; cart[28] = write_value;
+        cart[29] = 0xd3; cart[30] = (uint8_t)write_port;
+    }
+    cart[0x100] = 0x80;
+    cart[0x101] = 0x21;
+    memcpy(cart + 0x180, handler, sizeof(handler));
+    fixture test = {f->boot, cart};
+    return new_loaded_machine(&test);
+}
+
+static bool test_irq_clearing(const fixture *f) {
+    static const uint8_t controls[] = {0x08, 0x0c};
+    uint8_t taken = 0;
+    for (size_t mode = 0; mode < sizeof(controls); mode++) {
+        const uint8_t control = controls[mode];
+        const bool level = control == 0x08;
+
+        /* Enabled later in the same frame: only level mode still requests. */
+        ballercade_machine *machine = new_irq_gate_machine(f, control, 40, -1, 0);
+        REQUIRE(machine != NULL);
+        REQUIRE(advance_and_count(machine, 0, 10000, &taken) && taken == 0);
+        REQUIRE(advance_and_count(machine, 1, 1000, &taken));
+        REQUIRE(taken == (level ? 1u : 0u));
+        ballercade_destroy(machine);
+
+        /* Enabled in the next frame, ahead of its scanline: the old request
+           is gone, and the new one arrives on time. */
+        machine = new_irq_gate_machine(f, control, 40, -1, 0);
+        REQUIRE(machine != NULL);
+        REQUIRE(advance_and_count(machine, 0, BALLERCADE_MAX_ADVANCE_TSTATES, &taken));
+        REQUIRE(advance_and_count(machine, 1, 1000, &taken) && taken == 0);
+        REQUIRE(advance_and_count(machine, 0, 10000, &taken) && taken == 1);
+        ballercade_destroy(machine);
+
+        /* A write to any interrupt register discards a pending request. */
+        const uint8_t writes[][2] = {{0x0d, 0x00}, {0x0e, control}, {0x0f, 40}};
+        for (size_t i = 0; i < sizeof(writes) / sizeof(writes[0]); i++) {
+            machine = new_irq_gate_machine(f, control, 40, writes[i][0], writes[i][1]);
+            REQUIRE(machine != NULL);
+            REQUIRE(advance_and_count(machine, 0, 10000, &taken) && taken == 0);
+            REQUIRE(advance_and_count(machine, 1, 1000, &taken) && taken == 0);
+            ballercade_destroy(machine);
+        }
+
+        /* Home line 240 is raster line 0, reached only at the frame wrap. */
+        machine = new_irq_gate_machine(f, control, 240, -1, 0);
+        REQUIRE(machine != NULL);
+        REQUIRE(advance_and_count(machine, 1, BALLERCADE_MAX_ADVANCE_TSTATES, &taken));
+        REQUIRE(taken == 0);
+        REQUIRE(advance_and_count(machine, 0, 1000, &taken) && taken == 1);
+        ballercade_destroy(machine);
+    }
+    return true;
+}
+
 static bool test_vertical_blank(const fixture *f) {
     static const uint8_t program[] = {
         0x3e, 0x07, 0xd3, 0x01,       /* Right palette, pixel 1. */
@@ -966,6 +1059,7 @@ int main(int argc, char **argv) {
     else if (strcmp(case_name, "block_io") == 0) ok = test_block_io(&f);
     else if (strcmp(case_name, "scanline_irq") == 0) ok = test_scanline_irq(&f);
     else if (strcmp(case_name, "irq_pulse") == 0) ok = test_irq_pulse(&f);
+    else if (strcmp(case_name, "irq_clearing") == 0) ok = test_irq_clearing(&f);
     else if (strcmp(case_name, "devices") == 0) ok = test_devices(&f);
     else if (strcmp(case_name, "boundaries") == 0) ok = test_boundaries(&f);
     else if (strcmp(case_name, "determinism") == 0) ok = test_determinism(&f);
