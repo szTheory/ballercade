@@ -277,7 +277,8 @@ static void sound_clock_tstate(ballercade_machine *machine, uint64_t timestamp) 
     uint8_t next_master = (uint8_t)(machine->master_counter + 1u);
     if (next_master == 0u) {
         machine->master_counter = (uint8_t)~machine->io_registers[0x10u];
-        /* This profile disables both modulation sources (registers 0x14/0x15 are zero). */
+        /* Modulation is not implemented: writes to registers 0x14 and 0x15 are
+           stored and have no effect. */
         uint8_t next_tone = (uint8_t)(machine->tone_a_counter + 1u);
         if (next_tone == 0u) {
             machine->tone_a_high = !machine->tone_a_high;
