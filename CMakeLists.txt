@@ -197,7 +197,8 @@ if(BALLERCADE_SANITIZERS)
   foreach(_target IN LISTS _ballercade_sanitizer_targets)
     if(TARGET "${_target}")
       target_compile_options("${_target}" PRIVATE
-        -fsanitize=address,undefined -fno-omit-frame-pointer)
+        -fsanitize=address,undefined -fno-sanitize-recover=undefined
+        -fno-omit-frame-pointer)
     endif()
   endforeach()
   set(_ballercade_sanitizer_link_targets

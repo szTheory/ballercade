@@ -4,7 +4,8 @@ set -eu
 usage() {
     printf '%s\n' \
         "Usage: $0 [--sanitizers]" \
-        "Check that the public Magic tests reject single-rule mutants of the machine." >&2
+        "Check that the public Magic tests and the host regression reject single-rule" \
+        "mutants of the machine." >&2
 }
 
 sanitizers=OFF
@@ -32,19 +33,22 @@ build_dir="$tmp_root/clean-build"
 mutant_source="$tmp_root/mutant-source"
 mutant_build="$tmp_root/mutant-build"
 
-cmake -S . -B "$build_dir" -DBALLERCADE_SANITIZERS="$sanitizers"
-cmake --build "$build_dir" --parallel "$parallelism" --target ballercade_native_gate
+cmake -S . -B "$build_dir" -DBALLERCADE_LIBRETRO=ON \
+    -DBALLERCADE_SANITIZERS="$sanitizers"
+cmake --build "$build_dir" --parallel "$parallelism" \
+    --target ballercade_native_gate ballercade_libretro_gate
 ctest --test-dir "$build_dir" --output-on-failure --stop-on-failure \
-    --no-tests=error -R '^ballercade_(magic|magic_transform)$'
+    --no-tests=error -R '^ballercade_(magic|magic_transform|libretro_graphics)$'
 
-mkdir -p "$source_dir/src/machine" "$source_dir/include" \
+mkdir -p "$source_dir/src/machine" "$source_dir/src/host" "$source_dir/include" \
     "$source_dir/tests" "$source_dir/tools"
 cp CMakeLists.txt "$source_dir/CMakeLists.txt"
 cp include/ballercade.h "$source_dir/include/ballercade.h"
 cp src/machine/machine.c "$source_dir/src/machine/machine.c"
 cp src/machine/machine_internal.h "$source_dir/src/machine/machine_internal.h"
-cp tests/check_runner.cmake tests/generate_fixture.c tests/test_machine.c \
-    "$source_dir/tests/"
+cp src/host/libretro.c "$source_dir/src/host/libretro.c"
+cp tests/check_runner.cmake tests/generate_fixture.c tests/test_libretro.c \
+    tests/test_machine.c "$source_dir/tests/"
 cp tools/ballercade-run.c "$source_dir/tools/ballercade-run.c"
 
 # Removing the carry clear from reset is not a mutant: no guest program can
@@ -80,6 +84,8 @@ edits = {
     "xor_before_or": [(or_line + xor_line,
         "        if ((machine->magic_control & 0x20u) != 0u) transformed ^= previous;\n"
         "        else if ((machine->magic_control & 0x10u) != 0u) transformed |= previous;\n")],
+    "irq_never_raised": [("machine->scanline_irq_pending = true;",
+                          "machine->scanline_irq_pending = false;")],
 }
 for original, mutant in edits[name]:
     if source.count(original) != 1:
@@ -97,7 +103,7 @@ check_mutant() {
 
     apply_mutant "$name"
     cmake --build "$mutant_build" --parallel "$parallelism" --clean-first \
-        --target ballercade_native_gate
+        --target ballercade_native_gate ballercade_libretro_gate
 
     set +e
     ctest --test-dir "$mutant_build" --output-on-failure --stop-on-failure \
@@ -120,7 +126,7 @@ check_mutant() {
     printf 'Magic mutant %s rejected at %s\n' "$name" "$marker"
 }
 
-cmake -S "$source_dir" -B "$mutant_build" \
+cmake -S "$source_dir" -B "$mutant_build" -DBALLERCADE_LIBRETRO=ON \
     -DBALLERCADE_SANITIZERS="$sanitizers"
 
 check_mutant xor_to_and ballercade_magic MAGIC_XOR_ORACLE
@@ -134,6 +140,14 @@ check_mutant collide_before_flop ballercade_magic_transform \
     'MAGIC_TRANSFORM_ORACLE shift1_flop_xor:'
 check_mutant xor_before_or ballercade_magic_transform \
     'MAGIC_TRANSFORM_ORACLE shift1_flop_or_wins:'
+check_mutant flop_before_shift ballercade_libretro_graphics \
+    'GRAPHICS_ORACLE draw:'
+check_mutant carry_not_stored ballercade_libretro_graphics \
+    'GRAPHICS_ORACLE draw:'
+check_mutant collide_before_flop ballercade_libretro_graphics \
+    'GRAPHICS_ORACLE collision:'
+check_mutant irq_never_raised ballercade_libretro_graphics \
+    'GRAPHICS_ORACLE interrupt: frame 3:'
 
 printf 'Magic mutation check passed: clean oracle passed; every single-rule mutant failed at its intended assertion (sanitizers=%s).\n' \
     "$sanitizers"
