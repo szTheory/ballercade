@@ -17,26 +17,50 @@ are not copies of the historical system ROM or a commercial cartridge.
 
 The profile follows the Bally low-resolution memory map: 8 KiB resident ROM,
 an 8 KiB cartridge ROM window, and 4 KiB screen RAM. Only the first 4 KiB of
-writes into the ROM space reach the Magic RAM window. The selected Magic subset supports
-direct writes, two-color expansion, shift by 0 to 3 pixels, flop, OR and XOR.
-Control bit 3 expands one
-nibble per Magic write, alternating high and low. A write to the Magic
-control port `0x0c` restarts at the high nibble. Port `0x19` supplies the 2-bit
-color indices for zero and one in bits 0–1 and 2–3. Expansion precedes OR or
-XOR. When control bits 4 (OR) and 5 (XOR) are both set, OR applies, following
-the pinned
-[MAME function generator](https://github.com/mamedev/mame/blob/148ff819fe7d13dde7a208f65566f4e747b5f3c5/src/mame/bally/astrocde_v.cpp#L669).
+writes into the ROM space reach the Magic RAM window. The selected Magic subset
+supports direct writes, two-color expansion, shift by 0 to 3 pixels, flop, OR
+and XOR. Rotate is not implemented. Port `0x0c` is the Magic control register:
+
+| Bit | Meaning |
+| --- | --- |
+| 0-1 | Shift amount, 0 to 3 pixels |
+| 2 | Rotate (not implemented) |
+| 3 | Expand |
+| 4 | OR |
+| 5 | XOR |
+| 6 | Flop |
+
+Each write into the Magic window runs these stages in order: expand, shift, flop,
+collision capture (OR and XOR writes only), then OR or XOR against the screen
+byte, then the store. When control bits 4 and 5 are both set, OR applies.
+Control bit 3 expands one nibble per Magic write, alternating high and low. A
+write to the Magic control port `0x0c` restarts at the high nibble. Port `0x19`
+supplies the 2-bit color indices for zero and one in bits 0-1 and 2-3.
+
+The shift carry is the previous Magic write's post-expand byte, taken from any
+address and kept across rows, direct RAM writes and run calls. Any write to port
+`0x0c` clears it, even of the same value, and so does reset; the reset clear
+exists for determinism and a guest program cannot observe it.
+
+A write with the rotate bit set is stored unshifted: expand and flop still
+apply and the carry byte still updates, but no shift happens. The pinned
+reference treats such a write as a rotate and buffers it, so this is a
+deliberate divergence, kept until rotate is implemented. These rules follow the
+pinned
+[MAME function generator](https://github.com/mamedev/mame/blob/148ff819fe7d13dde7a208f65566f4e747b5f3c5/src/mame/bally/astrocde_v.cpp#L669)
+and are unverified on hardware.
 
 Port `0x08` reads the intercept (collision) register for OR and XOR writes. A
 pixel collides when the data being written, after expansion, shift and flop, and
-the screen byte both hold a nonzero color there. Bits 0–3 accumulate collisions
+the screen byte both hold a nonzero color there. Bits 0-3 accumulate collisions
 since the last read, from the leftmost pixel in bit 0 to the rightmost in bit 3.
-Bits 4–7 use
-the same order and describe only the latest OR or XOR write. A read returns the
-register and clears it. Direct writes leave it unchanged, and reset clears it.
-The bit layout follows the pinned MAME function generator.
-Rotate remains outside this subset. The fixture
-checks `0x0fff` and confirms that a write at `0x1000` leaves screen RAM alone.
+Bits 4-7 use the same order and describe only the latest OR or XOR write. A read
+returns all eight bits and then clears all eight. The Bally documents are read
+here as describing the clear of the accumulated bits 0-3; the pinned reference
+clears the whole register and this profile follows the reference. The state of
+bits 4-7 after a read on hardware is unverified. Direct writes leave the
+register unchanged, and reset clears it. The fixture checks `0x0fff` and
+confirms that a write at `0x1000` leaves screen RAM alone.
 
 The low-resolution screen has 40 packed bytes per row and 102 active rows.
 Each byte contains four 2-bit pixels, with the most significant pair at the
@@ -94,10 +118,38 @@ timing is unverified.
 Lightpen interrupts are outside the stock subset.
 
 The controller subset reads four independent active-high digital ports at
-`0x10..0x13`; port 0 assigns right to bit 3 and trigger to bit 4. These switch
-bits are normally zero. Four absolute rotary bytes and a separate 24-key bitmap
-are part of the native input value; reads at `0x1c..0x1f` return the rotary
-bytes, while keypad columns occupy `0x14..0x17`. The reset default for rotary
+`0x10..0x13`. Port 0 bits are:
+
+| Port 0 bit | Switch |
+| --- | --- |
+| `0x01` | Up |
+| `0x02` | Down |
+| `0x04` | Left |
+| `0x08` | Right |
+| `0x10` | Trigger |
+
+The Libretro adapter drives port 0 only. These switch bits are normally zero.
+Four absolute rotary bytes and a separate 24-key bitmap are part of the native
+input value; reads at `0x1c..0x1f` return the rotary bytes, while keypad columns
+occupy `0x14..0x17`. Keypad bit `b` appears at port `0x14 + b/6`, bit `b%6`. The
+Libretro adapter maps keys 0 to 9 as follows:
+
+| Key | Keypad bit | Port | Port bit |
+| --- | --- | --- | --- |
+| 0 | 17 | `0x16` | 5 |
+| 1 | 22 | `0x17` | 4 |
+| 2 | 16 | `0x16` | 4 |
+| 3 | 10 | `0x15` | 4 |
+| 4 | 21 | `0x17` | 3 |
+| 5 | 15 | `0x16` | 3 |
+| 6 | 9 | `0x15` | 3 |
+| 7 | 20 | `0x17` | 2 |
+| 8 | 14 | `0x16` | 2 |
+| 9 | 8 | `0x15` | 2 |
+
+In Libretro, RetroPad X, Y and B press keypad 1, 2 and 3, and the number row and
+numeric pad press keypad 0 to 9. Other keypad bits are not mapped by the
+adapter. The reset default for rotary
 values is the documented API midpoint 128; this is a deterministic profile
 default, not a claim about a physical controller position. Rotary and keypad
 inputs do not change the first digital-controller witness. Input is copied at
