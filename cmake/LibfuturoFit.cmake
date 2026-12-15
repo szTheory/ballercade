@@ -193,7 +193,7 @@ if(BALLERCADE_LIBFUTURO_PROVIDER)
       message(FATAL_ERROR "Ballercade provider overlay patch copy drifted")
     endif()
     file(READ "${_stored_patch_path}" _stored_patch_text)
-    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${overlay_path}" diff --binary HEAD
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${overlay_path}" diff --binary --abbrev=7 HEAD
       RESULT_VARIABLE _diff_result OUTPUT_VARIABLE _actual_patch
       ERROR_VARIABLE _diff_error)
     # The checked-in patch omits Git's one-space blank context lines. Keep the
