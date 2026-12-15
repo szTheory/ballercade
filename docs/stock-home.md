@@ -25,6 +25,14 @@ color indices for zero and one in bits 0–1 and 2–3. Expansion precedes OR or
 XOR. When control bits 4 (OR) and 5 (XOR) are both set, OR applies, following
 the pinned
 [MAME function generator](https://github.com/mamedev/mame/blob/148ff819fe7d13dde7a208f65566f4e747b5f3c5/src/mame/bally/astrocde_v.cpp#L669).
+
+Port `0x08` reads the intercept (collision) register for OR and XOR writes. A
+pixel collides when the data being written, after expansion, and the screen byte
+both hold a nonzero color there. Bits 0–3 accumulate collisions since the last
+read, from the leftmost pixel in bit 0 to the rightmost in bit 3. Bits 4–7 use
+the same order and describe only the latest OR or XOR write. A read returns the
+register and clears it. Direct writes leave it unchanged, and reset clears it.
+The bit layout follows the pinned MAME function generator.
 Shift, rotate and pixel reversal remain outside this subset. The fixture
 checks `0x0fff` and confirms that a write at `0x1000` leaves screen RAM alone.
 

@@ -30,6 +30,7 @@ struct ballercade_machine {
     uint8_t io_registers[32];
     uint8_t magic_control;
     bool magic_low_nibble_next;
+    uint8_t magic_intercept;
     uint8_t horizontal_boundary;
     uint8_t background_pixels;
     uint8_t vertical_blank;
@@ -134,6 +135,19 @@ static uint8_t expand_magic_pixels(ballercade_machine *machine, uint8_t packed) 
     return pixels;
 }
 
+/* Bits 4-7 flag the pixels that collided in the latest OR or XOR write and bits
+   0-3 those since the last read of port 0x08. Bit 0 and bit 4 are the leftmost
+   pixel. A collision is a nonzero pixel written over a nonzero pixel. */
+static void record_intercept(ballercade_machine *machine, uint8_t previous,
+                             uint8_t written) {
+    unsigned flags = machine->magic_intercept & 0x0fu;
+    for (unsigned pixel = 0; pixel < 4u; pixel++) {
+        unsigned mask = 0xc0u >> (2u * pixel);
+        if ((previous & mask) != 0u && (written & mask) != 0u) flags |= 0x11u << pixel;
+    }
+    machine->magic_intercept = (uint8_t)flags;
+}
+
 static void write_memory(ballercade_machine *machine, uint16_t address,
                          uint8_t value, uint64_t timestamp) {
     if (address < 0x1000u) {
@@ -141,6 +155,8 @@ static void write_memory(ballercade_machine *machine, uint16_t address,
         uint8_t previous = machine->screen[address];
         uint8_t transformed = (machine->magic_control & 0x08u) != 0u ?
             expand_magic_pixels(machine, value) : value;
+        if ((machine->magic_control & 0x30u) != 0u)
+            record_intercept(machine, previous, transformed);
         if ((machine->magic_control & 0x10u) != 0u) transformed |= previous;
         else if ((machine->magic_control & 0x20u) != 0u) transformed ^= previous;
         machine->screen[address] = transformed;
@@ -156,6 +172,11 @@ static void write_memory(ballercade_machine *machine, uint16_t address,
 
 static uint8_t read_port(ballercade_machine *machine, uint16_t address) {
     uint8_t port = (uint8_t)(address & 0x1fu);
+    if (port == 0x08u) {
+        uint8_t flags = machine->magic_intercept;
+        machine->magic_intercept = 0;
+        return flags;
+    }
     if (port >= 0x10u && port <= 0x13u)
         return machine->input.ports[(size_t)port - 0x10u];
     if (port >= 0x14u && port <= 0x17u) {
@@ -390,6 +411,7 @@ ballercade_status ballercade_reset(ballercade_machine *machine) {
     memset(machine->io_registers, 0, sizeof(machine->io_registers));
     machine->magic_control = 0;
     machine->magic_low_nibble_next = false;
+    machine->magic_intercept = 0;
     machine->horizontal_boundary = 0;
     machine->background_pixels = 0;
     machine->vertical_blank = BALLERCADE_VIDEO_HEIGHT * 2u;

@@ -355,6 +355,62 @@ static bool test_magic_expand(const fixture *f) {
     return true;
 }
 
+/* Run `cart` for one complete frame per call with neutral input. */
+static bool run_frame(ballercade_machine *machine, uint8_t *video) {
+    int16_t audio[800];
+    ballercade_input input = make_input(0);
+    ballercade_advance_request request;
+    request_buffers(&request, &input, video, FRAME_BYTES, audio, 800,
+                    NULL, 0, BALLERCADE_MAX_ADVANCE_TSTATES);
+    ballercade_advance_result result = ballercade_advance(machine, &request);
+    return result.status == BALLERCADE_OK && result.frame_complete;
+}
+
+static bool test_intercept(const fixture *f) {
+    static const uint8_t program[] = {
+        0x3e, 0xc0, 0x32, 0x00, 0x40, /* Screen byte 0: leftmost pixel. */
+        0x3e, 0x30, 0x32, 0x01, 0x40, /* Byte 1: second pixel. */
+        0x3e, 0x0f, 0x32, 0x02, 0x40, /* Byte 2: two rightmost pixels. */
+        0x3e, 0x55, 0x32, 0x00, 0x00, /* A direct Magic write never collides. */
+        0xdb, 0x08, 0x32, 0x00, 0x41,
+        0x3e, 0xc0, 0x32, 0x00, 0x40,
+        0x3e, 0x10, 0xd3, 0x0c,       /* OR */
+        0x3e, 0x15, 0x32, 0x03, 0x00, /* Over an empty byte. */
+        0xdb, 0x08, 0x32, 0x01, 0x41,
+        0x3e, 0x40, 0x32, 0x00, 0x00, /* Leftmost pixel. */
+        0xdb, 0x08, 0x32, 0x02, 0x41,
+        0xdb, 0x08, 0x32, 0x03, 0x41, /* The read cleared it. */
+        0x3e, 0x20, 0x32, 0x01, 0x00, /* Second pixel, then a miss. */
+        0x3e, 0x01, 0x32, 0x04, 0x00,
+        0xdb, 0x08, 0x32, 0x04, 0x41,
+        0x3e, 0x20, 0xd3, 0x0c,       /* XOR */
+        0x3e, 0x05, 0x32, 0x02, 0x00, /* Two rightmost pixels. */
+        0xdb, 0x08, 0x32, 0x05, 0x41,
+        0x3e, 0x04, 0xd3, 0x19,       /* Expand zero to 0, one to 1. */
+        0x3e, 0x28, 0xd3, 0x0c,       /* Expand and XOR. */
+        0x3e, 0x80, 0x32, 0x00, 0x00, /* Source bits miss byte 0 until expanded. */
+        0xdb, 0x08, 0x32, 0x06, 0x41,
+        0x76
+    };
+    static const uint8_t expected[] = {0x00, 0x00, 0x11, 0x00, 0x02, 0xcc, 0x11};
+    uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+    memcpy(cart, program, sizeof(program));
+    fixture test = {f->boot, cart};
+    ballercade_machine *machine = new_loaded_machine(&test);
+    REQUIRE(machine != NULL);
+    uint8_t video[FRAME_BYTES];
+    REQUIRE(run_frame(machine, video));
+    for (size_t i = 0; i < sizeof(expected); i++) {
+        uint8_t flags = 0;
+        REQUIRE(ballercade_inspect(machine, (uint16_t)(0x4100u + i), &flags) == BALLERCADE_OK);
+        if (flags != expected[i])
+            fprintf(stderr, "intercept read %zu: 0x%02x\n", i, flags);
+        REQUIRE(flags == expected[i]);
+    }
+    ballercade_destroy(machine);
+    return true;
+}
+
 static bool test_scanline_irq(const fixture *f) {
     static const uint8_t startup[] = {
         0x31, 0xf0, 0x4f,             /* LD SP, 0x4ff0 */
@@ -409,17 +465,6 @@ static bool test_scanline_irq(const fixture *f) {
         ballercade_destroy(machine);
     }
     return true;
-}
-
-/* Run `cart` for one complete frame per call with neutral input. */
-static bool run_frame(ballercade_machine *machine, uint8_t *video) {
-    int16_t audio[800];
-    ballercade_input input = make_input(0);
-    ballercade_advance_request request;
-    request_buffers(&request, &input, video, FRAME_BYTES, audio, 800,
-                    NULL, 0, BALLERCADE_MAX_ADVANCE_TSTATES);
-    ballercade_advance_result result = ballercade_advance(machine, &request);
-    return result.status == BALLERCADE_OK && result.frame_complete;
 }
 
 /* Pulse mode must deliver every request to a CPU that leaves interrupts on,
@@ -873,6 +918,7 @@ int main(int argc, char **argv) {
     bool ok = false;
     if (strcmp(case_name, "magic") == 0) ok = test_magic(&f);
     else if (strcmp(case_name, "magic_expand") == 0) ok = test_magic_expand(&f);
+    else if (strcmp(case_name, "intercept") == 0) ok = test_intercept(&f);
     else if (strcmp(case_name, "bus") == 0) ok = test_bus(&f);
     else if (strcmp(case_name, "block_io") == 0) ok = test_block_io(&f);
     else if (strcmp(case_name, "scanline_irq") == 0) ok = test_scanline_irq(&f);
