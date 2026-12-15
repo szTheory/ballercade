@@ -147,6 +147,10 @@ if(BUILD_TESTING)
       "-DCART=${BALLERCADE_CART_FILE}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_runner.cmake")
   set_tests_properties(ballercade_runner PROPERTIES LABELS ballercade TIMEOUT 10)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  add_test(NAME ballercade_public_boundary
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_public_boundary.py")
+  set_tests_properties(ballercade_public_boundary PROPERTIES LABELS ballercade TIMEOUT 60)
   add_custom_target(ballercade_native_gate DEPENDS ballercade-run ballercade_machine_tests ballercade_fixture_files)
 endif()
 
