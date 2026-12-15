@@ -1145,10 +1145,9 @@ static int write_report(const char *path, const lf_profile *profile) {
 }
 
 static int test_shared_graphics_cart(void) {
-  static const char *const descriptions[GRAPHICS_FRAMES] = {
-      "match the shared graphics cart interrupt counter pixels in frame 1",
-      "match the shared graphics cart interrupt counter pixels in frame 2",
-      "match the shared graphics cart interrupt counter pixels in frame 3"};
+  static const unsigned checked_bytes[] = {
+      0U, 1U, 2U, GRAPHICS_COUNTER_ADDRESS - GRAPHICS_SCREEN_BASE,
+      GRAPHICS_COLLISION_ADDRESS - GRAPHICS_SCREEN_BASE};
   static const uint8_t palette[4] = {0U, 2U, 4U, 7U};
   static uint8_t local_cart[FIXTURE_BYTES];
   static uint8_t local_envelope[ENVELOPE_BYTES];
@@ -1185,23 +1184,27 @@ static int test_shared_graphics_cart(void) {
         .audio_capacity_samples = audio_count,
     };
     lf_run_result result = {.struct_size = sizeof(result)};
-    int matches = 0;
     status = lf_advance(instance, &request, &result);
-    if (status == LF_OK && result.actual_units == 1U) {
-      const uint8_t expected = graphics_cart_expected_byte(
-          frame, (unsigned)(GRAPHICS_COUNTER_ADDRESS - GRAPHICS_SCREEN_BASE));
-      matches = 1;
+    EXPECT(status == LF_OK && result.actual_units == 1U && result.video_valid == 1U,
+           "complete a shared graphics frame");
+    if (!ok) break;
+    for (size_t check = 0U; check < sizeof(checked_bytes) / sizeof(checked_bytes[0]); ++check) {
+      const unsigned offset = checked_bytes[check];
+      const uint8_t expected = graphics_cart_expected_byte(frame, offset);
+      int matches = 1;
       for (unsigned pixel = 0U; pixel < 4U; ++pixel) {
         const uint8_t index = (uint8_t)((expected >> ((3U - pixel) * 2U)) & 3U);
         const uint8_t component = rgb_component(palette[index]);
-        const uint8_t *rgb = video + (12U + pixel) * 3U;
+        const uint8_t *rgb = video + (offset * 4U + pixel) * 3U;
         if (rgb[0] != component || rgb[1] != component ||
             rgb[2] != component) {
           matches = 0;
         }
       }
+      EXPECT(matches, "match literal shift, flop, collision and interrupt pixels");
     }
-    EXPECT(matches, descriptions[frame - 1U]);
+    trace_line("case.graphics.frame.%u.literal_pixels=%s\n", frame,
+               ok ? "matched" : "difference");
   }
   status = lf_destroy(&instance);
   EXPECT(status == LF_OK, "destroy the shared graphics cart instance");

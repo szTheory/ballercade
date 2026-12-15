@@ -415,15 +415,18 @@ static bool test_intercept(const fixture *f) {
     ballercade_machine *machine = new_loaded_machine(&test);
     REQUIRE(machine != NULL);
     uint8_t video[FRAME_BYTES];
-    REQUIRE(run_frame(machine, video));
-    for (size_t i = 0; i < sizeof(expected); i++) {
-        uint8_t flags = 0;
-        REQUIRE(ballercade_inspect(machine, (uint16_t)(0x4100u + i), &flags) == BALLERCADE_OK);
-        if (flags != expected[i])
-            fprintf(stderr, "intercept read %zu: 0x%02x\n", i, flags);
-        REQUIRE(flags == expected[i]);
+    uint8_t flags[sizeof(expected)];
+    bool ok = run_frame(machine, video);
+    for (size_t i = 0; ok && i < sizeof(expected); i++) {
+        ok = ballercade_inspect(machine, (uint16_t)(0x4100u + i), &flags[i]) == BALLERCADE_OK;
     }
     ballercade_destroy(machine);
+    REQUIRE(ok);
+    for (size_t i = 0; i < sizeof(expected); i++) {
+        if (flags[i] != expected[i])
+            fprintf(stderr, "INTERCEPT_ORACLE read %zu: 0x%02x\n", i, flags[i]);
+        REQUIRE(flags[i] == expected[i]);
+    }
     return true;
 }
 
@@ -1402,10 +1405,13 @@ static bool check_saturated_irq_trace(const fixture *f) {
                         capacity == 0u ? NULL : trace, capacity,
                         BALLERCADE_MAX_ADVANCE_TSTATES);
         ballercade_advance_result result = ballercade_advance(machine, &request);
+        ballercade_destroy(machine);
         REQUIRE(result.status == BALLERCADE_OK);
         REQUIRE(result.trace_written == capacity && result.trace_truncated);
 
         if (capacity == 1u) {
+            if (trace[0].kind != BALLERCADE_TRACE_INTERRUPT_ACK)
+                fprintf(stderr, "IRQ_RETENTION_ORACLE one-slot trace lost its acknowledge\n");
             REQUIRE(trace[0].kind == BALLERCADE_TRACE_INTERRUPT_ACK);
         } else if (capacity == 2u) {
             REQUIRE(trace[0].kind == BALLERCADE_TRACE_MAGIC_WRITE);
@@ -1424,7 +1430,6 @@ static bool check_saturated_irq_trace(const fixture *f) {
             REQUIRE(trace[6].kind == BALLERCADE_TRACE_INTERRUPT_ACK);
             REQUIRE(trace[7].kind == BALLERCADE_TRACE_FRAME);
         }
-        ballercade_destroy(machine);
     }
     return true;
 }

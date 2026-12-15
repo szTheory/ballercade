@@ -507,37 +507,55 @@ class CandidateVerifier(unittest.TestCase):
             )
             subprocess.run([str(generator), str(boot), str(cart)], check=True)
             cls.boot, cls.cart = boot.read_bytes(), cart.read_bytes()
+            subprocess.run(
+                [os.environ.get("CC", "cc"), "-std=c17", "-o", str(generator),
+                 str(ROOT / "tests/generate_graphics_cart.c")], check=True,
+            )
+            subprocess.run([str(generator), str(cart)], check=True)
+            cls.graphics = cart.read_bytes()
 
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.scratch = Path(temporary.name)
 
-    def candidate(self, boot: bytes | None = None, cart: bytes | None = None) -> dict[str, bytes]:
+    def candidate(self, boot: bytes | None = None, cart: bytes | None = None,
+                  *, version: int = 1, graphics: bytes | None = None) -> dict[str, bytes]:
         """A package whose manifest and checksums agree with the bytes it holds.
         The verifier does not parse the core, so synthetic bytes stand in."""
         files = {name: (ROOT / name).read_bytes() for name in DOCUMENTS}
         files.update({CORE: b"synthetic core", BOOT: boot or self.boot, CART: cart or self.cart})
+        fixture_paths = {"boot": BOOT, "cart": CART}
+        graphics_path = "smoke/ballercade-graphics-cart.bin"
+        modes = {"normal": CART, "boundaries": CART}
+        if version == 2:
+            files[graphics_path] = self.graphics if graphics is None else graphics
+            fixture_paths["graphics"] = graphics_path
+            modes["graphics"] = graphics_path
         manifest = {
-            "schema_version": 1,
+            "schema_version": version,
             "source_sha": "0" * 40,
             "target": {"os": "linux", "architecture": "x86_64"},
             "files": sorted([*files, "candidate-manifest.json", "SHA256SUMS"]),
             "fixture": {
                 key: {"path": path, "size": 8192, "sha256": digest(files[path])}
-                for key, path in (("boot", BOOT), ("cart", CART))
+                for key, path in fixture_paths.items()
             },
             "harness": [
-                {"mode": mode, "status": "passed", "module": CORE, "boot": BOOT, "cart": CART}
-                for mode in ("normal", "boundaries")
+                {"mode": mode, "status": "passed", "module": CORE, "boot": BOOT, "cart": path}
+                for mode, path in modes.items()
             ],
             "core_sha256": digest(files[CORE]),
         }
         files["candidate-manifest.json"] = json.dumps(manifest).encode()
-        files["SHA256SUMS"] = "".join(
-            f"{digest(files[name])}  {name}\n" for name in sorted(files)
-        ).encode()
+        self.update_checksums(files)
         return files
+
+    @staticmethod
+    def update_checksums(files: dict[str, bytes]) -> None:
+        files["SHA256SUMS"] = "".join(
+            f"{digest(files[name])}  {name}\n" for name in sorted(files.keys() - {"SHA256SUMS"})
+        ).encode()
 
     def verify(self, files: dict[str, bytes], archive: bool = False) -> subprocess.CompletedProcess:
         if archive:
@@ -559,12 +577,41 @@ class CandidateVerifier(unittest.TestCase):
         self.assertIn(reason, result.stderr)
 
     def test_generated_inputs_are_accepted_and_match_the_packaging_pins(self) -> None:
-        for archive in (False, True):
-            result = self.verify(self.candidate(), archive)
-            self.assertEqual(result.returncode, 0, result.stderr)
+        for version in (1, 2):
+            for archive in (False, True):
+                result = self.verify(self.candidate(version=version), archive)
+                self.assertEqual(result.returncode, 0, result.stderr)
         workflow = (ROOT / ".github/workflows/deck-candidate.yml").read_text()
         self.assertIn(digest(self.boot), workflow)
         self.assertIn(digest(self.cart), workflow)
+        self.assertIn(digest(self.graphics), workflow)
+
+    def test_v2_requires_graphics_result_in_order(self) -> None:
+        for change in ("missing", "reordered", "wrong-cart"):
+            files = self.candidate(version=2)
+            manifest = json.loads(files["candidate-manifest.json"])
+            if change == "missing":
+                manifest["harness"].pop()
+            elif change == "reordered":
+                manifest["harness"].reverse()
+            else:
+                manifest["harness"][2]["cart"] = CART
+            files["candidate-manifest.json"] = json.dumps(manifest).encode()
+            self.update_checksums(files)
+            with self.subTest(change=change):
+                self.assert_refused(self.verify(files, archive=True), "harness")
+
+    def test_graphics_cart_identity_and_inventory_are_versioned(self) -> None:
+        path = "smoke/ballercade-graphics-cart.bin"
+        self.assert_refused(self.verify(self.candidate(version=2, graphics=bytes(8192))), "fixture")
+        for version in (1, 2):
+            files = self.candidate(version=version)
+            if version == 1:
+                files[path] = self.graphics
+            else:
+                del files[path]
+            self.update_checksums(files)
+            self.assert_refused(self.verify(files), "inventory")
 
     def test_unlisted_file_is_refused(self) -> None:
         files = self.candidate()

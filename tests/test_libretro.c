@@ -899,7 +899,7 @@ static bool check_graphics_frame(unsigned n) {
 /* A scanline interrupt each frame draws with expansion, shift, flop and XOR and
    reads port 0x08. Both routes run the same machine, so the literals in
    check_graphics_frame are what catches a wrong transform. */
-static bool test_graphics(const char *module_path, const char *boot_path) {
+static bool test_graphics(const char *module_path, const char *boot_path, const char *cart_path) {
     uint8_t firmware[BALLERCADE_FIRMWARE_BYTES];
     uint8_t cart[BALLERCADE_CART_BYTES] = {0};
     char system_directory[SYSTEM_PATH_CAPACITY] = {0};
@@ -917,7 +917,10 @@ static bool test_graphics(const char *module_path, const char *boot_path) {
     ballercade_machine *baseline = NULL;
     retro_api api = {0};
 
-    graphics_cart_build(cart);
+    uint8_t expected_cart[GRAPHICS_CART_BYTES];
+    graphics_cart_build(expected_cart);
+    CHECK(read_exact_file(cart_path, cart, sizeof(cart)));
+    CHECK(memcmp(cart, expected_cart, sizeof(cart)) == 0);
     CHECK(read_exact_file(boot_path, firmware, sizeof(firmware)));
     CHECK(make_system_directory(system_directory, firmware_path, firmware));
     directory_created = true;
@@ -978,6 +981,6 @@ int main(int argc, char **argv) {
         return 2;
     }
     if (boundaries) return test_boundaries(argv[1], argv[2], argv[3]) ? 0 : 1;
-    if (graphics) return test_graphics(argv[1], argv[2]) ? 0 : 1;
+    if (graphics) return test_graphics(argv[1], argv[2], argv[3]) ? 0 : 1;
     return test_success(argv[1], argv[2], argv[3]) ? 0 : 1;
 }

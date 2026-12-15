@@ -44,6 +44,11 @@ python3 tools/verify-deck-candidate.py candidate.zip \
   --core-sha 'PASTE_THE_JOB_SUMMARY_CORE_SHA256'
 ~~~
 
+Manifest v2 adds the generated graphics cartridge and a passing graphics
+result alongside the normal and boundary runs. The workflow runs all three
+against the same staged Release core. The verifier also accepts v1 archives
+using the original fixture inventory and two harness results.
+
 ## Run a bounded RetroArch replay
 
 On Linux x86_64, run the verifier and installed RetroArch together from the

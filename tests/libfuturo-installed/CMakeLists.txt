@@ -125,6 +125,13 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
     -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 endif()
 
+option(LF_SANITIZERS "Use ASan and UBSan with the instrumented test SDK" OFF)
+if(LF_SANITIZERS)
+  target_compile_options(ballercade_libfuturo_installed_consumer PRIVATE
+    -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+  target_link_options(ballercade_libfuturo_installed_consumer PRIVATE -fsanitize=address,undefined)
+endif()
+
 enable_testing()
 add_test(NAME ballercade_libfuturo_relocated
   COMMAND ballercade_libfuturo_installed_consumer

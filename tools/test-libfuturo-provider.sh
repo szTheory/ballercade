@@ -122,11 +122,10 @@ grep -Fx 'behavior_revision=2' "$source_report" >/dev/null ||
 grep '^canonical_trace_bytes=[1-9][0-9]*$' "$source_report" >/dev/null ||
     fail "the source report is missing its full canonical trace length"
 
-if [ "$sanitizers" = ON ]; then
-    printf '%s\n' \
-        "Sanitizer source route passed: profile=ballercade-astrocade-home-v1 build_id=$(sed -n 's/^build_id=//p' "$source_report") trace_sha256=$(sha256_file "$source_report")"
-    exit 0
-fi
+for frame in 1 2 3; do
+    grep -Fx "case.graphics.frame.$frame.literal_pixels=matched" "$source_report" >/dev/null ||
+        fail "the canonical report is missing its literal graphics check for frame $frame"
+done
 
 libfuturo_source="$build_dir/_deps/ballercade_libfuturo_source-src"
 [ -d "$libfuturo_source/.git" ] || [ -f "$libfuturo_source/.git" ] ||
@@ -281,6 +280,7 @@ env -u CMAKE_PREFIX_PATH -u CMAKE_FRAMEWORK_PATH -u CMAKE_APPBUNDLE_PATH \
     "-DLF_REPORT=$tmp_root/moved.report" \
     "-DLF_TARGET_REPORT=$target_report" \
     "-DLF_SDK_COMMIT=$libfuturo_pin" \
+    "-DLF_SANITIZERS=$sanitizers" \
     "-DLF_FORBIDDEN_PATHS=$stage_prefix;$build_dir;$root"
 
 libfuturo_archive=$(sed -n 's/^libfuturo_archive=//p' "$target_report")
@@ -336,6 +336,7 @@ receipt="$tmp_root/receipt.md"
     printf 'Toolchain: %s; %s %s; %s; %s; %s\n' \
         "$(uname -s)/$(uname -m)" "$compiler_id" "$compiler_version" \
         "$cmake_version" "$generator" "$configuration"
+    printf 'Sanitizer instrumentation: %s\n' "$sanitizers"
     printf 'Profile: `ballercade-astrocade-home-v1`; configuration: `ballercade-home-default`; API/behavior: `%s/%s`; build ID: `%s`\n' "$report_api" "$report_behavior" "$build_id"
     printf 'Archive SHA-256: LibFuturo `%s`, Nesturbator `%s`\n' \
         "$libfuturo_archive_sha" "$nesturbator_archive_sha"

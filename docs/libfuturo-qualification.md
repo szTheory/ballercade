@@ -24,12 +24,11 @@ prefix, removes the producer build and provider overlay, then builds and runs a
 new LF-only consumer against the moved package. The consumer uses the same
 `tests/libfuturo_provider_consumer.c` scenario and generated fixtures as the
 source route. Both builds also include `tests/graphics_cart.h`, which the script
-copies beside the consumer source, and the consumer checks the shared graphics
-cart's interrupt counter through the provider. It compares the complete source
-and moved reports byte-for-byte.
-The sanitizer command runs that source scenario with ASan and UBSan; it does not
-install a sanitizer-instrumented SDK. The moved gate always exercises the
-normal installable archive.
+copies beside the consumer source. The consumer checks the shared graphics
+cart's transformed pixels, collision result and interrupt counter through the
+provider. The script compares the source and moved reports byte-for-byte.
+The sanitizer command qualifies both routes with ASan and UBSan using an
+instrumented SDK in the test scratch directory.
 
 The separate Phase 1 control remains available through the existing public
 gates:

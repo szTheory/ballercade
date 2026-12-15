@@ -30,7 +30,6 @@ trap 'exit 143' TERM
 parallelism=${CMAKE_BUILD_PARALLEL_LEVEL:-2}
 source_dir="$tmp_root/source"
 build_dir="$tmp_root/clean-build"
-mutant_source="$tmp_root/mutant-source"
 mutant_build="$tmp_root/mutant-build"
 
 cmake -S . -B "$build_dir" -DBALLERCADE_LIBRETRO=ON \
@@ -38,7 +37,7 @@ cmake -S . -B "$build_dir" -DBALLERCADE_LIBRETRO=ON \
 cmake --build "$build_dir" --parallel "$parallelism" \
     --target ballercade_native_gate ballercade_libretro_gate
 ctest --test-dir "$build_dir" --output-on-failure --stop-on-failure \
-    --no-tests=error -R '^ballercade_(magic|magic_transform|libretro_graphics|port08_dump)$'
+    --no-tests=error -R '^ballercade_(magic|magic_transform|libretro_graphics|port08_dump|intercept|irq_trace)$'
 
 mkdir -p "$source_dir/src/machine" "$source_dir/src/host" "$source_dir/include" \
     "$source_dir/tests" "$source_dir/tools"
@@ -53,8 +52,6 @@ cp tests/check_runner.cmake tests/generate_fixture.c tests/test_libretro.c \
     tests/check_graphics_cart.cmake "$source_dir/tests/"
 cp tools/ballercade-run.c "$source_dir/tools/ballercade-run.c"
 
-# Removing the carry clear from reset is not a mutant: no guest program can
-# observe it, because enabling shift needs a port 0x0C write that clears it too.
 apply_mutant() {
     cp src/machine/machine.c "$source_dir/src/machine/machine.c"
     python3 - "$source_dir/src/machine/machine.c" "$1" <<'PY'
@@ -77,6 +74,22 @@ carry_clear = "        machine->magic_shift_data = 0;\n"
 control_write = ("        machine->magic_control = value;\n"
                  "        machine->magic_low_nibble_next = false;\n" + carry_clear)
 edits = {
+    "shift_amount_off_by_one": [
+        ("2u * (machine->magic_control & 0x03u)",
+         "2u * ((machine->magic_control + 1u) & 0x03u)")],
+    "flop_omitted": [(flop, flop.replace("flop_magic_pixels(transformed)",
+                                         "flop_magic_pixels(flop_magic_pixels(transformed))"))],
+    "shift_over_rotate": [(rotate_or_shift,
+                           rotate_or_shift.replace("0x04u", "0x80u"))],
+    "collision_from_raw_byte": [(collide, collide.replace("previous, transformed", "previous, value"))],
+    "sticky_latest_collisions": [("unsigned flags = machine->magic_intercept & 0x0fu;",
+                                  "unsigned flags = machine->magic_intercept;")],
+    "port08_keeps_flags": [("        machine->magic_intercept = 0;\n        return flags;",
+                            "        return flags;")],
+    "ack_not_retained": [
+        ("kind == BALLERCADE_TRACE_MAGIC_WRITE || kind == BALLERCADE_TRACE_FRAME ||\n"
+         "           kind == BALLERCADE_TRACE_INTERRUPT_ACK;",
+         "kind == BALLERCADE_TRACE_MAGIC_WRITE || kind == BALLERCADE_TRACE_FRAME;")],
     "xor_to_and": [("transformed ^= previous;", "transformed &= previous;")],
     "flop_before_shift": [(flop, ""), (rotate_or_shift, flop + rotate_or_shift)],
     "carry_not_stored": [("machine->magic_shift_data = pixels;", "(void)pixels;")],
@@ -119,7 +132,7 @@ check_mutant() {
     set -e
     cat "$log"
     if [ "$mutant_status" -eq 0 ]; then
-        printf 'Magic mutant %s survived the public oracle.\n' "$name" >&2
+        printf 'mutant=%s test=%s status=survived reason=no-assertion-failed\n' "$name" "$test_name" >&2
         exit 1
     fi
     if ! grep -Fq "$marker" "$log" ||
@@ -130,13 +143,20 @@ check_mutant() {
             "$name" >&2
         exit 1
     fi
-    printf 'Magic mutant %s rejected at %s\n' "$name" "$marker"
+    printf 'mutant=%s test=%s status=killed reason=%s\n' "$name" "$test_name" "$marker"
 }
 
 cmake -S "$source_dir" -B "$mutant_build" -DBALLERCADE_LIBRETRO=ON \
     -DBALLERCADE_SANITIZERS="$sanitizers"
 
 check_mutant xor_to_and ballercade_magic MAGIC_XOR_ORACLE
+check_mutant shift_amount_off_by_one ballercade_magic_transform 'MAGIC_TRANSFORM_ORACLE shift1:'
+check_mutant flop_omitted ballercade_magic_transform 'MAGIC_TRANSFORM_ORACLE flop:'
+check_mutant shift_over_rotate ballercade_magic_transform 'MAGIC_TRANSFORM_ORACLE rotate_clockwise:'
+check_mutant collision_from_raw_byte ballercade_magic_transform 'MAGIC_TRANSFORM_ORACLE flop_xor:'
+check_mutant sticky_latest_collisions ballercade_intercept 'INTERCEPT_ORACLE read 4:'
+check_mutant port08_keeps_flags ballercade_intercept 'INTERCEPT_ORACLE read 3:'
+check_mutant ack_not_retained ballercade_irq_trace 'IRQ_RETENTION_ORACLE one-slot'
 check_mutant flop_before_shift ballercade_magic_transform \
     'MAGIC_TRANSFORM_ORACLE shift1_flop:'
 check_mutant carry_not_stored ballercade_magic_transform \
@@ -159,6 +179,8 @@ check_mutant irq_never_raised ballercade_libretro_graphics \
     'GRAPHICS_ORACLE interrupt: frame 3:'
 check_mutant snapshot_clears_port08 ballercade_port08_dump \
     'PORT08_DUMP_ORACLE pending_after_dump:'
+# After reset a shift-selecting port write always clears the carry before use.
+printf '%s\n' 'mutant=carry_kept_on_reset status=equivalent reason=control-write-clears-before-use'
 
 printf 'Magic mutation check passed: clean oracle passed; every single-rule mutant failed at its intended assertion (sanitizers=%s).\n' \
     "$sanitizers"

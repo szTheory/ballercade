@@ -13,7 +13,7 @@ import zlib
 import zipfile
 from pathlib import Path
 
-ALLOWLIST = frozenset({
+BASE_FILES = frozenset({
     "core/ballercade_libretro.so",
     "smoke/system/ballercade-boot.bin",
     "smoke/ballercade-cart.bin",
@@ -24,11 +24,13 @@ ALLOWLIST = frozenset({
     "candidate-manifest.json",
     "SHA256SUMS",
 })
+GRAPHICS_CART = "smoke/ballercade-graphics-cart.bin"
+VERSION_FILES = {1: BASE_FILES, 2: BASE_FILES | {GRAPHICS_CART}}
+ALLOWLIST = VERSION_FILES[2]
 EXPECTED_DIRS = frozenset({"core", "smoke", "smoke/system", "docs"})
-MANIFEST_FILES = tuple(sorted(ALLOWLIST))
-CHECKSUM_FILES = frozenset(ALLOWLIST - {"SHA256SUMS"})
 EXPECTED_BOOT_SHA256 = "2f17e00fc083be6ac9988ed8f574d6b10e88724475d619b36e9e7cd580a61c56"
 EXPECTED_CART_SHA256 = "aae7b80e51a78cd887f9fc901d88516bcaa2459f8ebe9dcd8e7ffb2385725c79"
+EXPECTED_GRAPHICS_SHA256 = "c67a2901f4bf1a7084f7138e0bf5bcd18acbb1e00473f1a3334919a295993bf9"
 MAX_FILE_BYTES = 64 * 1024 * 1024
 MAX_TOTAL_BYTES = 128 * 1024 * 1024
 MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
@@ -111,7 +113,7 @@ def _read_stage(root: Path) -> dict[str, bytes]:
                 raise CandidateError(f"{relative}: cannot read stage file: {error}") from error
 
     walk(root)
-    missing = sorted(ALLOWLIST - found.keys())
+    missing = sorted(BASE_FILES - found.keys())
     if missing:
         raise CandidateError("missing file(s): " + ", ".join(missing))
     return found
@@ -165,7 +167,7 @@ def _read_zip(path: Path) -> dict[str, bytes]:
                     raise CandidateError(f"unexpected ZIP file: {name}")
                 total = _check_limits(name, info.file_size, total)
                 infos[name] = info
-            missing = sorted(ALLOWLIST - infos.keys())
+            missing = sorted(BASE_FILES - infos.keys())
             if missing:
                 raise CandidateError("missing ZIP file(s): " + ", ".join(missing))
             # No payload is read until every entry name, type, and size is accepted.
@@ -178,6 +180,7 @@ def _read_zip(path: Path) -> dict[str, bytes]:
 
 
 def _verify_checksums(files: dict[str, bytes]) -> None:
+    checksum_files = files.keys() - {"SHA256SUMS"}
     try:
         text = files["SHA256SUMS"].decode("ascii")
     except UnicodeDecodeError as error:
@@ -191,14 +194,14 @@ def _verify_checksums(files: dict[str, bytes]) -> None:
             raise CandidateError(f"SHA256SUMS line {line_number} is malformed")
         digest, name = match.groups()
         name = _safe_relative_name(name)
-        if name == "SHA256SUMS" or name not in CHECKSUM_FILES:
+        if name not in checksum_files:
             raise CandidateError(f"SHA256SUMS line {line_number} names a non-payload path: {name}")
         if name in rows:
             raise CandidateError(f"SHA256SUMS contains a duplicate path: {name}")
         rows[name] = digest.lower()
-    if rows.keys() != CHECKSUM_FILES:
-        missing = sorted(CHECKSUM_FILES - rows.keys())
-        extra = sorted(rows.keys() - CHECKSUM_FILES)
+    if rows.keys() != checksum_files:
+        missing = sorted(checksum_files - rows.keys())
+        extra = sorted(rows.keys() - checksum_files)
         detail = []
         if missing:
             detail.append("missing " + ", ".join(missing))
@@ -218,7 +221,8 @@ def _verify_manifest(files: dict[str, bytes], core_sha: str) -> None:
         raise CandidateError(f"candidate-manifest.json is not valid UTF-8 JSON: {error}") from error
     if not isinstance(manifest, dict):
         raise CandidateError("candidate-manifest.json must contain a JSON object")
-    if manifest.get("schema_version") != 1:
+    version = manifest.get("schema_version")
+    if type(version) is not int or version not in VERSION_FILES:
         raise CandidateError("candidate-manifest.json has an unsupported schema_version")
     if manifest.get("core_sha256") != core_sha:
         raise CandidateError("manifest core_sha256 disagrees with the packaged core")
@@ -226,30 +230,34 @@ def _verify_manifest(files: dict[str, bytes], core_sha: str) -> None:
         raise CandidateError("manifest source_sha must be a full 40-character Git SHA")
     if manifest.get("target") != {"os": "linux", "architecture": "x86_64"}:
         raise CandidateError("manifest target must identify Linux x86_64")
-    if manifest.get("files") != list(MANIFEST_FILES):
+    if files.keys() != VERSION_FILES[version] or manifest.get("files") != sorted(VERSION_FILES[version]):
         raise CandidateError("manifest files inventory does not match the package allowlist")
     fixture = manifest.get("fixture")
     expected_fixture = {
         "boot": {"path": "smoke/system/ballercade-boot.bin", "size": 8192, "sha256": EXPECTED_BOOT_SHA256},
         "cart": {"path": "smoke/ballercade-cart.bin", "size": 8192, "sha256": EXPECTED_CART_SHA256},
     }
+    if version == 2:
+        expected_fixture["graphics"] = {
+            "path": GRAPHICS_CART, "size": 8192, "sha256": EXPECTED_GRAPHICS_SHA256,
+        }
     if fixture != expected_fixture:
-        raise CandidateError("manifest fixture identity does not match the public generated pair")
-    if (
-        _digest(files["smoke/system/ballercade-boot.bin"]) != EXPECTED_BOOT_SHA256
-        or _digest(files["smoke/ballercade-cart.bin"]) != EXPECTED_CART_SHA256
-    ):
-        raise CandidateError("packaged smoke fixture bytes do not match the public generated pair")
+        raise CandidateError("manifest fixture identity does not match the public generated fixtures")
+    for expected in expected_fixture.values():
+        data = files[expected["path"]]
+        if len(data) != expected["size"] or _digest(data) != expected["sha256"]:
+            raise CandidateError("packaged fixture bytes do not match the public generated fixtures")
     harness = manifest.get("harness")
-    if not isinstance(harness, list) or len(harness) != 2:
-        raise CandidateError("manifest must record normal and boundaries harness results")
-    for item, mode in zip(harness, ("normal", "boundaries"), strict=True):
+    modes = ("normal", "boundaries", "graphics") if version == 2 else ("normal", "boundaries")
+    if not isinstance(harness, list) or len(harness) != len(modes):
+        raise CandidateError(f"manifest must record {', '.join(modes)} harness results")
+    for item, mode in zip(harness, modes, strict=True):
         if not isinstance(item, dict) or item.get("mode") != mode or item.get("status") != "passed":
-            raise CandidateError("manifest must record passing normal and boundaries harness results in order")
+            raise CandidateError(f"manifest must record passing {', '.join(modes)} harness results in order")
         if (
             item.get("module") != "core/ballercade_libretro.so"
             or item.get("boot") != "smoke/system/ballercade-boot.bin"
-            or item.get("cart") != "smoke/ballercade-cart.bin"
+            or item.get("cart") != (GRAPHICS_CART if mode == "graphics" else "smoke/ballercade-cart.bin")
         ):
             raise CandidateError("manifest harness paths do not identify the staged package bytes")
 

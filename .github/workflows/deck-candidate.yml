@@ -50,6 +50,7 @@ jobs:
           cp "$BUILD_DIR/ballercade_libretro.so" "$STAGE_DIR/core/ballercade_libretro.so"
           cp "$BUILD_DIR/ballercade-boot.bin" "$STAGE_DIR/smoke/system/ballercade-boot.bin"
           cp "$BUILD_DIR/ballercade-cart.bin" "$STAGE_DIR/smoke/ballercade-cart.bin"
+          cp "$BUILD_DIR/ballercade-graphics-cart.bin" "$STAGE_DIR/smoke/ballercade-graphics-cart.bin"
           cp THIRD-PARTY-NOTICES.md "$STAGE_DIR/THIRD-PARTY-NOTICES.md"
           cp docs/stock-home.md "$STAGE_DIR/docs/stock-home.md"
           cp docs/libretro-harness.md "$STAGE_DIR/docs/libretro-harness.md"
@@ -72,7 +73,9 @@ jobs:
               '2f17e00fc083be6ac9988ed8f574d6b10e88724475d619b36e9e7cd580a61c56' \
               'smoke/system/ballercade-boot.bin' \
               'aae7b80e51a78cd887f9fc901d88516bcaa2459f8ebe9dcd8e7ffb2385725c79' \
-              'smoke/ballercade-cart.bin' | sha256sum --check -
+              'smoke/ballercade-cart.bin' \
+              'c67a2901f4bf1a7084f7138e0bf5bcd18acbb1e00473f1a3334919a295993bf9' \
+              'smoke/ballercade-graphics-cart.bin' | sha256sum --check -
           )
 
           "$BUILD_DIR/ballercade_libretro_tests" \
@@ -84,6 +87,11 @@ jobs:
             "$STAGE_DIR/smoke/system/ballercade-boot.bin" \
             "$STAGE_DIR/smoke/ballercade-cart.bin" \
             --boundaries
+          "$BUILD_DIR/ballercade_libretro_tests" \
+            "$STAGE_DIR/core/ballercade_libretro.so" \
+            "$STAGE_DIR/smoke/system/ballercade-boot.bin" \
+            "$STAGE_DIR/smoke/ballercade-graphics-cart.bin" \
+            --graphics
 
           STAGE_DIR="$STAGE_DIR" BUILD_DIR="$BUILD_DIR" python3 - <<'PY'
           import hashlib
@@ -101,6 +109,7 @@ jobs:
               "core/ballercade_libretro.so",
               "smoke/system/ballercade-boot.bin",
               "smoke/ballercade-cart.bin",
+              "smoke/ballercade-graphics-cart.bin",
               "THIRD-PARTY-NOTICES.md",
               "docs/stock-home.md",
               "docs/libretro-harness.md",
@@ -135,7 +144,7 @@ jobs:
           if not image_version:
               raise SystemExit("GitHub runner image version is unavailable.")
           manifest = {
-              "schema_version": 1,
+              "schema_version": 2,
               "repository": os.environ["REPOSITORY"],
               "source_sha": os.environ["PR_HEAD_SHA"],
               "run": {
@@ -177,12 +186,19 @@ jobs:
                       "size": 8192,
                       "sha256": "aae7b80e51a78cd887f9fc901d88516bcaa2459f8ebe9dcd8e7ffb2385725c79",
                   },
+                  "graphics": {
+                      "path": "smoke/ballercade-graphics-cart.bin",
+                      "size": 8192,
+                      "sha256": "c67a2901f4bf1a7084f7138e0bf5bcd18acbb1e00473f1a3334919a295993bf9",
+                  },
               },
               "harness": [
                   {"mode": "normal", "status": "passed", "module": "core/ballercade_libretro.so",
                    "boot": "smoke/system/ballercade-boot.bin", "cart": "smoke/ballercade-cart.bin"},
                   {"mode": "boundaries", "status": "passed", "module": "core/ballercade_libretro.so",
                    "boot": "smoke/system/ballercade-boot.bin", "cart": "smoke/ballercade-cart.bin"},
+                  {"mode": "graphics", "status": "passed", "module": "core/ballercade_libretro.so",
+                   "boot": "smoke/system/ballercade-boot.bin", "cart": "smoke/ballercade-graphics-cart.bin"},
               ],
               "core_sha256": hashlib.sha256(core.read_bytes()).hexdigest(),
               "files": files,
@@ -256,5 +272,5 @@ jobs:
           for path in manifest["files"]:
               print(f'  - `{path}`')
           print("`SHA256SUMS` covers every listed file except itself.")
-          print("\nBoth staged-path ABI harness modes passed before upload. This CI result does not establish SteamOS or installed-frontend compatibility.")
+          print("\nAll three staged-core harness modes passed before upload. This CI result does not establish SteamOS or installed-frontend compatibility.")
           PY
