@@ -147,9 +147,10 @@ Libretro adapter maps keys 0 to 9 as follows:
 | 8 | 14 | `0x16` | 2 |
 | 9 | 8 | `0x15` | 2 |
 
-In Libretro, RetroPad X, Y and B press keypad 1, 2 and 3, and the number row and
-numeric pad press keypad 0 to 9. Other keypad bits are not mapped by the
-adapter. The reset default for rotary
+In Libretro with the Joypad controller selected, RetroPad X, Y and B press keypad
+1, 2 and 3. With the Joypad or Keyboard controller selected, the number row and
+numeric pad press keypad 0 to 9. Other controller types give neutral keypad
+input, and other keypad bits are not mapped by the adapter. The reset default for rotary
 values is the documented API midpoint 128; this is a deterministic profile
 default, not a claim about a physical controller position. Rotary and keypad
 inputs do not change the first digital-controller witness. Input is copied at
@@ -208,10 +209,10 @@ trace remains chronological; when full, a new Magic, frame or
 interrupt-acknowledge event replaces the latest ordinary bus record. If none
 remains, an acknowledge replaces the latest Magic record and other events are
 dropped. The truncation flag remains set. The headless runner makes one bounded
-advance, so it shows only the acknowledges taken in that first frame. It reads files at the host edge and never includes private paths or
-input contents in diagnostics. Wider firmware compatibility, commercial cart
+advance, so it shows only the acknowledges taken in that first frame. It reads files at the
+host edge and never includes private paths or input contents in diagnostics. Wider firmware compatibility, commercial cart
 rules, other Magic functions, colorimetric equivalence, analog audio levels,
-rotary mapping, keypad behavior beyond direct column values, lightpen
+rotary mapping, keypad behavior beyond the map above, lightpen
 interrupts and other hardware variants remain outside this profile.
 
 ## Evidence and references
