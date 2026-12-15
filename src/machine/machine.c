@@ -171,7 +171,7 @@ static void write_memory(ballercade_machine *machine, uint16_t address,
 }
 
 static uint8_t read_port(ballercade_machine *machine, uint16_t address) {
-    uint8_t port = (uint8_t)(address & 0x1fu);
+    uint8_t port = (uint8_t)(address & 0xffu);
     if (port == 0x08u) {
         uint8_t flags = machine->magic_intercept;
         machine->magic_intercept = 0;
@@ -190,7 +190,7 @@ static uint8_t read_port(ballercade_machine *machine, uint16_t address) {
 
 static void write_port(ballercade_machine *machine, uint16_t address,
                        uint8_t value, uint64_t timestamp) {
-    uint8_t port = (uint8_t)(address & 0x1fu);
+    uint8_t port = (uint8_t)(address & 0xffu);
     if (port <= 0x07u) {
         machine->palette[port] = value;
     } else if (port == 0x09u) {
@@ -242,7 +242,7 @@ static void service_bus(ballercade_machine *machine, uint64_t *pins,
             value = read_port(machine, address);
             *pins = (*pins & ~UINT64_C(0x00ff0000)) | ((uint64_t)value << 16);
             trace_event(machine, timestamp, BALLERCADE_DEVICE_CPU,
-                        BALLERCADE_TRACE_IO_READ, (uint16_t)(address & 0x1fu), 0, value, 0);
+                        BALLERCADE_TRACE_IO_READ, (uint16_t)(address & 0xffu), 0, value, 0);
         } else if ((*pins & Z80_WR) != 0u) {
             write_port(machine, address, value, timestamp);
         }

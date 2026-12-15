@@ -411,6 +411,48 @@ static bool test_intercept(const fixture *f) {
     return true;
 }
 
+/* Ports above 0x1f must not alias the video, Magic, interrupt or input ports. */
+static bool test_ports(const fixture *f) {
+    static const uint8_t program[] = {
+        0x3e, 0x20, 0xd3, 0x0c,       /* XOR */
+        0x3e, 0x00, 0xd3, 0x2c,       /* Must not reprogram Magic. */
+        0x3e, 0x0f, 0x32, 0x00, 0x40,
+        0x3e, 0xff, 0x32, 0x00, 0x00, /* 0x0f XOR 0xff. */
+        0xdb, 0x28, 0x32, 0x00, 0x41, /* Must not read the intercept. */
+        0xdb, 0x08, 0x32, 0x01, 0x41,
+        0xdb, 0x30, 0x32, 0x02, 0x41, /* Must not read controller port 0. */
+        0xdb, 0x10, 0x32, 0x03, 0x41,
+        0x76
+    };
+    static const uint8_t expected[] = {0xff, 0xcc, 0xff, 0x08};
+    uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+    memcpy(cart, program, sizeof(program));
+    fixture test = {f->boot, cart};
+    ballercade_machine *machine = new_loaded_machine(&test);
+    REQUIRE(machine != NULL);
+    uint8_t video[FRAME_BYTES];
+    int16_t audio[800];
+    ballercade_trace_event trace[256];
+    ballercade_input input = make_input(0x08);
+    ballercade_advance_request request;
+    request_buffers(&request, &input, video, sizeof(video), audio, 800,
+                    trace, 256, 400);
+    ballercade_advance_result result = ballercade_advance(machine, &request);
+    REQUIRE(result.status == BALLERCADE_OK && !result.trace_truncated);
+    uint8_t value = 0;
+    REQUIRE(ballercade_inspect(machine, 0x4000, &value) == BALLERCADE_OK);
+    REQUIRE(value == 0xf0);
+    for (size_t i = 0; i < sizeof(expected); i++) {
+        REQUIRE(ballercade_inspect(machine, (uint16_t)(0x4100u + i), &value) == BALLERCADE_OK);
+        REQUIRE(value == expected[i]);
+    }
+    /* The trace names the port the guest addressed. */
+    REQUIRE(find_event(trace, result.trace_written, BALLERCADE_TRACE_IO_WRITE, 0x2c, NULL));
+    REQUIRE(find_event(trace, result.trace_written, BALLERCADE_TRACE_IO_READ, 0x30, NULL));
+    ballercade_destroy(machine);
+    return true;
+}
+
 static bool test_scanline_irq(const fixture *f) {
     static const uint8_t startup[] = {
         0x31, 0xf0, 0x4f,             /* LD SP, 0x4ff0 */
@@ -919,6 +961,7 @@ int main(int argc, char **argv) {
     if (strcmp(case_name, "magic") == 0) ok = test_magic(&f);
     else if (strcmp(case_name, "magic_expand") == 0) ok = test_magic_expand(&f);
     else if (strcmp(case_name, "intercept") == 0) ok = test_intercept(&f);
+    else if (strcmp(case_name, "ports") == 0) ok = test_ports(&f);
     else if (strcmp(case_name, "bus") == 0) ok = test_bus(&f);
     else if (strcmp(case_name, "block_io") == 0) ok = test_block_io(&f);
     else if (strcmp(case_name, "scanline_irq") == 0) ok = test_scanline_irq(&f);

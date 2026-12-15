@@ -60,6 +60,13 @@ low three bits of the Z80 I/O address's high byte select the register.
 
 ## Guest time and I/O
 
+Ports decode from the whole low byte of the I/O address. The high byte selects a
+register only for the block ports `0x0b` and `0x18`. Ports without a listed
+function, including `0x20..0xff`, ignore writes and read `0xff`. This follows
+the pinned
+[MAME home I/O map](https://github.com/mamedev/mame/blob/148ff819fe7d13dde7a208f65566f4e747b5f3c5/src/mame/bally/astrohome.cpp#L85);
+`0xff` is this profile's open-bus value.
+
 The machine advances one Z80 T-state at a time and services the returned memory
 or I/O pins before the next CPU tick. Its rational raster accumulator adds two
 half-ticks per CPU state against 59,605 half-ticks per frame. Frame `n` is
