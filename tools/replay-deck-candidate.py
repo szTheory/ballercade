@@ -20,6 +20,14 @@ import zipfile
 CORE = "core/ballercade_libretro.so"
 FIRMWARE = "smoke/system/ballercade-boot.bin"
 CART = "smoke/ballercade-cart.bin"
+# RetroArch --verbose lines, observed with 1.14.0. A frontend that words these
+# differently fails the replay instead of passing it unverified.
+LOAD_FAILURES = ("Failed to load content", "Failed to open libretro core")
+LOAD_MARKERS = (
+    "[Core]: Loading dynamic libretro core from:",
+    "[Content]: Loading content file:",
+    "[Core]: Unloading game..",  # logged only when a game had loaded
+)
 
 
 def write_config(profile: Path) -> Path:
@@ -48,9 +56,22 @@ def write_config(profile: Path) -> Path:
     return config
 
 
+def load_problem(log_text: str) -> str | None:
+    """Return why the log does not show a loaded core and content, or None."""
+    for line in LOAD_FAILURES:
+        if line in log_text:
+            return f"log reports '{line}'"
+    for line in LOAD_MARKERS:
+        if line not in log_text:
+            return f"log lacks '{line}'"
+    return None
+
+
 def run_retroarch(
     args: argparse.Namespace, run_dir: Path, core: Path, content: Path, firmware: Path,
-) -> bool:
+) -> list[str] | None:
+    """Return one screenshot digest per verified attempt, or None on failure."""
+    digests: list[str] = []
     for attempt in range(1, args.repeat + 1):
         profile = run_dir / f"attempt-{attempt}"
         for folder in ("system", "saves", "states", "logs", "playlists", "xdg-config",
@@ -80,14 +101,23 @@ def run_retroarch(
                 ).returncode
             except subprocess.TimeoutExpired:
                 print(f"attempt {attempt}: frontend timed out, see {log}", file=sys.stderr)
-                return False
-        # A frontend can exit cleanly after a core/content refusal.
+                return None
         if status or not screenshot.is_file() or not screenshot.stat().st_size:
             print(f"attempt {attempt}: no completed capture (exit {status}), see {log}",
                   file=sys.stderr)
-            return False
-        print(f"attempt {attempt}: exited cleanly after {args.frames} frames, {screenshot}")
-    return True
+            return None
+        # A frontend can exit cleanly after a core/content refusal.
+        problem = load_problem(log.read_text(errors="replace"))
+        if problem:
+            print(f"attempt {attempt}: load not verified, {problem}, see {log}", file=sys.stderr)
+            return None
+        digests.append(hashlib.sha256(screenshot.read_bytes()).hexdigest())
+        print(f"attempt {attempt}: loaded and ran {args.frames} frames, {screenshot}")
+    if len(set(digests)) != 1:
+        print("replay attempts produced different last frames: " +
+              ", ".join(digest[:12] for digest in digests), file=sys.stderr)
+        return None
+    return digests
 
 
 def main() -> int:
@@ -159,13 +189,15 @@ def main() -> int:
             shutil.copyfile(content, local_cart)
             firmware, content = local_firmware, local_cart
         print(f"Private replay directory: {run_dir}", flush=True)
-        succeeded = run_retroarch(args, run_dir, core, content, firmware)
-        if succeeded:
-            (run_dir / "replay.json").write_text(json.dumps({
-                "archive_sha256": archive_sha, "core_sha256": core_sha,
-                "frames": args.frames, "clean_attempts": args.repeat,
-            }, indent=2) + "\n")
-        return 0 if succeeded else 1
+        digests = run_retroarch(args, run_dir, core, content, firmware)
+        if digests is None:
+            return 1
+        (run_dir / "replay.json").write_text(json.dumps({
+            "archive_sha256": archive_sha, "core_sha256": core_sha,
+            "frames": args.frames, "clean_attempts": args.repeat,
+            "screenshot_sha256": digests,
+        }, indent=2) + "\n")
+        return 0
     except (OSError, ValueError, KeyError, TypeError, verifier["CandidateError"]) as error:
         print(f"replay failed: {error}", file=sys.stderr)
         return 1

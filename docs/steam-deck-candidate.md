@@ -63,8 +63,10 @@ binary. For a headless Linux session, start RetroArch in a virtual display.
 The command defaults to two cold 180-frame launches. Each attempt stores
 its own config, saves, states, playlists, log and last-frame screenshot
 under `.local/retroarch-replays/`. The automated replay disables frontend
-audio. Check the screenshot for recognizable content and the log for the
-load and clean exit.
+audio. An attempt fails unless the log shows that RetroArch loaded the core
+and the content, using the message wording of RetroArch 1.14.0. The run also
+fails when the attempts' last frames differ. Check the screenshot for
+recognizable content; a loaded game can still draw a blank frame.
 
 ## Prepare a private interactive launch
 
