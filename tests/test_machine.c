@@ -448,23 +448,10 @@ static bool advance_tstates(ballercade_machine *machine, uint8_t *video, uint64_
            result.actual_tstates >= tstates;
 }
 
-static bool test_port08_dump(const fixture *f) {
-    static const uint8_t program[] = {
-        0x3e, 0xc0, 0x32, 0x00, 0x40, /* Screen byte 0: leftmost pixel. */
-        0x3e, 0x10, 0xd3, 0x0c,       /* OR */
-        0x3e, 0x40, 0x32, 0x00, 0x00, /* Magic write onto 0xc0: flags 0x11. */
-        0x06, 0x00, 0x10, 0xfe,       /* LD B,0; DJNZ to itself. */
-        0xdb, 0x08, 0x32, 0x00, 0x41, /* Read the flags, store at 0x4100. */
-        0x76
-    };
-    uint8_t cart[BALLERCADE_CART_BYTES] = {0};
-    memcpy(cart, program, sizeof(program));
-    fixture test = {f->boot, cart};
+static bool check_port08_dump(ballercade_machine *a, ballercade_machine *b,
+                              ballercade_machine *unloaded) {
     uint8_t video[FRAME_BYTES];
-
-    ballercade_machine *a = new_loaded_machine(&test);
-    ballercade_machine *b = new_loaded_machine(&test);
-    REQUIRE(a != NULL && b != NULL);
+    REQUIRE(a != NULL && b != NULL && unloaded != NULL);
     REQUIRE(advance_tstates(a, video, 1000u));
     REQUIRE(advance_tstates(b, video, 1000u));
     ballercade_debug_snapshot first, second, third;
@@ -502,15 +489,32 @@ static bool test_port08_dump(const fixture *f) {
     fprintf(stderr, "PORT08_DUMP_ORACLE pending_after_dump: final state equal\n");
     REQUIRE(memcmp(&final_a, &final_b, sizeof(final_a)) == 0);
 
-    ballercade_machine *unloaded = ballercade_create();
-    REQUIRE(unloaded != NULL);
     REQUIRE(ballercade_debug_snapshot_read(NULL, &first) == BALLERCADE_INVALID_ARGUMENT);
     REQUIRE(ballercade_debug_snapshot_read(a, NULL) == BALLERCADE_INVALID_ARGUMENT);
     REQUIRE(ballercade_debug_snapshot_read(unloaded, &first) == BALLERCADE_UNLOADED);
+    return true;
+}
+
+static bool test_port08_dump(const fixture *f) {
+    static const uint8_t program[] = {
+        0x3e, 0xc0, 0x32, 0x00, 0x40, /* Screen byte 0: leftmost pixel. */
+        0x3e, 0x10, 0xd3, 0x0c,       /* OR */
+        0x3e, 0x40, 0x32, 0x00, 0x00, /* Magic write onto 0xc0: flags 0x11. */
+        0x06, 0x00, 0x10, 0xfe,       /* LD B,0; DJNZ to itself. */
+        0xdb, 0x08, 0x32, 0x00, 0x41, /* Read the flags, store at 0x4100. */
+        0x76
+    };
+    uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+    memcpy(cart, program, sizeof(program));
+    fixture test = {f->boot, cart};
+    ballercade_machine *a = new_loaded_machine(&test);
+    ballercade_machine *b = new_loaded_machine(&test);
+    ballercade_machine *unloaded = ballercade_create();
+    bool ok = check_port08_dump(a, b, unloaded);
     ballercade_destroy(unloaded);
     ballercade_destroy(a);
     ballercade_destroy(b);
-    return true;
+    return ok;
 }
 
 /* One guest program per vector: select the transform, set the screen bytes,
