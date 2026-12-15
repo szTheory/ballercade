@@ -44,6 +44,18 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(ballercade_machine PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 endif()
 
+add_library(ballercade_machine_debug STATIC src/machine/machine.c)
+add_dependencies(ballercade_machine_debug ballercade_verify_z80)
+set_target_properties(ballercade_machine_debug PROPERTIES
+  POSITION_INDEPENDENT_CODE ON
+  C_VISIBILITY_PRESET hidden)
+target_compile_definitions(ballercade_machine_debug PRIVATE BALLERCADE_MACHINE_DEBUG=1)
+target_include_directories(ballercade_machine_debug PUBLIC include src/machine)
+target_include_directories(ballercade_machine_debug SYSTEM PRIVATE "${BALLERCADE_Z80_DIR}")
+if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+  target_compile_options(ballercade_machine_debug PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+endif()
+
 add_executable(ballercade_fixture_generator tests/generate_fixture.c)
 set(BALLERCADE_BOOT_FILE "${CMAKE_CURRENT_BINARY_DIR}/ballercade-boot.bin")
 set(BALLERCADE_CART_FILE "${CMAKE_CURRENT_BINARY_DIR}/ballercade-cart.bin")
@@ -53,14 +65,29 @@ add_custom_command(OUTPUT "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}"
   VERBATIM)
 add_custom_target(ballercade_fixture_files DEPENDS "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}")
 
+add_executable(ballercade_graphics_cart_generator tests/generate_graphics_cart.c)
+set(BALLERCADE_GRAPHICS_CART_FILE "${CMAKE_CURRENT_BINARY_DIR}/ballercade-graphics-cart.bin")
+add_custom_command(OUTPUT "${BALLERCADE_GRAPHICS_CART_FILE}"
+  COMMAND ballercade_graphics_cart_generator "${BALLERCADE_GRAPHICS_CART_FILE}"
+  DEPENDS ballercade_graphics_cart_generator
+  VERBATIM)
+add_custom_target(ballercade_graphics_cart_file DEPENDS "${BALLERCADE_GRAPHICS_CART_FILE}")
+
+set(BALLERCADE_POLLED_CART_FILE "${CMAKE_CURRENT_BINARY_DIR}/ballercade-polled-cart.bin")
+add_custom_command(OUTPUT "${BALLERCADE_POLLED_CART_FILE}"
+  COMMAND ballercade_graphics_cart_generator --polled "${BALLERCADE_POLLED_CART_FILE}"
+  DEPENDS ballercade_graphics_cart_generator
+  VERBATIM)
+add_custom_target(ballercade_polled_cart_file DEPENDS "${BALLERCADE_POLLED_CART_FILE}")
+
 add_executable(ballercade_machine_tests tests/test_machine.c)
 add_dependencies(ballercade_machine_tests ballercade_fixture_files)
-target_link_libraries(ballercade_machine_tests PRIVATE ballercade_machine)
+target_link_libraries(ballercade_machine_tests PRIVATE ballercade_machine_debug)
 if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(ballercade_machine_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 endif()
 
-foreach(test_name IN ITEMS magic magic_expand magic_transform intercept ports bus block_io scanline_irq irq_pulse irq_clearing irq_trace reset devices boundaries determinism)
+foreach(test_name IN ITEMS magic magic_expand magic_transform intercept ports bus block_io scanline_irq irq_pulse irq_clearing irq_trace reset devices boundaries determinism port08_dump)
   add_test(NAME "ballercade_${test_name}"
     COMMAND ballercade_machine_tests --case "${test_name}"
       --boot "${BALLERCADE_BOOT_FILE}" --cart "${BALLERCADE_CART_FILE}")
@@ -68,7 +95,7 @@ foreach(test_name IN ITEMS magic magic_expand magic_transform intercept ports bu
 endforeach()
 
 add_executable(ballercade-run tools/ballercade-run.c)
-target_link_libraries(ballercade-run PRIVATE ballercade_machine)
+target_link_libraries(ballercade-run PRIVATE ballercade_machine_debug)
 if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(ballercade-run PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 endif()
@@ -154,7 +181,45 @@ if(BUILD_TESTING)
   add_test(NAME ballercade_public_boundary
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_public_boundary.py")
   set_tests_properties(ballercade_public_boundary PROPERTIES LABELS ballercade TIMEOUT 60)
-  add_custom_target(ballercade_native_gate DEPENDS ballercade-run ballercade_machine_tests ballercade_fixture_files)
+  add_test(NAME ballercade_runner_dump
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_runner_dump.py"
+      "$<TARGET_FILE:ballercade-run>" "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_GRAPHICS_CART_FILE}"
+      "${BALLERCADE_POLLED_CART_FILE}")
+  set_tests_properties(ballercade_runner_dump PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_reference_compare
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_reference_compare.py" -v)
+  set_tests_properties(ballercade_reference_compare PROPERTIES LABELS ballercade TIMEOUT 60
+    ENVIRONMENT "BALLERCADE_REQUIRE_RUNNER=1;BALLERCADE_RUNNER=$<TARGET_FILE:ballercade-run>;BALLERCADE_BOOT=${BALLERCADE_BOOT_FILE};BALLERCADE_GRAPHICS_CART=${BALLERCADE_GRAPHICS_CART_FILE}")
+  add_test(NAME ballercade_graphics_cart
+    COMMAND "${CMAKE_COMMAND}"
+      "-DCART=${BALLERCADE_GRAPHICS_CART_FILE}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_graphics_cart.cmake")
+  set_tests_properties(ballercade_graphics_cart PROPERTIES LABELS ballercade TIMEOUT 10)
+  add_test(NAME ballercade_polled_cart
+    COMMAND "${CMAKE_COMMAND}"
+      "-DCART=${BALLERCADE_POLLED_CART_FILE}"
+      -DKIND=polled
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_graphics_cart.cmake")
+  set_tests_properties(ballercade_polled_cart PROPERTIES LABELS ballercade TIMEOUT 10)
+  set(BALLERCADE_DEBUG_SYMBOL_ARGS
+    "-DNM=${CMAKE_NM}"
+    "-DSHIPPED=$<TARGET_FILE:ballercade_machine>"
+    "-DDEBUG=$<TARGET_FILE:ballercade_machine_debug>")
+  set(BALLERCADE_DEBUG_SYMBOL_DEPENDS ballercade_machine ballercade_machine_debug)
+  if(TARGET ballercade_libretro)
+    list(APPEND BALLERCADE_DEBUG_SYMBOL_ARGS "-DMODULE=$<TARGET_FILE:ballercade_libretro>")
+    list(APPEND BALLERCADE_DEBUG_SYMBOL_DEPENDS ballercade_libretro)
+  endif()
+  if(CMAKE_NM)
+    add_test(NAME ballercade_debug_symbol
+      COMMAND "${CMAKE_COMMAND}" ${BALLERCADE_DEBUG_SYMBOL_ARGS}
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_debug_symbol.cmake")
+    set_tests_properties(ballercade_debug_symbol PROPERTIES LABELS ballercade TIMEOUT 10)
+  else()
+    message(WARNING "CMAKE_NM not found; the debug accessor symbol check is not registered")
+  endif()
+  add_custom_target(ballercade_native_gate DEPENDS ballercade-run ballercade_machine_tests ballercade_fixture_files
+    ballercade_graphics_cart_file ballercade_polled_cart_file ${BALLERCADE_DEBUG_SYMBOL_DEPENDS})
 endif()
 
 option(BALLERCADE_LIBFUTURO_FIT
@@ -184,7 +249,9 @@ if(BALLERCADE_SANITIZERS)
 
   set(_ballercade_sanitizer_targets
     ballercade_machine
+    ballercade_machine_debug
     ballercade_fixture_generator
+    ballercade_graphics_cart_generator
     ballercade_machine_tests
     ballercade-run
     ballercade_libretro
@@ -203,6 +270,7 @@ if(BALLERCADE_SANITIZERS)
   endforeach()
   set(_ballercade_sanitizer_link_targets
     ballercade_fixture_generator
+    ballercade_graphics_cart_generator
     ballercade_machine_tests
     ballercade-run
     ballercade_libretro

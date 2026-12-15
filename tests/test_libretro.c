@@ -4,6 +4,7 @@
 #endif
 
 #include "ballercade.h"
+#include "graphics_cart.h"
 #include "libretro.h"
 
 #include <dlfcn.h>
@@ -20,6 +21,9 @@ enum {
             BALLERCADE_CPU_CLOCK_NUMERATOR + 1u,
     SYSTEM_PATH_CAPACITY = 4096
 };
+
+_Static_assert(GRAPHICS_CART_BYTES == BALLERCADE_CART_BYTES,
+               "graphics cart size must match the machine cartridge size");
 
 #define REQUIRE(condition) do { if (!(condition)) { \
     fprintf(stderr, "ASSERTION: %s:%d: %s\n", __FILE__, __LINE__, #condition); \
@@ -851,26 +855,20 @@ cleanup:
    from the frame number n. */
 static bool check_graphics_frame(unsigned n) {
     static const uint32_t colors[] = {0x000000, 0x494949, 0x929292, 0xffffff};
-    static const uint8_t drawn[] = {0x48, 0x22, 0x02};
     enum { DRAW, COLLISION, INTERRUPT, SCREEN, NAME_COUNT };
     static const char *const names[NAME_COUNT] = {"draw", "collision", "interrupt", "screen"};
     char differed[NAME_COUNT][96] = {{0}};
 
     for (unsigned y = 0; y < BALLERCADE_VIDEO_HEIGHT; y++) {
         for (unsigned x = 0; x < BALLERCADE_VIDEO_WIDTH; x++) {
-            unsigned column = x / 4u;
-            uint8_t packed = 0u;
+            unsigned offset = y * GRAPHICS_SCREEN_ROW_BYTES + x / 4u;
+            uint8_t packed = graphics_cart_expected_byte(n, offset);
             unsigned name = SCREEN;
-            if (y == 0u && column < 3u) {
-                packed = drawn[column];
-                name = DRAW;
-            } else if (y == 0u && column == 3u) {
-                packed = (uint8_t)n; /* The handler's interrupt count. */
+            if (offset < 3u) name = DRAW;
+            else if (offset == GRAPHICS_COUNTER_ADDRESS - GRAPHICS_SCREEN_BASE)
                 name = INTERRUPT;
-            } else if (y == 1u && column == 0u) {
-                packed = 0x01u;      /* Port 0x08 after the three writes. */
+            else if (offset == GRAPHICS_COLLISION_ADDRESS - GRAPHICS_SCREEN_BASE)
                 name = COLLISION;
-            }
             uint32_t expected = colors[(packed >> (6u - 2u * (x % 4u))) & 3u];
             uint32_t actual = observed_pixel(x, y);
             if (actual != expected && differed[name][0] == '\0')
@@ -883,9 +881,10 @@ static bool check_graphics_frame(unsigned n) {
     int largest = 0;
     for (size_t i = 0u; i < observer.audio_frames && i < MAX_AUDIO_SAMPLES; i++)
         if (observer.stereo[i * 2u] > largest) largest = observer.stereo[i * 2u];
-    if (largest != (int)n * 546 && differed[INTERRUPT][0] == '\0')
+    if (largest != graphics_cart_expected_peak_sample(n) && differed[INTERRUPT][0] == '\0')
         (void)snprintf(differed[INTERRUPT], sizeof(differed[INTERRUPT]),
-                       "largest left sample is %d, expected %d", largest, (int)n * 546);
+                       "largest left sample is %d, expected %d", largest,
+                       graphics_cart_expected_peak_sample(n));
 
     bool ok = true;
     for (unsigned name = 0; name < NAME_COUNT; name++) {
@@ -901,33 +900,6 @@ static bool check_graphics_frame(unsigned n) {
    reads port 0x08. Both routes run the same machine, so the literals in
    check_graphics_frame are what catches a wrong transform. */
 static bool test_graphics(const char *module_path, const char *boot_path) {
-    static const uint8_t startup[] = {
-        0x31, 0x00, 0x50,             /* LD SP, 0x5000, below the visible rows. */
-        0x3e, 0x02, 0xd3, 0x01,       /* Palette index 1, intensity 2. */
-        0x3e, 0x04, 0xd3, 0x02,       /* Palette index 2, intensity 4. */
-        0x3e, 0x07, 0xd3, 0x03,       /* Palette index 3, intensity 7. */
-        0x3e, 0x1f, 0xd3, 0x10,       /* Tone A master. */
-        0x3e, 0x03, 0xd3, 0x11,       /* Tone A divider. */
-        0x3e, 0x08, 0xd3, 0x19,       /* Expand 0 to color 0 and 1 to color 2. */
-        0x3e, 0x21, 0xed, 0x47,       /* LD I, 0x21 (via A). */
-        0xed, 0x5e,                   /* IM 2. */
-        0x3e, 0x00, 0xd3, 0x0d,       /* Vector at 0x2100. */
-        0x3e, 0x28, 0xd3, 0x0f,       /* Home line 40. */
-        0x3e, 0x08, 0xd3, 0x0e,       /* Enable scanline IRQ. */
-        0xfb, 0x76, 0x18, 0xfc        /* EI, HALT, back to EI. */
-    };
-    static const uint8_t vector[] = {0x80, 0x21}; /* Handler at 0x2180. */
-    static const uint8_t handler[] = {
-        0x21, 0x03, 0x40, 0x34,       /* Count interrupts at 0x4003. */
-        0x7e, 0xd3, 0x16,             /* Tone A volume is the count. */
-        0x3e, 0xc0, 0x32, 0x00, 0x40, /* Reset the background: c0 00 00. */
-        0xaf, 0x32, 0x01, 0x40, 0x32, 0x02, 0x40,
-        0x3e, 0x69, 0xd3, 0x0c,       /* Expand, shift 1, flop, XOR. */
-        0x3e, 0xb5, 0x32, 0x00, 0x00, 0x32, 0x01, 0x00, /* Two Magic writes. */
-        0xaf, 0x32, 0x02, 0x00,       /* Flush the shift carry. */
-        0xdb, 0x08, 0x32, 0x28, 0x40, /* Collision register to row 1. */
-        0xfb, 0xed, 0x4d              /* EI, RETI. */
-    };
     uint8_t firmware[BALLERCADE_FIRMWARE_BYTES];
     uint8_t cart[BALLERCADE_CART_BYTES] = {0};
     char system_directory[SYSTEM_PATH_CAPACITY] = {0};
@@ -945,9 +917,7 @@ static bool test_graphics(const char *module_path, const char *boot_path) {
     ballercade_machine *baseline = NULL;
     retro_api api = {0};
 
-    memcpy(cart, startup, sizeof(startup));
-    memcpy(cart + 0x100, vector, sizeof(vector));
-    memcpy(cart + 0x180, handler, sizeof(handler));
+    graphics_cart_build(cart);
     CHECK(read_exact_file(boot_path, firmware, sizeof(firmware)));
     CHECK(make_system_directory(system_directory, firmware_path, firmware));
     directory_created = true;

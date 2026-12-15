@@ -92,8 +92,13 @@ pixel-format support, callback quiescence after unload, reset/reload replay,
 unsupported input neutrality, and scalar audio delivery. Both compare callback
 video and audio with the same generated pair on the native API.
 
-The `ballercade_libretro_graphics` case uses its own generated cartridge, kept
-in `tests/test_libretro.c`. The cartridge takes a scanline interrupt each frame,
+The `ballercade_libretro_graphics` case uses a generated cartridge. The
+cartridge, its named addresses and the literal per-frame expectations live in
+`tests/graphics_cart.h`, which includes nothing from the public API header.
+`tests/generate_graphics_cart.c` builds it into a file for the native runner and
+for later reference comparison. The expected bytes were derived by hand from the
+documented transforms and are never regenerated from candidate output. The
+cartridge takes a scanline interrupt each frame,
 draws with expansion, shift, flop and XOR, and reads port `0x08`. For three
 frames the case checks the Libretro pixels and peak sample against literal
 values and compares both routes.

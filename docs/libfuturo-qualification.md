@@ -23,7 +23,10 @@ normal Release SDK under a unique path containing a space, moves that complete
 prefix, removes the producer build and provider overlay, then builds and runs a
 new LF-only consumer against the moved package. The consumer uses the same
 `tests/libfuturo_provider_consumer.c` scenario and generated fixtures as the
-source route. It compares the complete source and moved reports byte-for-byte.
+source route. Both builds also include `tests/graphics_cart.h`, which the script
+copies beside the consumer source, and the consumer checks the shared graphics
+cart's interrupt counter through the provider. It compares the complete source
+and moved reports byte-for-byte.
 The sanitizer command runs that source scenario with ASan and UBSan; it does not
 install a sanitizer-instrumented SDK. The moved gate always exercises the
 normal installable archive.

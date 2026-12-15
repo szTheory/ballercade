@@ -37,6 +37,8 @@ struct ballercade_machine {
     uint8_t magic_control;
     bool magic_low_nibble_next;
     uint8_t magic_shift_data;
+    uint8_t magic_rotate_rows[4];
+    unsigned magic_rotate_phase;
     uint8_t magic_intercept;
     uint8_t horizontal_boundary;
     uint8_t background_pixels;
@@ -152,13 +154,21 @@ static uint8_t expand_magic_pixels(ballercade_machine *machine, uint8_t packed) 
 }
 
 /* The carry is the post-expand byte of the previous Magic write, from any
-   address. Rotate (control bit 2) is not implemented: such a write is not
-   shifted. */
+   address. */
 static uint8_t shift_magic_pixels(ballercade_machine *machine, uint8_t pixels) {
     unsigned wide = ((unsigned)machine->magic_shift_data << 8u) | pixels;
     machine->magic_shift_data = pixels;
-    if ((machine->magic_control & 0x04u) != 0u) return pixels;
     return (uint8_t)(wide >> (2u * (machine->magic_control & 0x03u)));
+}
+
+/* Each output row reads one input column, starting at the left. Input row
+   zero becomes the rightmost pixel after clockwise rotation. */
+static uint8_t rotate_magic_column(const uint8_t rows[4], unsigned column) {
+    unsigned shift = 6u - 2u * column;
+    unsigned pixels = 0;
+    for (unsigned row = 0; row < 4u; row++)
+        pixels |= (((unsigned)rows[row] >> shift) & 3u) << (2u * row);
+    return (uint8_t)pixels;
 }
 
 /* Reverse the four 2-bit pixels. */
@@ -188,7 +198,17 @@ static void write_memory(ballercade_machine *machine, uint16_t address,
         uint8_t previous = machine->screen[address];
         uint8_t transformed = (machine->magic_control & 0x08u) != 0u ?
             expand_magic_pixels(machine, value) : value;
-        transformed = shift_magic_pixels(machine, transformed);
+        if ((machine->magic_control & 0x04u) != 0u) {
+            unsigned phase = machine->magic_rotate_phase;
+            machine->magic_rotate_phase = (phase + 1u) & 7u;
+            if (phase < 4u) {
+                machine->magic_rotate_rows[phase] = transformed;
+                return;
+            }
+            transformed = rotate_magic_column(machine->magic_rotate_rows, phase - 4u);
+        } else {
+            transformed = shift_magic_pixels(machine, transformed);
+        }
         if ((machine->magic_control & 0x40u) != 0u) transformed = flop_magic_pixels(transformed);
         if ((machine->magic_control & 0x30u) != 0u)
             record_intercept(machine, previous, transformed);
@@ -239,6 +259,7 @@ static void write_port(ballercade_machine *machine, uint16_t address,
         machine->magic_control = value;
         machine->magic_low_nibble_next = false;
         machine->magic_shift_data = 0;
+        machine->magic_rotate_phase = 0;
         machine->io_registers[port] = value;
     } else if (port >= 0x0du && port <= 0x0fu) {
         machine->io_registers[port] = value;
@@ -452,6 +473,7 @@ ballercade_status ballercade_reset(ballercade_machine *machine) {
     machine->magic_control = 0;
     machine->magic_low_nibble_next = false;
     machine->magic_shift_data = 0;
+    machine->magic_rotate_phase = 0;
     machine->magic_intercept = 0;
     machine->horizontal_boundary = 0;
     machine->background_pixels = 0;
@@ -580,3 +602,17 @@ ballercade_status ballercade_inspect(const ballercade_machine *machine,
 uint64_t ballercade_total_tstates(const ballercade_machine *machine) {
     return machine == NULL ? 0u : machine->total_tstates;
 }
+
+#ifdef BALLERCADE_MACHINE_DEBUG
+#include "machine_debug.h"
+
+ballercade_status ballercade_debug_snapshot_read(const ballercade_machine *machine,
+                                                 ballercade_debug_snapshot *out) {
+    if (machine == NULL || out == NULL) return BALLERCADE_INVALID_ARGUMENT;
+    if (!machine->loaded) return BALLERCADE_UNLOADED;
+    memcpy(out->screen, machine->screen, sizeof(out->screen));
+    memcpy(out->palette, machine->palette, sizeof(out->palette));
+    out->port08 = machine->magic_intercept;
+    return BALLERCADE_OK;
+}
+#endif

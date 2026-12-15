@@ -38,7 +38,7 @@ cmake -S . -B "$build_dir" -DBALLERCADE_LIBRETRO=ON \
 cmake --build "$build_dir" --parallel "$parallelism" \
     --target ballercade_native_gate ballercade_libretro_gate
 ctest --test-dir "$build_dir" --output-on-failure --stop-on-failure \
-    --no-tests=error -R '^ballercade_(magic|magic_transform|libretro_graphics)$'
+    --no-tests=error -R '^ballercade_(magic|magic_transform|libretro_graphics|port08_dump)$'
 
 mkdir -p "$source_dir/src/machine" "$source_dir/src/host" "$source_dir/include" \
     "$source_dir/tests" "$source_dir/tools"
@@ -46,9 +46,11 @@ cp CMakeLists.txt "$source_dir/CMakeLists.txt"
 cp include/ballercade.h "$source_dir/include/ballercade.h"
 cp src/machine/machine.c "$source_dir/src/machine/machine.c"
 cp src/machine/machine_internal.h "$source_dir/src/machine/machine_internal.h"
+cp src/machine/machine_debug.h "$source_dir/src/machine/machine_debug.h"
 cp src/host/libretro.c "$source_dir/src/host/libretro.c"
 cp tests/check_runner.cmake tests/generate_fixture.c tests/test_libretro.c \
-    tests/test_machine.c "$source_dir/tests/"
+    tests/test_machine.c tests/graphics_cart.h tests/generate_graphics_cart.c \
+    tests/check_graphics_cart.cmake "$source_dir/tests/"
 cp tools/ballercade-run.c "$source_dir/tools/ballercade-run.c"
 
 # Removing the carry clear from reset is not a mutant: no guest program can
@@ -62,7 +64,7 @@ import sys
 path = Path(sys.argv[1])
 name = sys.argv[2]
 source = path.read_text()
-shift = "        transformed = shift_magic_pixels(machine, transformed);\n"
+rotate_or_shift = "        if ((machine->magic_control & 0x04u) != 0u) {\n"
 flop = ("        if ((machine->magic_control & 0x40u) != 0u) "
         "transformed = flop_magic_pixels(transformed);\n")
 collide = ("        if ((machine->magic_control & 0x30u) != 0u)\n"
@@ -76,7 +78,7 @@ control_write = ("        machine->magic_control = value;\n"
                  "        machine->magic_low_nibble_next = false;\n" + carry_clear)
 edits = {
     "xor_to_and": [("transformed ^= previous;", "transformed &= previous;")],
-    "flop_before_shift": [(shift + flop, flop + shift)],
+    "flop_before_shift": [(flop, ""), (rotate_or_shift, flop + rotate_or_shift)],
     "carry_not_stored": [("machine->magic_shift_data = pixels;", "(void)pixels;")],
     "carry_kept_on_control_write": [
         (control_write, control_write.replace(carry_clear, ""))],
@@ -85,6 +87,10 @@ edits = {
         "        if ((machine->magic_control & 0x20u) != 0u) transformed ^= previous;\n"
         "        else if ((machine->magic_control & 0x10u) != 0u) transformed |= previous;\n")],
     "xor_to_or": [("transformed ^= previous;", "transformed |= previous;")],
+    "snapshot_clears_port08": [
+        ("    out->port08 = machine->magic_intercept;\n",
+         "    out->port08 = machine->magic_intercept;\n"
+         "    ((ballercade_machine *)machine)->magic_intercept = 0;\n")],
     "irq_never_raised": [("machine->scanline_irq_pending = true;",
                           "machine->scanline_irq_pending = false;")],
 }
@@ -151,6 +157,8 @@ check_mutant xor_to_or ballercade_libretro_graphics \
     'GRAPHICS_ORACLE draw:'
 check_mutant irq_never_raised ballercade_libretro_graphics \
     'GRAPHICS_ORACLE interrupt: frame 3:'
+check_mutant snapshot_clears_port08 ballercade_port08_dump \
+    'PORT08_DUMP_ORACLE pending_after_dump:'
 
 printf 'Magic mutation check passed: clean oracle passed; every single-rule mutant failed at its intended assertion (sanitizers=%s).\n' \
     "$sanitizers"

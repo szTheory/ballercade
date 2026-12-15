@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "graphics_cart.h"
+
 enum {
   FIXTURE_BYTES = 8192,
   ENVELOPE_HEADER_BYTES = 20,
@@ -21,6 +23,9 @@ enum {
   SAMPLE_RATE_NUMERATOR = 384000,
   CPU_CLOCK_NUMERATOR = 14318181
 };
+
+_Static_assert(GRAPHICS_CART_BYTES == FIXTURE_BYTES,
+               "shared graphics cart matches the fixture size");
 
 #define BALLERCADE_PROFILE_ID "ballercade-astrocade-home-v1"
 #define BALLERCADE_CONFIGURATION_ID "ballercade-home-default"
@@ -1139,6 +1144,70 @@ static int write_report(const char *path, const lf_profile *profile) {
   return valid;
 }
 
+static int test_shared_graphics_cart(void) {
+  static const char *const descriptions[GRAPHICS_FRAMES] = {
+      "match the shared graphics cart interrupt counter pixels in frame 1",
+      "match the shared graphics cart interrupt counter pixels in frame 2",
+      "match the shared graphics cart interrupt counter pixels in frame 3"};
+  static const uint8_t palette[4] = {0U, 2U, 4U, 7U};
+  static uint8_t local_cart[FIXTURE_BYTES];
+  static uint8_t local_envelope[ENVELOPE_BYTES];
+  static uint8_t video[VIDEO_BYTES];
+  static int16_t audio[MAX_AUDIO_SAMPLES];
+  lf_status status = LF_INVALID_ARGUMENT;
+  lf_load_result load = {.struct_size = sizeof(load)};
+  lf_instance *instance = create_ballercade(NULL, &status);
+  int ok = 1;
+  EXPECT(status == LF_OK && instance != NULL,
+         "create an instance for the shared graphics cart");
+  if (instance == NULL) return 0;
+  graphics_cart_build(local_cart);
+  memcpy(local_envelope, "BCF1FW00", 8U);
+  write_u32_le(local_envelope + 8U, FIXTURE_BYTES);
+  memcpy(local_envelope + 12U, "CA00", 4U);
+  write_u32_le(local_envelope + 16U, FIXTURE_BYTES);
+  memcpy(local_envelope + ENVELOPE_HEADER_BYTES, boot_image, FIXTURE_BYTES);
+  memcpy(local_envelope + ENVELOPE_HEADER_BYTES + FIXTURE_BYTES, local_cart,
+         FIXTURE_BYTES);
+  status = load_ballercade(instance, local_envelope, ENVELOPE_BYTES, NULL,
+                           &load);
+  EXPECT(status == LF_OK, "load the shared graphics cart through the provider");
+  for (unsigned frame = 1U; status == LF_OK && frame <= GRAPHICS_FRAMES;
+       ++frame) {
+    const size_t audio_count = expected_samples_for_frame(frame);
+    lf_run_request request = {
+        .struct_size = sizeof(request),
+        .work_units = 1U,
+        .video_data = video,
+        .video_capacity_bytes = sizeof(video),
+        .video_stride_bytes = VIDEO_STRIDE,
+        .audio_data = audio,
+        .audio_capacity_samples = audio_count,
+    };
+    lf_run_result result = {.struct_size = sizeof(result)};
+    int matches = 0;
+    status = lf_advance(instance, &request, &result);
+    if (status == LF_OK && result.actual_units == 1U) {
+      const uint8_t expected = graphics_cart_expected_byte(
+          frame, (unsigned)(GRAPHICS_COUNTER_ADDRESS - GRAPHICS_SCREEN_BASE));
+      matches = 1;
+      for (unsigned pixel = 0U; pixel < 4U; ++pixel) {
+        const uint8_t index = (uint8_t)((expected >> ((3U - pixel) * 2U)) & 3U);
+        const uint8_t component = rgb_component(palette[index]);
+        const uint8_t *rgb = video + (12U + pixel) * 3U;
+        if (rgb[0] != component || rgb[1] != component ||
+            rgb[2] != component) {
+          matches = 0;
+        }
+      }
+    }
+    EXPECT(matches, descriptions[frame - 1U]);
+  }
+  status = lf_destroy(&instance);
+  EXPECT(status == LF_OK, "destroy the shared graphics cart instance");
+  return ok;
+}
+
 int main(int argc, char **argv) {
   int ok = 1;
   lf_profile profile = {.struct_size = sizeof(profile)};
@@ -1161,6 +1230,7 @@ int main(int argc, char **argv) {
   ok &= test_load_transactionality();
   ok &= test_advance_boundaries();
   ok &= test_independent_instances_and_session_limit();
+  ok &= test_shared_graphics_cart();
   status = lf_get_profile(BALLERCADE_PROFILE_ID, NULL, &profile);
   if (!expect(status == LF_OK && profile.build_id != NULL,
               "read final profile identity for the deterministic report")) {

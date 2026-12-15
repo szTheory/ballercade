@@ -19,18 +19,18 @@ The profile follows the Bally low-resolution memory map: 8 KiB resident ROM,
 an 8 KiB cartridge ROM window, and 4 KiB screen RAM. Only the first 4 KiB of
 writes into the ROM space reach the Magic RAM window. The selected Magic subset
 supports direct writes, two-color expansion, shift by 0 to 3 pixels, flop, OR
-and XOR. Rotate is not implemented. Port `0x0c` is the Magic control register:
+and XOR. Rotate follows the pinned MAME model. Port `0x0c` is the Magic control register:
 
 | Bit | Meaning |
 | --- | --- |
 | 0-1 | Shift amount, 0 to 3 pixels |
-| 2 | Rotate (not implemented) |
+| 2 | Rotate, taking precedence over shift |
 | 3 | Expand |
 | 4 | OR |
 | 5 | XOR |
 | 6 | Flop |
 
-Each write into the Magic window runs these stages in order: expand, shift, flop,
+Each write into the Magic window runs these stages in order: expand, rotate or shift, flop,
 collision capture (OR and XOR writes only), then OR or XOR against the screen
 byte, then the store. When control bits 4 and 5 are both set, OR applies.
 Control bit 3 expands one nibble per Magic write, alternating high and low. A
@@ -42,13 +42,13 @@ address and kept across rows, direct RAM writes and run calls. Any write to port
 `0x0c` clears it, even of the same value, and so does reset; the reset clear
 exists for determinism and a guest program cannot observe it.
 
-A write with the rotate bit set is stored unshifted: expand and flop still
-apply and the carry byte still updates, but no shift happens. The pinned
-reference treats such a write as a rotate and buffers it, so this is a
-deliberate divergence, kept until rotate is implemented. These rules follow the
-pinned
-[MAME function generator](https://github.com/mamedev/mame/blob/148ff819fe7d13dde7a208f65566f4e747b5f3c5/src/mame/bally/astrocde_v.cpp#L669)
-and are unverified on hardware.
+With rotate active, the first four Magic writes collect the rows of a 4×4
+pixel block without touching screen RAM or the collision register. The next
+four writes emit the clockwise-rotated rows to their respective destinations.
+A write to port `0x0c` restarts collection, including when the value stays the
+same. This behavior matches pinned MAME and is hardware-unverified. The Bally
+manual restricts the rotator to commercial mode.
+[Bally System Description, pp. 98–99](https://ballyalley.com/ml/ml_docs/Bally_System_Description-Searchable.pdf#page=18)
 
 Port `0x08` reads the intercept (collision) register for OR and XOR writes. A
 pixel collides when the data being written, after expansion, shift and flop, and

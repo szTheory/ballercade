@@ -1,4 +1,5 @@
 #include "ballercade.h"
+#include "machine_debug.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -426,16 +427,102 @@ static bool test_intercept(const fixture *f) {
     return true;
 }
 
+/* The dump path must observe without perturbing: a snapshot never clears the
+   pending Magic collision flags, so a later guest IN of port 0x08 sees them.
+
+   Timing, by hand from the program bytes (boot JP is 10 T-states):
+     LD A,n 7 + LD (nn),A 13 = 20; LD A,n 7 + OUT (n),A 11 = 18;
+     LD A,n 7 + LD (nn),A 13 = 20; LD B,0 7: 65 T-states, so 75 in total.
+   The Magic write is the 58th T-state of the cart, well before 1000.
+   DJNZ taken is 13 and falls through at 8: 255 * 13 + 8 = 3323, ending at 3398.
+   IN A,(n) 11 and LD (nn),A 13 end at 3422, then HALT. So 1000 T-states stop
+   inside the delay after the collision, and 3000 more finish the program, all
+   inside the 29803 T-states of the first frame. */
+static bool advance_tstates(ballercade_machine *machine, uint8_t *video, uint64_t tstates) {
+    ballercade_input input = make_input(0);
+    int16_t audio[800];
+    ballercade_advance_request request;
+    request_buffers(&request, &input, video, FRAME_BYTES, audio, 800, NULL, 0, tstates);
+    ballercade_advance_result result = ballercade_advance(machine, &request);
+    return result.status == BALLERCADE_OK && !result.frame_complete &&
+           result.actual_tstates >= tstates;
+}
+
+static bool test_port08_dump(const fixture *f) {
+    static const uint8_t program[] = {
+        0x3e, 0xc0, 0x32, 0x00, 0x40, /* Screen byte 0: leftmost pixel. */
+        0x3e, 0x10, 0xd3, 0x0c,       /* OR */
+        0x3e, 0x40, 0x32, 0x00, 0x00, /* Magic write onto 0xc0: flags 0x11. */
+        0x06, 0x00, 0x10, 0xfe,       /* LD B,0; DJNZ to itself. */
+        0xdb, 0x08, 0x32, 0x00, 0x41, /* Read the flags, store at 0x4100. */
+        0x76
+    };
+    uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+    memcpy(cart, program, sizeof(program));
+    fixture test = {f->boot, cart};
+    uint8_t video[FRAME_BYTES];
+
+    ballercade_machine *a = new_loaded_machine(&test);
+    ballercade_machine *b = new_loaded_machine(&test);
+    REQUIRE(a != NULL && b != NULL);
+    REQUIRE(advance_tstates(a, video, 1000u));
+    REQUIRE(advance_tstates(b, video, 1000u));
+    ballercade_debug_snapshot first, second, third;
+    REQUIRE(ballercade_debug_snapshot_read(a, &first) == BALLERCADE_OK);
+    REQUIRE(ballercade_debug_snapshot_read(a, &second) == BALLERCADE_OK);
+    REQUIRE(ballercade_debug_snapshot_read(a, &third) == BALLERCADE_OK);
+    ballercade_debug_snapshot *snaps[] = {&first, &second, &third};
+    for (size_t i = 0; i < 3u; i++) {
+        if (snaps[i]->port08 != 0x11u)
+            fprintf(stderr, "PORT08_DUMP_ORACLE pending_after_dump: snapshot %zu 0x%02x\n",
+                    i, snaps[i]->port08);
+        REQUIRE(snaps[i]->port08 == 0x11u);
+        REQUIRE(snaps[i]->screen[0] == 0xc0u);
+        REQUIRE(snaps[i]->screen[0x100] == 0x00u);
+    }
+    fprintf(stderr, "PORT08_DUMP_ORACLE pending_after_dump: repeated snapshots equal\n");
+    REQUIRE(memcmp(&first, &second, sizeof(first)) == 0);
+    REQUIRE(memcmp(&second, &third, sizeof(first)) == 0);
+
+    REQUIRE(advance_tstates(a, video, 3000u));
+    REQUIRE(advance_tstates(b, video, 3000u));
+    uint8_t read_back = 0;
+    REQUIRE(ballercade_inspect(a, 0x4100, &read_back) == BALLERCADE_OK);
+    if (read_back != 0x11u)
+        fprintf(stderr, "PORT08_DUMP_ORACLE pending_after_dump: guest read 0x%02x\n", read_back);
+    REQUIRE(read_back == 0x11u);
+    ballercade_debug_snapshot final_a, final_b;
+    REQUIRE(ballercade_debug_snapshot_read(a, &final_a) == BALLERCADE_OK);
+    REQUIRE(final_a.port08 == 0x00u);
+    REQUIRE(final_a.screen[0x100] == 0x11u);
+
+    REQUIRE(ballercade_inspect(b, 0x4100, &read_back) == BALLERCADE_OK);
+    REQUIRE(read_back == 0x11u);
+    REQUIRE(ballercade_debug_snapshot_read(b, &final_b) == BALLERCADE_OK);
+    fprintf(stderr, "PORT08_DUMP_ORACLE pending_after_dump: final state equal\n");
+    REQUIRE(memcmp(&final_a, &final_b, sizeof(final_a)) == 0);
+
+    ballercade_machine *unloaded = ballercade_create();
+    REQUIRE(unloaded != NULL);
+    REQUIRE(ballercade_debug_snapshot_read(NULL, &first) == BALLERCADE_INVALID_ARGUMENT);
+    REQUIRE(ballercade_debug_snapshot_read(a, NULL) == BALLERCADE_INVALID_ARGUMENT);
+    REQUIRE(ballercade_debug_snapshot_read(unloaded, &first) == BALLERCADE_UNLOADED);
+    ballercade_destroy(unloaded);
+    ballercade_destroy(a);
+    ballercade_destroy(b);
+    return true;
+}
+
 /* One guest program per vector: select the transform, set the screen bytes,
    write them through the Magic window, then copy port 0x08 to 0x4100. */
 struct magic_vector {
     const char *name;
     uint8_t control;
     uint8_t colors;
-    uint8_t before[3];
-    uint8_t written[3];
+    uint8_t before[8];
+    uint8_t written[8];
     size_t count;
-    uint8_t stored[3];
+    uint8_t stored[8];
     uint8_t flags;
 };
 
@@ -448,19 +535,22 @@ static const struct magic_vector magic_vectors[] = {
     {"shift3", 0x03, 0x00, {0x00, 0x00}, {0x1b, 0x00}, 2, {0x00, 0x6c}, 0x00},
     {"shift2_run", 0x02, 0x00, {0x00, 0x00, 0x00}, {0x1b, 0xe4, 0x00}, 3,
      {0x01, 0xbe, 0x40}, 0x00},
-    /* Not reference bytes: the pinned reference buffers a rotate write and
-       stores nothing. Ballercade stores the unshifted byte until MAGIC-04.
-       This asserts that rotate takes priority over shift. */
-    {"rotate_bit_no_shift", 0x05, 0x00, {0x00, 0x00}, {0x1b, 0x00}, 2,
-     {0x1b, 0x00}, 0x00},
+    /* The upper-left pixel becomes the upper-right pixel. Bit 0 is set to
+       check that rotate takes priority over shift. */
+    {"rotate_clockwise", 0x05, 0x00, {0xa5, 0x5a, 0x3c, 0xc3}, {0xc0}, 8,
+     {0xa5, 0x5a, 0x3c, 0xc3, 0x03, 0, 0, 0}, 0x00},
+    /* Flop moves the rotated pixel back to the left, where XOR clears the
+       prefill. The following blank output rows leave the accumulated bit. */
+    {"rotate_flop_xor", 0x65, 0x00, {0, 0, 0, 0, 0xc0}, {0xc0}, 8,
+     {0}, 0x01},
+    /* With colors 0 and 1, the high nibble a contributes the leftmost and
+       third pixels of row zero. After rotation they are at the right edge. */
+    {"rotate_expand", 0x0d, 0x04, {0}, {0xa0}, 8,
+     {0, 0, 0, 0, 0x01, 0, 0x01, 0}, 0x00},
     {"flop", 0x40, 0x00, {0x00, 0x00}, {0x1b, 0x40}, 2, {0xe4, 0x01}, 0x00},
     {"shift1_flop", 0x41, 0x00, {0x00, 0x00}, {0x1b, 0x00}, 2, {0x90, 0x03}, 0x00},
     {"shift2_flop", 0x42, 0x00, {0x00, 0x00}, {0x1b, 0x00}, 2, {0x40, 0x0e}, 0x00},
     {"shift3_flop", 0x43, 0x00, {0x00, 0x00}, {0x1b, 0x00}, 2, {0x00, 0x39}, 0x00},
-    /* Not reference bytes: see rotate_bit_no_shift. This asserts that flop
-       still applies with the rotate bit set. */
-    {"rotate_bit_flop", 0x45, 0x00, {0x00, 0x00}, {0x1b, 0x00}, 2, {0xe4, 0x00}, 0x00},
-    {"rotate_bit_expand", 0x0d, 0x09, {0x00, 0x00}, {0xa3, 0xa3}, 2, {0x99, 0x5a}, 0x00},
     {"expand_shift1", 0x09, 0x09, {0x00, 0x00}, {0xa3, 0xa3}, 2, {0x26, 0x56}, 0x00},
     {"expand_flop", 0x48, 0x09, {0x00, 0x00}, {0xa3, 0xa3}, 2, {0x66, 0xa5}, 0x00},
     {"expand_shift1_flop", 0x49, 0x09, {0x00, 0x00}, {0xa3, 0xa3}, 2,
@@ -1957,6 +2047,7 @@ int main(int argc, char **argv) {
     else if (strcmp(case_name, "magic_expand") == 0) ok = test_magic_expand(&f);
     else if (strcmp(case_name, "magic_transform") == 0) ok = test_magic_transform(&f);
     else if (strcmp(case_name, "intercept") == 0) ok = test_intercept(&f);
+    else if (strcmp(case_name, "port08_dump") == 0) ok = test_port08_dump(&f);
     else if (strcmp(case_name, "ports") == 0) ok = test_ports(&f);
     else if (strcmp(case_name, "bus") == 0) ok = test_bus(&f);
     else if (strcmp(case_name, "block_io") == 0) ok = test_block_io(&f);

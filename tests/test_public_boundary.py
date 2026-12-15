@@ -6,6 +6,7 @@ Run: python3 tests/test_public_boundary.py (needs git, sh and a C compiler).
 """
 
 import hashlib
+import importlib.util
 import json
 import os
 import subprocess
@@ -18,6 +19,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 GUARD = ROOT / "tools/check-public-tree.sh"
 VERIFIER = ROOT / "tools/verify-deck-candidate.py"
+CLAIM = ROOT / "tools/reference/check-claim.py"
+README = ROOT / "docs/reference-evidence/README.md"
+SCOPE = (
+    "Reference-verified only: screen RAM, palette and port 0x08 value equal the "
+    "pinned reference at the compared points of the named generated program."
+)
+EXCLUSIONS = "audio,retail-interrupt-timing,hardware"
 BOOT = "smoke/system/ballercade-boot.bin"
 CART = "smoke/ballercade-cart.bin"
 CORE = "core/ballercade_libretro.so"
@@ -33,7 +41,7 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-class PublicTreeGuard(unittest.TestCase):
+class GitCase(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -67,6 +75,9 @@ class PublicTreeGuard(unittest.TestCase):
         path.write_text("synthetic\n")
         self.git("add", "-f", relative, repo=repo)
 
+
+
+class PublicTreeGuard(GitCase):
     def accepts(self, *arguments: str, repo: Path | None = None) -> bool:
         result = subprocess.run(
             ["sh", str(GUARD), *arguments], cwd=repo or self.repo,
@@ -133,6 +144,355 @@ class PublicTreeGuard(unittest.TestCase):
         self.git("commit", "-q", "-m", "second")
         self.git("clone", "-q", "--depth", "1", self.repo.as_uri(), "shallow", repo=self.scratch)
         self.assertFalse(self.accepts("--history", "HEAD", repo=self.scratch / "shallow"))
+
+    def evidence(self, name: str, text: str, repo: Path | None = None) -> None:
+        path = (repo or self.repo) / "docs/reference-evidence" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        self.git("add", "-f", f"docs/reference-evidence/{name}", repo=repo)
+
+    def test_clean_record_and_documenting_readme_are_accepted(self) -> None:
+        self.evidence("README.md", "Record names look like /x/example.bin (1999) and ~/y\n")
+        self.evidence("generated-example-abababa.claim", "\n".join(record_lines()) + "\n")
+        self.assertTrue(self.accepts("--index"))
+        self.git("commit", "-q", "-m", "evidence")
+        self.assertTrue(self.accepts("--history", "HEAD"))
+
+    def test_records_with_paths_or_retail_names_are_refused(self) -> None:
+        leaks = {
+            "absolute": "program=/Users/example/title",
+            "tilde": "program=~/example",
+            "drive": "program=C:\\example\\title",
+            "parent": "program=../example",
+            "bin": "program=example.bin",
+            "zip-year": "program=example-title.zip (1983)",
+            "region": "program=example-title (USA)",
+            "local": "note=.local",
+        }
+        for label, line in leaks.items():
+            with self.subTest(label):
+                repo = self.new_repo(f"leak-{label}")
+                self.evidence("generated-example-abababa.claim", line + "\n", repo)
+                self.assertFalse(self.accepts("--index", repo=repo))
+                self.git("commit", "-q", "-m", "leak", repo=repo)
+                self.assertFalse(self.accepts("--history", "HEAD", repo=repo))
+
+    def test_history_scan_sees_added_lines_that_begin_with_plus_signs(self) -> None:
+        # A line "++x" is diffed as "+++x"; it must not be mistaken for a file header.
+        self.evidence("generated-example-abababa.claim", "++example.bin\n")
+        self.git("commit", "-q", "-m", "leak")
+        self.evidence("generated-example-abababa.claim", "format=ballercade-claim-1\n")
+        self.git("commit", "-q", "-m", "clean")
+        self.assertTrue(self.accepts("--index"))
+        self.assertFalse(self.accepts("--history", "HEAD"))
+
+    def drop_blob(self, relative: str) -> None:
+        blob = self.git("rev-parse", f"HEAD:{relative}")
+        loose = self.repo / ".git/objects" / blob[:2] / blob[2:]
+        loose.chmod(0o600)
+        loose.unlink()
+
+    def test_unreadable_history_object_is_not_a_clean_scan(self) -> None:
+        self.evidence("generated-example-abababa.claim", "program=example.bin\n")
+        self.git("commit", "-q", "-m", "leak")
+        self.drop_blob("docs/reference-evidence/generated-example-abababa.claim")
+        self.assertFalse(self.accepts("--history", "HEAD"))
+
+    def test_unreadable_index_object_is_not_a_clean_scan(self) -> None:
+        self.evidence("generated-example-abababa.claim", "program=example.bin\n")
+        self.git("commit", "-q", "-m", "leak")
+        self.drop_blob("docs/reference-evidence/generated-example-abababa.claim")
+        self.assertFalse(self.accepts("--index"))
+
+    def test_record_names_outside_the_generated_allow_list_are_refused(self) -> None:
+        for number, name in enumerate(("wizard-of-wor-abababa.claim", "gorf-abababa.claim",
+                                       "generated-abababa.claim", "Generated-x-abababa.claim",
+                                       "generated-x-abababab.claim")):
+            with self.subTest(name):
+                repo = self.new_repo(f"name-{number}")
+                self.evidence(name, "format=ballercade-claim-1\n", repo)
+                self.assertFalse(self.accepts("--index", repo=repo))
+                self.git("commit", "-q", "-m", "name", repo=repo)
+                self.assertFalse(self.accepts("--history", "HEAD", repo=repo))
+
+    def test_generated_and_shared_cart_record_names_are_accepted(self) -> None:
+        for number, name in enumerate(("generated-x-abababa.claim", "graphics-cart-abababa.claim")):
+            repo = self.new_repo(f"allowed-{number}")
+            self.evidence(name, "format=ballercade-claim-1\n", repo)
+            self.assertTrue(self.accepts("--index", repo=repo), name)
+
+    def test_unlisted_extensions_and_spaced_region_tags_are_refused(self) -> None:
+        for label, line in {
+            "a26": "note=example.a26", "exe": "note=example.exe",
+            "proto": "note=example-title (Proto)", "rev": "note=example-title (Rev A)",
+            "multi": "note=example-title (Set 1, Alt)",
+        }.items():
+            with self.subTest(label):
+                repo = self.new_repo(f"tag-{label}")
+                self.evidence("generated-example-abababa.claim", line + "\n", repo)
+                self.assertFalse(self.accepts("--index", repo=repo))
+                self.git("commit", "-q", "-m", "leak", repo=repo)
+                self.assertFalse(self.accepts("--history", "HEAD", repo=repo))
+
+    def test_stray_file_in_the_evidence_directory_is_refused(self) -> None:
+        self.evidence("notes.txt", "clean words\n")
+        self.assertFalse(self.accepts("--index"))
+        self.git("commit", "-q", "-m", "stray")
+        self.assertFalse(self.accepts("--history", "HEAD"))
+
+    def test_retail_style_record_name_is_refused(self) -> None:
+        self.evidence("example-title (1983).bin.claim", "format=ballercade-claim-1\n")
+        self.assertFalse(self.accepts("--index"))
+        self.git("commit", "-q", "-m", "name")
+        self.assertFalse(self.accepts("--history", "HEAD"))
+
+    def test_deleted_record_is_still_refused_in_history(self) -> None:
+        self.evidence("generated-example-abababa.claim", "program=example.bin\n")
+        self.git("commit", "-q", "-m", "leak")
+        self.git("rm", "-q", "docs/reference-evidence/generated-example-abababa.claim")
+        self.git("commit", "-q", "-m", "remove")
+        self.assertTrue(self.accepts("--index"))
+        self.assertFalse(self.accepts("--history", "HEAD"))
+
+    def test_path_outside_the_evidence_directory_is_accepted(self) -> None:
+        path = self.repo / "docs/other.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("see /Users/example/file.bin (1999)\n")
+        self.git("add", "docs/other.md")
+        self.git("commit", "-q", "-m", "other")
+        self.assertTrue(self.accepts("--index"))
+        self.assertTrue(self.accepts("--history", "HEAD"))
+
+
+def record_lines(sha: str = "ab" * 20, program: str = "generated-example") -> list[str]:
+    return [
+        "format=ballercade-claim-1",
+        f"source_sha={sha}",
+        "source_state=clean",
+        "candidate_kind=native-build",
+        "candidate_sha256=" + "cd" * 32,
+        "reference_name=example-reference",
+        "reference_commit=" + "ef" * 20,
+        f"program={program}",
+        "program_sha256=" + "12" * 32,
+        "frames=60",
+        "alignment=frame",
+        "result=equal",
+        "scope=" + SCOPE,
+        "exclusions=" + EXCLUSIONS,
+    ]
+
+
+class ClaimRunner(GitCase):
+    def claim(self, text: str, name: str | None = None, repo: Path | None = None) -> subprocess.CompletedProcess:
+        lines = text.split("\n")
+        values = dict(line.split("=", 1) for line in lines if "=" in line)
+        name = name or f"{values.get('program', 'x')}-{values.get('source_sha', '0000000')[:7]}.claim"
+        directory = Path(tempfile.mkdtemp(dir=self.scratch))
+        path = directory / name
+        path.write_bytes(text.encode("utf-8"))
+        command = [sys.executable, "-I", str(CLAIM)]
+        if repo is not None:
+            command += ["--repo", str(repo)]
+        return subprocess.run(command + [str(path)], capture_output=True, text=True, env=self.environment)
+
+    def assert_claim_refused(self, result: subprocess.CompletedProcess, fragment: str) -> None:
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(fragment, result.stderr)
+
+
+class ClaimRecordFormat(ClaimRunner):
+    def refused(self, lines: list[str], fragment: str, name: str | None = None, tail: str = "\n") -> None:
+        self.assert_claim_refused(self.claim("\n".join(lines) + tail, name), fragment)
+
+    def test_valid_record_is_accepted_for_format_only(self) -> None:
+        result = self.claim("\n".join(record_lines()) + "\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("format only", result.stdout)
+
+    def test_marker_alignment_is_accepted(self) -> None:
+        lines = record_lines()
+        lines[10] = "alignment=marker:0x1a2b"
+        self.assertEqual(self.claim("\n".join(lines) + "\n").returncode, 0)
+
+    def test_no_argument_is_a_usage_error(self) -> None:
+        result = subprocess.run([sys.executable, "-I", str(CLAIM)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+
+    def test_scope_with_one_word_changed(self) -> None:
+        lines = record_lines()
+        lines[12] = lines[12].replace("equal", "close")
+        self.refused(lines, "scope")
+
+    def test_hardware_wording(self) -> None:
+        lines = record_lines()
+        lines[12] = "scope=Hardware-Verified: all equal"
+        self.refused(lines, "hardware-verified")
+        lines = record_lines()
+        lines[4] = "candidate_sha256=" + "cd" * 32
+        lines[5] = "reference_name=hardware verified"
+        self.refused(lines, "hardware-verified")
+
+    def test_program_outside_the_generated_allow_list(self) -> None:
+        for program in ("wizard-of-wor", "gorf", "generated", "generated-", "Generated-x"):
+            with self.subTest(program):
+                lines = record_lines(program=program)
+                self.refused(lines, "program", name=f"{program}-abababa.claim")
+
+    def test_generated_and_shared_cart_programs_are_accepted(self) -> None:
+        for program in ("generated-x", "generated-graphics_cart-2", "graphics-cart"):
+            with self.subTest(program):
+                result = self.claim("\n".join(record_lines(program=program)) + "\n")
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_exclusions_missing_audio(self) -> None:
+        lines = record_lines()
+        lines[13] = "exclusions=retail-interrupt-timing,hardware"
+        self.refused(lines, "exclusions")
+
+    def test_exclusions_reordered(self) -> None:
+        lines = record_lines()
+        lines[13] = "exclusions=hardware,audio,retail-interrupt-timing"
+        self.refused(lines, "exclusions")
+
+    def test_result_difference(self) -> None:
+        lines = record_lines()
+        lines[11] = "result=difference"
+        self.refused(lines, "result")
+
+    def test_dirty_source_state(self) -> None:
+        lines = record_lines()
+        lines[2] = "source_state=dirty"
+        self.refused(lines, "source_state")
+
+    def test_short_source_sha(self) -> None:
+        self.refused(record_lines("ab" * 19 + "a"), "source_sha")
+
+    def test_uppercase_source_sha(self) -> None:
+        self.refused(record_lines("AB" * 20), "source_sha")
+
+    def test_missing_key(self) -> None:
+        lines = record_lines()
+        del lines[3]
+        self.refused(lines, "candidate_kind")
+
+    def test_extra_key(self) -> None:
+        self.refused([*record_lines(), "note=extra"], "note")
+
+    def test_swapped_keys(self) -> None:
+        lines = record_lines()
+        lines[3], lines[4] = lines[4], lines[3]
+        self.refused(lines, "candidate_kind")
+
+    def test_trailing_blank_line(self) -> None:
+        self.refused(record_lines(), "blank", tail="\n\n")
+
+    def test_carriage_return(self) -> None:
+        self.refused(record_lines(), "carriage return", tail="\r\n")
+
+    def test_file_name_prefix_must_match_program(self) -> None:
+        self.refused(record_lines(), "file name", name="other-program-abababa.claim")
+
+    def test_file_name_source_prefix_must_match(self) -> None:
+        self.refused(record_lines(), "file name", name="generated-example-1234567.claim")
+
+    def test_non_ascii(self) -> None:
+        lines = record_lines()
+        lines[5] = "reference_name=caf\u00e9"
+        self.refused(lines, "ASCII")
+
+    def test_readme_states_the_validator_constants(self) -> None:
+        sys.dont_write_bytecode = True
+        spec = importlib.util.spec_from_file_location("check_claim", CLAIM)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        lines = README.read_text().split("\n")
+        for key, literal, constant in (
+            ("scope=", SCOPE, module.SCOPE), ("exclusions=", EXCLUSIONS, module.EXCLUSIONS),
+        ):
+            with self.subTest(key):
+                found = [line for line in lines if line.startswith(key)]
+                self.assertEqual(len(found), 1)
+                self.assertEqual(found[0][len(key):], literal)
+                self.assertEqual(constant, literal)
+
+
+class ClaimRecordCurrency(ClaimRunner):
+    def machine_repo(self) -> tuple[Path, str]:
+        repo = self.repo
+        for relative in ("src/machine/machine.c", "include/ballercade.h"):
+            self.add(relative, repo)
+        self.git("commit", "-q", "-m", "machine")
+        return repo, self.git("rev-parse", "HEAD")
+
+    def record(self, sha: str) -> str:
+        return "\n".join(record_lines(sha)) + "\n"
+
+    def commit_file(self, relative: str, text: str) -> None:
+        path = self.repo / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        self.git("add", "-f", relative)
+        self.git("commit", "-q", "-m", f"change {relative}")
+
+    def test_accepted_at_head(self) -> None:
+        repo, sha = self.machine_repo()
+        result = self.claim(self.record(sha), repo=repo)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(sha[:7], result.stdout)
+
+    def test_accepted_after_a_document_change(self) -> None:
+        repo, sha = self.machine_repo()
+        self.commit_file("docs/note.md", "document\n")
+        self.assertEqual(self.claim(self.record(sha), repo=repo).returncode, 0)
+
+    def test_refused_after_a_machine_change(self) -> None:
+        repo, sha = self.machine_repo()
+        self.commit_file("src/machine/machine.c", "changed\n")
+        self.assert_claim_refused(self.claim(self.record(sha), repo=repo), "stale")
+
+    def test_refused_after_a_new_include_file(self) -> None:
+        repo, sha = self.machine_repo()
+        self.commit_file("include/extra.h", "extra\n")
+        self.assert_claim_refused(self.claim(self.record(sha), repo=repo), "stale")
+
+    def test_refused_for_an_uncommitted_edit(self) -> None:
+        repo, sha = self.machine_repo()
+        (repo / "src/machine/machine.c").write_text("edited\n")
+        self.assert_claim_refused(self.claim(self.record(sha), repo=repo), "stale")
+
+    def test_refused_for_a_staged_edit(self) -> None:
+        repo, sha = self.machine_repo()
+        (repo / "src/machine/machine.c").write_text("edited\n")
+        self.git("add", "src/machine/machine.c")
+        self.assert_claim_refused(self.claim(self.record(sha), repo=repo), "stale")
+
+    def test_refused_for_an_untracked_file(self) -> None:
+        repo, sha = self.machine_repo()
+        (repo / "src/machine/new.c").write_text("new\n")
+        self.assert_claim_refused(self.claim(self.record(sha), repo=repo), "untracked")
+
+    def test_refused_for_an_absent_commit(self) -> None:
+        repo, _ = self.machine_repo()
+        self.assert_claim_refused(self.claim(self.record("9" * 40), repo=repo), "not a commit")
+
+    def test_refused_for_a_side_branch_commit(self) -> None:
+        repo, _ = self.machine_repo()
+        self.git("checkout", "-q", "-b", "side")
+        self.commit_file("docs/side.md", "side\n")
+        side = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "main")
+        self.commit_file("docs/main.md", "main\n")
+        self.assert_claim_refused(self.claim(self.record(side), repo=repo), "not an ancestor")
+
+    def test_accepted_again_after_a_revert(self) -> None:
+        # Content, not history, decides: the revert restores identical machine sources.
+        repo, sha = self.machine_repo()
+        original = (repo / "src/machine/machine.c").read_text()
+        self.commit_file("src/machine/machine.c", "changed\n")
+        self.assert_claim_refused(self.claim(self.record(sha), repo=repo), "stale")
+        self.commit_file("src/machine/machine.c", original)
+        self.assertEqual(self.claim(self.record(sha), repo=repo).returncode, 0)
 
 
 class CandidateVerifier(unittest.TestCase):

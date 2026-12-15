@@ -158,6 +158,7 @@ cp "$source_report" "$tmp_root/source.report"
 
 mkdir -p "$consumer_project/tests"
 cp tests/libfuturo_provider_consumer.c "$consumer_project/tests/"
+cp tests/graphics_cart.h "$consumer_project/tests/"
 cp tests/libfuturo-installed/CMakeLists.txt "$consumer_project/CMakeLists.txt"
 cp "$build_dir/ballercade-boot.bin" "$consumer_project/boot.bin"
 cp "$build_dir/ballercade-cart.bin" "$consumer_project/cart.bin"
