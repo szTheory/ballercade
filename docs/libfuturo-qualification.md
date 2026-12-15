@@ -137,7 +137,8 @@ values use the machine's neutral midpoint of 128; keypad and other port input
 are not exposed through this profile.
 
 Each successful positive call completes exactly one raster frame. The first
-frame takes 29,803 Z80 T-states and later frame intervals take 29,802. Since the
+frame takes 29,803 Z80 T-states and later frame intervals alternate between
+29,802 and 29,803. Since the
 SDK has no generic Z80 tick unit and those frame intervals differ, the profile
 reports completed frames as work and leaves generic core-tick fields invalid.
 The video extent is `(height - 1) * stride + 480`; only 480 pixel bytes per row

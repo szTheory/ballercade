@@ -101,7 +101,7 @@ The local reference profile proposes:
 
 For a positive call the reference advances the native machine only through its
 next completed raster frame. The first frame uses 29,803 Z80 T-states; later
-frame intervals are 29,802. This phase-dependent count is why the projection
+frame intervals alternate between 29,802 and 29,803. This phase-dependent count is why the projection
 reports completed frames and leaves generic core ticks invalid. The test
 compares the projected RGB24 image and all produced S16 bytes to a separate
 native instance driven with the same generated pair and Right/Trigger input.
@@ -119,8 +119,8 @@ separate native instance.
 ## Contract gaps and upstream proposals
 
 Each proposal below is tied to the named CTest case. The first source build
-does not provide any Ballercade profile; Phase 2 still needs a direct provider
-and a clean installed-consumer route.
+does not provide any Ballercade profile. The direct provider and installed-consumer
+route that followed are in the [qualification record](libfuturo-qualification.md).
 
 | Gap and evidence | Proposed upstream contract |
 | --- | --- |
