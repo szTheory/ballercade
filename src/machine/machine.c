@@ -18,6 +18,11 @@ enum {
     SAMPLE_RATE_NUMERATOR = 384000
 };
 
+/* One bounded advance yields far fewer samples than the smallest SIZE_MAX. */
+_Static_assert((UINT64_C(1) * BALLERCADE_MAX_ADVANCE_TSTATES * SAMPLE_RATE_NUMERATOR) /
+               BALLERCADE_CPU_CLOCK_NUMERATOR < UINT16_MAX,
+               "sample count must fit size_t");
+
 struct ballercade_machine {
     ballercade_deallocate_fn deallocate;
     void *allocator_context;
@@ -460,12 +465,7 @@ ballercade_advance_result ballercade_advance(ballercade_machine *machine,
         return result;
     }
     uint64_t sample_numerator = machine->sample_phase + actual * SAMPLE_RATE_NUMERATOR;
-    uint64_t samples_u64 = sample_numerator / cpu_clock_hz;
-    if (samples_u64 > SIZE_MAX) {
-        result.status = BALLERCADE_COUNTER_OVERFLOW;
-        return result;
-    }
-    size_t samples = (size_t)samples_u64;
+    size_t samples = (size_t)(sample_numerator / cpu_clock_hz);
     if (completes_frame && (request->rgb24 == NULL ||
                             request->rgb24_capacity < BALLERCADE_VIDEO_BYTES)) {
         result.status = BALLERCADE_INSUFFICIENT_CAPACITY;
