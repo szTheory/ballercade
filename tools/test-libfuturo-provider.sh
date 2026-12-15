@@ -115,6 +115,8 @@ grep -Fx 'configuration=ballercade-home-default' "$source_report" >/dev/null ||
     fail "the source report is missing the effective configuration"
 grep -Fx 'api_revision=1' "$source_report" >/dev/null ||
     fail "the source report is missing API revision 1"
+report_api=$(sed -n 's/^api_revision=//p' "$source_report")
+report_behavior=$(sed -n 's/^behavior_revision=//p' "$source_report")
 grep -Fx 'behavior_revision=2' "$source_report" >/dev/null ||
     fail "the source report is missing behavior revision 2"
 grep '^canonical_trace_bytes=[1-9][0-9]*$' "$source_report" >/dev/null ||
@@ -333,7 +335,7 @@ receipt="$tmp_root/receipt.md"
     printf 'Toolchain: %s; %s %s; %s; %s; %s\n' \
         "$(uname -s)/$(uname -m)" "$compiler_id" "$compiler_version" \
         "$cmake_version" "$generator" "$configuration"
-    printf 'Profile: `ballercade-astrocade-home-v1`; configuration: `ballercade-home-default`; API/behavior: `1/2`; build ID: `%s`\n' "$build_id"
+    printf 'Profile: `ballercade-astrocade-home-v1`; configuration: `ballercade-home-default`; API/behavior: `%s/%s`; build ID: `%s`\n' "$report_api" "$report_behavior" "$build_id"
     printf 'Archive SHA-256: LibFuturo `%s`, Nesturbator `%s`\n' \
         "$libfuturo_archive_sha" "$nesturbator_archive_sha"
     printf 'Source/moved canonical report SHA-256: `%s`\n' "$trace_sha"

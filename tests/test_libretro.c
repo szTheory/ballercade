@@ -403,6 +403,8 @@ static bool check_input_frame(const retro_api *api, unsigned number_row,
         unsigned color = (expected_switches >> (6u - 2u * pixel)) & 3u;
         REQUIRE(observed_pixel(16u + pixel, 0u) == colors[color]);
     }
+    for (unsigned pixel = 0; pixel < 12u; pixel++)
+        REQUIRE(observed_pixel(20u + pixel, 0u) == colors[0]);
     return true;
 }
 
@@ -417,6 +419,9 @@ static bool test_input_mapping(const retro_api *api) {
         0xdb, 0x16, 0x32, 0x02, 0x40, /* Column 2. */
         0xdb, 0x17, 0x32, 0x03, 0x40, /* Column 3. */
         0xdb, 0x10, 0x32, 0x04, 0x40, /* Port-one controller switches. */
+        0xdb, 0x11, 0x32, 0x05, 0x40, /* The other three ports stay zero. */
+        0xdb, 0x12, 0x32, 0x06, 0x40,
+        0xdb, 0x13, 0x32, 0x07, 0x40,
         0xc3, 0x0c, 0x20              /* Poll again. */
     };
     static const unsigned digit_bits[] = {17, 22, 16, 10, 21, 15, 9, 20, 14, 8};
@@ -466,6 +471,10 @@ static bool test_input_mapping(const retro_api *api) {
     REQUIRE(check_input_frame(api, 1u << 1, 1u << 3, combined, 0u, 0u));
     REQUIRE(observer.keyboard_calls == 0u && observer.state_calls == 0u);
     api->set_controller_port_device(0u, RETRO_DEVICE_JOYPAD);
+    api->set_controller_port_device(1u, RETRO_DEVICE_NONE); /* Other ports are ignored. */
+    REQUIRE(check_input_frame(api, 1u << 1, 1u << 3, combined,
+                              (UINT32_C(1) << 22) | (UINT32_C(1) << 16) |
+                              (UINT32_C(1) << 10), 0x15));
     REQUIRE(input_descriptors != NULL);
     for (size_t i = 0; i < sizeof(controller) / sizeof(controller[0]); i++) {
         const struct retro_input_descriptor *entry = input_descriptors;
