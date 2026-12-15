@@ -433,6 +433,8 @@ struct magic_vector {
     uint8_t flags;
 };
 
+/* A byte is four pixels, left to right from bits 7-6, so 0x1b is pixels
+   0,1,2,3 and its flop 0xe4 is 3,2,1,0. */
 static const struct magic_vector magic_vectors[] = {
     {"shift0", 0x00, 0x00, {0x00, 0x00}, {0x1b, 0x00}, 2, {0x1b, 0x00}, 0x00},
     {"shift1", 0x01, 0x00, {0x00, 0x00}, {0x1b, 0x00}, 2, {0x06, 0xc0}, 0x00},
@@ -445,6 +447,28 @@ static const struct magic_vector magic_vectors[] = {
        This asserts that rotate takes priority over shift. */
     {"rotate_bit_no_shift", 0x05, 0x00, {0x00, 0x00}, {0x1b, 0x00}, 2,
      {0x1b, 0x00}, 0x00},
+    {"flop", 0x40, 0x00, {0x00, 0x00}, {0x1b, 0x40}, 2, {0xe4, 0x01}, 0x00},
+    {"shift1_flop", 0x41, 0x00, {0x00, 0x00}, {0x1b, 0x00}, 2, {0x90, 0x03}, 0x00},
+    {"shift2_flop", 0x42, 0x00, {0x00, 0x00}, {0x1b, 0x00}, 2, {0x40, 0x0e}, 0x00},
+    {"shift3_flop", 0x43, 0x00, {0x00, 0x00}, {0x1b, 0x00}, 2, {0x00, 0x39}, 0x00},
+    /* Not reference bytes: see rotate_bit_no_shift. This asserts that flop
+       still applies with the rotate bit set. */
+    {"rotate_bit_flop", 0x45, 0x00, {0x00, 0x00}, {0x1b, 0x00}, 2, {0xe4, 0x00}, 0x00},
+    {"expand_shift1", 0x09, 0x09, {0x00, 0x00}, {0xa3, 0xa3}, 2, {0x26, 0x56}, 0x00},
+    {"expand_flop", 0x48, 0x09, {0x00, 0x00}, {0xa3, 0xa3}, 2, {0x66, 0xa5}, 0x00},
+    {"expand_shift1_flop", 0x49, 0x09, {0x00, 0x00}, {0xa3, 0xa3}, 2,
+     {0x98, 0x95}, 0x00},
+    /* flop_xor would report 0x11, not 0x88, and shift1_flop_xor 0x00, not
+       0x89, if collisions used the byte before flop. */
+    {"flop_xor", 0x60, 0x00, {0xc3}, {0x40}, 1, {0xc2}, 0x88},
+    {"shift1_xor_off_pixel", 0x21, 0x00, {0xc0}, {0x40}, 1, {0xd0}, 0x00},
+    {"shift1_flop_xor", 0x61, 0x00, {0xc0, 0x03}, {0x1b, 0x00}, 2, {0x50, 0x00}, 0x89},
+    {"shift2_flop_xor", 0x62, 0x00, {0x40, 0x00}, {0x1b, 0x00}, 2, {0x00, 0x0e}, 0x01},
+    {"shift3_flop_xor", 0x63, 0x00, {0x55, 0x0c}, {0x1b, 0x00}, 2, {0x55, 0x35}, 0x44},
+    {"shift1_flop_or_wins", 0x71, 0x00, {0xc0, 0x03}, {0x1b, 0x00}, 2,
+     {0xd0, 0x03}, 0x89},
+    {"expand_shift1_flop_xor", 0x69, 0x09, {0x0f, 0x30}, {0xa3, 0xa3}, 2,
+     {0x97, 0xa5}, 0x26},
 };
 
 static bool check_magic_vector(const fixture *f, const struct magic_vector *v) {
@@ -479,6 +503,43 @@ static bool check_magic_vector(const fixture *f, const struct magic_vector *v) {
             ok = false;
         }
     }
+    ballercade_destroy(machine);
+    return ok;
+}
+
+/* Every source byte 0x00..0xff in order, checked against a pixel-by-pixel
+   statement of shift and flop. */
+static bool check_magic_property(const fixture *f, uint8_t control) {
+    const uint8_t program[] = {
+        0x3e, control, 0xd3, 0x0c,
+        0x21, 0x00, 0x00,             /* LD HL, Magic window */
+        0xaf,                         /* XOR A */
+        0x77, 0x23, 0x3c, 0x20, 0xfb, /* Write, advance, until A wraps. */
+        0x76
+    };
+    uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+    memcpy(cart, program, sizeof(program));
+    fixture test = {f->boot, cart};
+    ballercade_machine *machine = new_loaded_machine(&test);
+    uint8_t video[FRAME_BYTES];
+    bool ok = machine != NULL && run_frame(machine, video);
+    unsigned k = control & 3u;
+    bool flop = (control & 0x40u) != 0u;
+    for (unsigned i = 0; ok && i < 256u; i++) {
+        unsigned shifted[4];
+        for (unsigned q = 0; q < 4u; q++) {
+            unsigned source = q < k ? (i == 0u ? 0u : i - 1u) : i;
+            unsigned from = q < k ? 4u - k + q : q - k;
+            shifted[q] = (source >> (6u - 2u * from)) & 3u;
+        }
+        unsigned expected = 0;
+        for (unsigned pixel = 0; pixel < 4u; pixel++)
+            expected = expected * 4u + shifted[flop ? 3u - pixel : pixel];
+        uint8_t actual = 0;
+        ok = ballercade_inspect(machine, (uint16_t)(0x4000u + i), &actual) == BALLERCADE_OK &&
+             actual == expected;
+    }
+    if (!ok) fprintf(stderr, "MAGIC_TRANSFORM_ORACLE property_%02x:\n", control);
     ballercade_destroy(machine);
     return ok;
 }
@@ -564,6 +625,9 @@ static bool test_magic_transform(const fixture *f) {
     bool ok = true;
     for (size_t i = 0; i < sizeof(magic_vectors) / sizeof(magic_vectors[0]); i++)
         ok = check_magic_vector(f, &magic_vectors[i]) && ok;
+    static const uint8_t controls[] = {0x01, 0x02, 0x03, 0x40, 0x41, 0x42, 0x43};
+    for (size_t i = 0; i < sizeof(controls); i++)
+        ok = check_magic_property(f, controls[i]) && ok;
 
     uint8_t cart[BALLERCADE_CART_BYTES] = {0};
     build_carry_cart(cart);
