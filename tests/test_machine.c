@@ -1328,10 +1328,114 @@ static bool check_saturated_irq_trace(const fixture *f) {
     return true;
 }
 
+/* Several acknowledges in one frame all stay in a full trace. Each takes the
+   latest Magic record, so the earliest ones remain. Once no other record can be
+   given up, a later acknowledge is dropped. */
+static bool check_repeated_irq_trace(const fixture *f) {
+    static const uint8_t program[] = {
+        0x31, 0xf0, 0x4f,             /* LD SP, 0x4ff0 */
+        0x3e, 0x21, 0xed, 0x47,       /* LD I, 0x21 */
+        0xed, 0x5e,                   /* IM 2 */
+        0x3e, 0x00, 0xd3, 0x0d,       /* Vector at 0x2100. */
+        0x3e, 0x28, 0xd3, 0x0f,       /* Home line 40. */
+        0x3e, 0x08, 0xd3, 0x0e,       /* Enable scanline IRQ. */
+        0x06, 0x28,                   /* LD B, the current line. */
+        0x21, 0x00, 0x00,             /* LD HL, the Magic window. */
+        0xfb,                         /* EI */
+        0x77, 0x18, 0xfd,             /* Store, loop. */
+    };
+    /* Move the line down by 80: 40, 120, 200, then 24, which has passed. */
+    static const uint8_t handler[] = {
+        0x78, 0xc6, 0x50, 0x47,       /* B += 80 */
+        0xd3, 0x0f,                   /* Request the new line. */
+        0xfb, 0xed, 0x4d              /* EI, RETI */
+    };
+    static const unsigned lines[] = {40u, 120u, 200u};
+    enum { STORE_OFFSET = 27, LINE_COUNT = 3, WITNESSES = 64 };
+    uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+    memcpy(cart, program, sizeof(program));
+    cart[0x100] = 0x80;
+    cart[0x101] = 0x21;
+    memcpy(cart + 0x180, handler, sizeof(handler));
+    fixture test = {f->boot, cart};
+
+    uint8_t video[FRAME_BYTES];
+    int16_t audio[800];
+    ballercade_input input = make_input(0);
+    ballercade_advance_request request;
+
+    /* An untruncated run names the Magic writes that a full trace must keep. */
+    ballercade_machine *machine = new_loaded_machine(&test);
+    ballercade_trace_event *full = calloc(RESET_TRACE_CAPACITY, sizeof(*full));
+    REQUIRE(machine != NULL && full != NULL);
+    request_buffers(&request, &input, video, sizeof(video), audio, 800,
+                    full, RESET_TRACE_CAPACITY, BALLERCADE_MAX_ADVANCE_TSTATES);
+    ballercade_advance_result result = ballercade_advance(machine, &request);
+    REQUIRE(result.status == BALLERCADE_OK && !result.trace_truncated);
+    uint64_t magic_times[WITNESSES];
+    size_t magic_count = 0;
+    size_t ack_count = 0;
+    for (size_t i = 0; i < result.trace_written; i++) {
+        if (full[i].kind == BALLERCADE_TRACE_MAGIC_WRITE && magic_count < WITNESSES)
+            magic_times[magic_count++] = full[i].guest_tstates;
+        if (full[i].kind == BALLERCADE_TRACE_INTERRUPT_ACK) ack_count++;
+    }
+    REQUIRE(magic_count == WITNESSES && ack_count == LINE_COUNT);
+    free(full);
+    ballercade_destroy(machine);
+
+    static const struct {
+        size_t capacity;
+        size_t acks;
+    } cases[] = {{1u, 1u}, {2u, 2u}, {64u, 3u}};
+    for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        /* Exactly the capacity, so a write past it is seen under ASan. */
+        ballercade_trace_event *trace = calloc(cases[c].capacity, sizeof(*trace));
+        machine = new_loaded_machine(&test);
+        REQUIRE(machine != NULL && trace != NULL);
+        request_buffers(&request, &input, video, sizeof(video), audio, 800,
+                        trace, cases[c].capacity, BALLERCADE_MAX_ADVANCE_TSTATES);
+        result = ballercade_advance(machine, &request);
+        REQUIRE(result.status == BALLERCADE_OK && result.trace_truncated);
+        REQUIRE(result.trace_written == cases[c].capacity);
+        size_t magic = cases[c].capacity - cases[c].acks;
+        for (size_t i = 0; i < magic; i++) {
+            REQUIRE(trace[i].kind == BALLERCADE_TRACE_MAGIC_WRITE);
+            REQUIRE(trace[i].guest_tstates == magic_times[i]);
+        }
+        for (size_t i = 0; i < cases[c].acks; i++) {
+            REQUIRE(trace[magic + i].kind == BALLERCADE_TRACE_INTERRUPT_ACK);
+            REQUIRE(arrives_on_line(trace[magic + i].guest_tstates, lines[i]));
+        }
+        free(trace);
+        ballercade_destroy(machine);
+    }
+
+    /* Without Magic writes the acknowledges displace ordinary bus records. */
+    cart[STORE_OFFSET] = 0x00; /* NOP */
+    ballercade_trace_event trace[8];
+    machine = new_loaded_machine(&test);
+    REQUIRE(machine != NULL);
+    request_buffers(&request, &input, video, sizeof(video), audio, 800,
+                    trace, 8u, BALLERCADE_MAX_ADVANCE_TSTATES);
+    result = ballercade_advance(machine, &request);
+    REQUIRE(result.status == BALLERCADE_OK && result.trace_truncated);
+    REQUIRE(result.trace_written == 8u);
+    REQUIRE(trace[0].kind == BALLERCADE_TRACE_FETCH && trace[0].address == 0x0000u);
+    for (size_t i = 0; i < LINE_COUNT; i++) {
+        REQUIRE(trace[4u + i].kind == BALLERCADE_TRACE_INTERRUPT_ACK);
+        REQUIRE(arrives_on_line(trace[4u + i].guest_tstates, lines[i]));
+    }
+    REQUIRE(trace[7].kind == BALLERCADE_TRACE_FRAME);
+    ballercade_destroy(machine);
+    return true;
+}
+
 /* A trace shows when a request was taken and which vector byte it supplied. */
 static bool test_irq_trace(const fixture *f) {
     REQUIRE(test_irq_lines(f));
     REQUIRE(check_saturated_irq_trace(f));
+    REQUIRE(check_repeated_irq_trace(f));
     ballercade_machine *machine = new_irq_gate_machine(f, 0x08, 40, -1, 0);
     REQUIRE(machine != NULL);
     ballercade_trace_event *trace = calloc(TEST_TRACE_CAPACITY, sizeof(*trace));
