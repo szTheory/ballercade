@@ -420,6 +420,164 @@ static bool test_intercept(const fixture *f) {
     return true;
 }
 
+/* One guest program per vector: select the transform, set the screen bytes,
+   write them through the Magic window, then copy port 0x08 to 0x4100. */
+struct magic_vector {
+    const char *name;
+    uint8_t control;
+    uint8_t colors;
+    uint8_t before[3];
+    uint8_t written[3];
+    size_t count;
+    uint8_t stored[3];
+    uint8_t flags;
+};
+
+static const struct magic_vector magic_vectors[] = {
+    {"shift0", 0x00, 0x00, {0x00, 0x00}, {0x1b, 0x00}, 2, {0x1b, 0x00}, 0x00},
+    {"shift1", 0x01, 0x00, {0x00, 0x00}, {0x1b, 0x00}, 2, {0x06, 0xc0}, 0x00},
+    {"shift2", 0x02, 0x00, {0x00, 0x00}, {0x1b, 0x00}, 2, {0x01, 0xb0}, 0x00},
+    {"shift3", 0x03, 0x00, {0x00, 0x00}, {0x1b, 0x00}, 2, {0x00, 0x6c}, 0x00},
+    {"shift2_run", 0x02, 0x00, {0x00, 0x00, 0x00}, {0x1b, 0xe4, 0x00}, 3,
+     {0x01, 0xbe, 0x40}, 0x00},
+    /* Not reference bytes: the pinned reference buffers a rotate write and
+       stores nothing. Ballercade stores the unshifted byte until MAGIC-04.
+       This asserts that rotate takes priority over shift. */
+    {"rotate_bit_no_shift", 0x05, 0x00, {0x00, 0x00}, {0x1b, 0x00}, 2,
+     {0x1b, 0x00}, 0x00},
+};
+
+static bool check_magic_vector(const fixture *f, const struct magic_vector *v) {
+    uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+    size_t at = 0;
+    cart[at++] = 0x3e; cart[at++] = v->control; cart[at++] = 0xd3; cart[at++] = 0x0c;
+    cart[at++] = 0x3e; cart[at++] = v->colors; cart[at++] = 0xd3; cart[at++] = 0x19;
+    for (size_t i = 0; i < v->count; i++) {
+        cart[at++] = 0x3e; cart[at++] = v->before[i];
+        cart[at++] = 0x32; cart[at++] = (uint8_t)i; cart[at++] = 0x40;
+    }
+    for (size_t i = 0; i < v->count; i++) {
+        cart[at++] = 0x3e; cart[at++] = v->written[i];
+        cart[at++] = 0x32; cart[at++] = (uint8_t)i; cart[at++] = 0x00;
+    }
+    cart[at++] = 0xdb; cart[at++] = 0x08;
+    cart[at++] = 0x32; cart[at++] = 0x00; cart[at++] = 0x41;
+    cart[at] = 0x76;
+    fixture test = {f->boot, cart};
+    ballercade_machine *machine = new_loaded_machine(&test);
+    uint8_t video[FRAME_BYTES];
+    bool ok = machine != NULL && run_frame(machine, video);
+    if (!ok) fprintf(stderr, "MAGIC_TRANSFORM_ORACLE %s: did not run\n", v->name);
+    for (size_t i = 0; ok && i <= v->count; i++) {
+        uint16_t address = (uint16_t)(i < v->count ? 0x4000u + i : 0x4100u);
+        uint8_t expected = i < v->count ? v->stored[i] : v->flags;
+        uint8_t actual = 0;
+        if (ballercade_inspect(machine, address, &actual) != BALLERCADE_OK ||
+            actual != expected) {
+            fprintf(stderr, "MAGIC_TRANSFORM_ORACLE %s: 0x%04x is 0x%02x, not 0x%02x\n",
+                    v->name, address, actual, expected);
+            ok = false;
+        }
+    }
+    ballercade_destroy(machine);
+    return ok;
+}
+
+/* The shift carry is the previous Magic write, wherever it went. */
+static void build_carry_cart(uint8_t *cart) {
+    static const uint8_t program[] = {
+        0x3e, 0x01, 0xd3, 0x0c,       /* Shift 1. */
+        0x3e, 0x1b, 0x32, 0x27, 0x00, /* End of row 0, */
+        0x3e, 0x00, 0x32, 0x28, 0x00, /* start of row 1. */
+        0x3e, 0x1b, 0x32, 0x01, 0x02, /* Descending addresses. */
+        0x3e, 0x00, 0x32, 0x00, 0x02,
+        0x3e, 0x1b, 0x32, 0x00, 0x03,
+        0x3e, 0x55, 0x32, 0x01, 0x43, /* A direct RAM write keeps the carry. */
+        0x3e, 0x00, 0x32, 0x02, 0x03,
+        0x3e, 0x1b, 0x32, 0x10, 0x03,
+        0x3e, 0x55, 0x32, 0x00, 0x10, /* So does a write past the window. */
+        0x3e, 0x00, 0x32, 0x11, 0x03,
+        0x3e, 0x1b, 0x32, 0x20, 0x03,
+        0xd3, 0x19, 0xd3, 0x2c,       /* So do other ports */
+        0xdb, 0x08,                   /* and an intercept read. */
+        0x3e, 0x00, 0x32, 0x21, 0x03,
+        0x3e, 0x1b, 0x32, 0x30, 0x03,
+        0x3e, 0x01, 0xd3, 0x0c,       /* The same control value clears it. */
+        0x3e, 0x00, 0x32, 0x31, 0x03,
+        0x3e, 0x1b, 0x32, 0x40, 0x03,
+        0x3e, 0x02, 0xd3, 0x0c,       /* So does a new value. */
+        0x3e, 0x00, 0x32, 0x41, 0x03,
+        0x3e, 0x0c, 0xd3, 0x19,       /* Expand zero to 0, one to 3. */
+        0x3e, 0x09, 0xd3, 0x0c,       /* Expand and shift 1. */
+        0x3e, 0x0f, 0x32, 0x00, 0x04,
+        0x3e, 0x0f, 0x32, 0x01, 0x04,
+        0x3e, 0x00, 0x32, 0x02, 0x04, /* Software flush: two zero writes, */
+        0x3e, 0x00, 0x32, 0x03, 0x04,
+        0x3e, 0xf0, 0x32, 0x04, 0x04, /* then the high nibble again. */
+        0x3e, 0x0c, 0x32, 0x00, 0x46,
+        0x3e, 0xc0, 0x32, 0x01, 0x46,
+        0x3e, 0x21, 0xd3, 0x0c,       /* Shift 1 and XOR. */
+        0x3e, 0x1b, 0x32, 0x00, 0x06,
+        0x3e, 0x00, 0x32, 0x01, 0x06, /* Collides only through the carry. */
+        0xdb, 0x08, 0x32, 0x00, 0x45,
+        0x76
+    };
+    memcpy(cart, program, sizeof(program));
+}
+
+static bool check_carry_screen(ballercade_machine *machine) {
+    static const struct {
+        const char *name;
+        uint16_t address;
+        uint8_t value;
+    } expected[] = {
+        {"carry_rows", 0x4027, 0x06}, {"carry_rows", 0x4028, 0xc0},
+        {"carry_descending", 0x4201, 0x06}, {"carry_descending", 0x4200, 0xc0},
+        {"carry_direct_write", 0x4300, 0x06}, {"carry_direct_write", 0x4301, 0x55},
+        {"carry_direct_write", 0x4302, 0xc0},
+        {"carry_past_window", 0x4310, 0x06}, {"carry_past_window", 0x4311, 0xc0},
+        {"carry_other_ports", 0x4320, 0x06}, {"carry_other_ports", 0x4321, 0xc0},
+        {"carry_same_value_control", 0x4330, 0x06},
+        {"carry_same_value_control", 0x4331, 0x00},
+        {"carry_new_control", 0x4340, 0x06}, {"carry_new_control", 0x4341, 0x00},
+        {"carry_flush_expand", 0x4400, 0x00}, {"carry_flush_expand", 0x4401, 0x3f},
+        {"carry_flush_expand", 0x4402, 0xc0}, {"carry_flush_expand", 0x4403, 0x00},
+        {"carry_flush_expand", 0x4404, 0x3f},
+        {"carry_collision", 0x4600, 0x0a}, {"carry_collision", 0x4601, 0x00},
+        {"carry_collision", 0x4500, 0x15}, /* Port 0x08 flags. */
+    };
+    bool ok = true;
+    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
+        uint8_t actual = 0;
+        if (ballercade_inspect(machine, expected[i].address, &actual) != BALLERCADE_OK ||
+            actual != expected[i].value) {
+            fprintf(stderr, "MAGIC_TRANSFORM_ORACLE %s: 0x%04x is 0x%02x, not 0x%02x\n",
+                    expected[i].name, expected[i].address, actual, expected[i].value);
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+/* Every expectation runs so that each failing name is printed. */
+static bool test_magic_transform(const fixture *f) {
+    bool ok = true;
+    for (size_t i = 0; i < sizeof(magic_vectors) / sizeof(magic_vectors[0]); i++)
+        ok = check_magic_vector(f, &magic_vectors[i]) && ok;
+
+    uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+    build_carry_cart(cart);
+    fixture test = {f->boot, cart};
+    ballercade_machine *machine = new_loaded_machine(&test);
+    REQUIRE(machine != NULL);
+    uint8_t video[FRAME_BYTES];
+    REQUIRE(run_frame(machine, video));
+    ok = check_carry_screen(machine) && ok;
+    ballercade_destroy(machine);
+    REQUIRE(ok);
+    return true;
+}
+
 /* Ports above 0x1f must not alias the video, Magic, interrupt or input ports. */
 static bool test_ports(const fixture *f) {
     static const uint8_t program[] = {
@@ -1428,6 +1586,7 @@ int main(int argc, char **argv) {
     bool ok = false;
     if (strcmp(case_name, "magic") == 0) ok = test_magic(&f);
     else if (strcmp(case_name, "magic_expand") == 0) ok = test_magic_expand(&f);
+    else if (strcmp(case_name, "magic_transform") == 0) ok = test_magic_transform(&f);
     else if (strcmp(case_name, "intercept") == 0) ok = test_intercept(&f);
     else if (strcmp(case_name, "ports") == 0) ok = test_ports(&f);
     else if (strcmp(case_name, "bus") == 0) ok = test_bus(&f);
