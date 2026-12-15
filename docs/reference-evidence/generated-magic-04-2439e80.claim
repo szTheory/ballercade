@@ -1,0 +1,14 @@
+format=ballercade-claim-1
+source_sha=2439e8075440f9310a559aec0dc1dae6bdd672e5
+source_state=clean
+candidate_kind=native-build
+candidate_sha256=7ea0c9bc73c15ec5901995216b8e5c585de359fa6b511eba14de6911a14a4a66
+reference_name=MAME
+reference_commit=148ff819fe7d13dde7a208f65566f4e747b5f3c5
+program=generated-magic-04
+program_sha256=948c0b15e8a48b059d3b5d468845cb29cb6aa279ad2bdba6ec2eea3d7f724f10
+frames=1
+alignment=marker:0x4004
+result=equal
+scope=Reference-verified only: screen RAM, palette and port 0x08 value equal the pinned reference at the compared points of the named generated program.
+exclusions=audio,retail-interrupt-timing,hardware

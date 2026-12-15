@@ -50,9 +50,9 @@ same. This behavior matches pinned MAME and is hardware-unverified. The Bally
 manual restricts the rotator to commercial mode.
 [Bally System Description, pp. 98–99](https://ballyalley.com/ml/ml_docs/Bally_System_Description-Searchable.pdf#page=18)
 
-Port `0x08` reads the intercept (collision) register for OR and XOR writes. A
-pixel collides when the data being written, after expansion, shift and flop, and
-the screen byte both hold a nonzero color there. Bits 0-3 accumulate collisions
+Port `0x08` reads the intercept (collision) register for OR and XOR writes.
+A collision occurs when the transformed source and existing screen byte both
+hold a nonzero color at the same pixel. Bits 0-3 accumulate collisions
 since the last read, from the leftmost pixel in bit 0 to the rightmost in bit 3.
 Bits 4-7 use the same order and describe only the latest OR or XOR write. A read
 returns all eight bits and then clears all eight. The Bally documents are read
@@ -61,6 +61,15 @@ clears the whole register and this profile follows the reference. The state of
 bits 4-7 after a read on hardware is unverified. Direct writes leave the
 register unchanged, and reset clears it. The fixture checks `0x0fff` and
 confirms that a write at `0x1000` leaves screen RAM alone.
+
+Magic graphics are reference-verified for 128 generated control combinations
+against pinned MAME. At each program's completion marker, both engines agreed
+on screen RAM, palette registers and the collision values read by the guest.
+The consumer-mode rotate decision and the retail startup differences are
+recorded in the source tree's `docs/reference-magic-differential.md`. Sparse
+retail checks are limited by frame and guest-state alignment. Physical
+hardware behavior, audio accuracy, analog color and retail interrupt timing
+remain unverified by this comparison.
 
 The low-resolution screen has 40 packed bytes per row and 102 active rows.
 Each byte contains four 2-bit pixels, with the most significant pair at the

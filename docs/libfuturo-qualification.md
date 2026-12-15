@@ -124,7 +124,7 @@ profile:
 | --- | --- |
 | Profile / effective configuration | `ballercade-astrocade-home-v1` / `ballercade-home-default` |
 | Core | `ballercade` |
-| API / behavior revision | `1` / `2` |
+| API / behavior revision | `1` / `3` |
 | Input mask and sample point | Bits 0–1, sampled at the start of a positive advance |
 | Work | One complete frame per positive call; at most eight frames per loaded session; zero overshoot |
 | Time | `LF_TIME_FRAME`, `14318181/238420` frames per second; generic core ticks are invalid and zero |
@@ -132,11 +132,11 @@ profile:
 | Audio | Native interleaved mono S16 at 48,000/1 Hz; at most 800 scalar samples per call |
 | Media | Persistent media extent 0 bytes; maximum load envelope 16,404 bytes |
 
-The behavior revision is 2 because the Magic behavior behind the provider
-changed observably for guest programs: shift by 0 to 3 pixels with a carry,
-flop, the composition order of expand, shift, flop and OR or XOR, and port
-`0x08` collision flags taken from the final byte. Revision 1 is the provider as
-of the `v1.1` tag (commit `653e2f0`). The API revision is unchanged at 1.
+Behavior revision 3 adds the pinned MAME rotate behavior to the home profile.
+Revision 2 introduced shift with carry, flop, their ordering with expansion
+and blending, and collision flags computed from the transformed byte.
+Revision 1 is the provider at the `v1.1` tag. The API revision remains 1.
+[Reference graphics comparison](reference-magic-differential.md)
 
 Input bit 0 maps to the native Right switch and bit 1 maps to Trigger on port 0.
 Other button bits are invalid. The adapter samples the pending buttons at the

@@ -1,8 +1,11 @@
 # Reference evidence records
 
-A claim record is the only public form a reference-comparison result may take.
-Its limits travel with it. This format was fixed before any reference run, so
-the claim cannot drift toward what a run happened to show. No record exists yet.
+A claim record binds a reference-comparison result to the exact generated
+program, candidate bytes and machine source. The Magic corpus record covers
+one cartridge from the eight-cartridge run. Port `0x08` equality refers to the
+guest's stored reads at the completion marker. The MAME snapshot's pending
+field is derived after those reads. Hosted Deck packaging has its own manifest
+and staged checksums. [Magic graphics comparison](../reference-magic-differential.md)
 
 Validate a record with `python3 -I tools/reference/check-claim.py [--repo DIR] RECORD`.
 
