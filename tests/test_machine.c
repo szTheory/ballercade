@@ -11,7 +11,8 @@
     return false; \
 } } while (0)
 
-enum { FRAME_BYTES = BALLERCADE_VIDEO_BYTES, TEST_TRACE_CAPACITY = 32000 };
+enum { FRAME_BYTES = BALLERCADE_VIDEO_BYTES, TEST_TRACE_CAPACITY = 32000,
+       RESET_TRACE_CAPACITY = 64000 };
 
 static uint8_t *read_file(const char *path, size_t expected_size) {
     FILE *file = fopen(path, "rb");
@@ -659,6 +660,129 @@ static bool test_irq_clearing(const fixture *f) {
     return true;
 }
 
+static bool same_events(const ballercade_trace_event *a,
+                        const ballercade_trace_event *b, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        if (a[i].guest_tstates != b[i].guest_tstates || a[i].address != b[i].address ||
+            a[i].destination != b[i].destination || a[i].cpu_pc != b[i].cpu_pc ||
+            a[i].device != b[i].device || a[i].kind != b[i].kind ||
+            a[i].value != b[i].value || a[i].previous != b[i].previous) return false;
+    }
+    return true;
+}
+
+/* With the trigger held the cartridge dirties every device and stops mid-frame.
+   With neutral input it probes the devices one at a time, so state that survives
+   reset changes what a freshly loaded machine would do. */
+static bool test_reset(const fixture *f) {
+    static const uint8_t start[] = {
+        0x31, 0xf0, 0x4f,             /* LD SP, 0x4ff0 */
+        0x3e, 0x21, 0xed, 0x47,       /* LD I, 0x21 */
+        0xed, 0x5e,                   /* IM 2 */
+        0xdb, 0x10, 0xcb, 0x67,       /* Trigger held? */
+        0xc2, 0x00, 0x24,             /* JP NZ, dirty at 0x2400. */
+        0xdb, 0x08, 0x32, 0x00, 0x41, /* Probe the intercept register. */
+        0xfb, 0x00, 0x00, 0xf3,       /* Probe for a pending request. */
+        0x3e, 0xa3, 0x32, 0x00, 0x00, /* Probe the Magic control. */
+        0x32, 0x01, 0x00,
+        0x3e, 0x08, 0xd3, 0x0c,       /* Probe the expand colors. */
+        0x3e, 0xa3, 0x32, 0x02, 0x00,
+        0x3e, 0x1b, 0x32, 0x03, 0x40, /* Pixels for the palette and video */
+        0x32, 0x28, 0x40,             /* registers to show. */
+        0x32, 0x50, 0x40, 0x32, 0xfc, 0x4f,
+        0xdb, 0x10, 0xcb, 0x47, 0x28, 0xfa, /* Wait for the second frame. */
+        0x3e, 0x01, 0xd3, 0x00, 0x3e, 0x02, 0xd3, 0x01,
+        0x3e, 0x03, 0xd3, 0x02, 0x3e, 0x04, 0xd3, 0x03,
+        0x3e, 0x05, 0xd3, 0x04, 0x3e, 0x06, 0xd3, 0x05,
+        0x3e, 0x07, 0xd3, 0x06, 0x3e, 0x02, 0xd3, 0x07,
+        0x3e, 0x0f, 0xd3, 0x16,       /* Probe the oscillator registers. */
+        0x3e, 0x08, 0xd3, 0x0e,       /* Probe the interrupt line and vector. */
+        0xfb, 0x76,                   /* EI, then one HALT per interrupt. */
+        0xdb, 0x10, 0xcb, 0x4f, 0x28, 0xf9,
+        0x3e, 0x04, 0xd3, 0x0a,       /* Probe the background pixels. */
+        0x76, 0x18, 0xfd,
+    };
+    static const uint8_t dirty[] = {
+        0x3e, 0x05, 0xd3, 0x00, 0xd3, 0x01, 0xd3, 0x02, 0xd3, 0x03,
+        0xd3, 0x04, 0xd3, 0x05, 0xd3, 0x06, 0xd3, 0x07,
+        0x3e, 0x45, 0xd3, 0x09,       /* Background and split. */
+        0x3e, 0x02, 0xd3, 0x0a,       /* Vertical blank. */
+        0x3e, 0x03, 0xd3, 0x10,       /* Sound. */
+        0x3e, 0x01, 0xd3, 0x11,
+        0x3e, 0x0f, 0xd3, 0x16,
+        0x3e, 0x09, 0xd3, 0x19,       /* Expand colors. */
+        0x3e, 0xff, 0x32, 0x00, 0x42,
+        0x3e, 0x10, 0xd3, 0x0c,
+        0x3e, 0xff, 0x32, 0x00, 0x02, /* Collide. */
+        0x3e, 0x28, 0xd3, 0x0c,       /* Expand and XOR, */
+        0x3e, 0xa3, 0x32, 0x01, 0x02, /* left on the low nibble. */
+        0x3e, 0x40, 0xd3, 0x0d,
+        0x3e, 0x28, 0xd3, 0x0f,
+        0x3e, 0x08, 0xd3, 0x0e,       /* Raise at line 40 with DI. */
+        0x76,
+    };
+    static const uint8_t handlers[] = {
+        0x21, 0x01, 0x41, 0x34, 0xfb, 0xed, 0x4d, /* Count at 0x4101. */
+        0x00,
+        0x21, 0x02, 0x41, 0x34, 0xfb, 0xed, 0x4d, /* Count at 0x4102. */
+    };
+    uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+    memcpy(cart, start, sizeof(start));
+    memcpy(cart + 0x400, dirty, sizeof(dirty));
+    memcpy(cart + 0x300, handlers, sizeof(handlers));
+    cart[0x100] = 0x00; cart[0x101] = 0x23; /* Vector 0x00. */
+    cart[0x140] = 0x08; cart[0x141] = 0x23; /* Vector 0x40, dirty. */
+    cart[0x1ff] = 0x00; cart[0x200] = 0x23; /* Vector 0xff, reset. */
+    fixture test = {f->boot, cart};
+    ballercade_machine *fresh = new_loaded_machine(&test);
+    ballercade_machine *used = new_loaded_machine(&test);
+    REQUIRE(fresh != NULL && used != NULL);
+    uint8_t taken = 0;
+    REQUIRE(advance_and_count(used, BALLERCADE_PLAYER_TRIGGER, 20000, &taken));
+    uint8_t value = 0;
+    REQUIRE(ballercade_inspect(used, 0x4200, &value) == BALLERCADE_OK && value == 0xff);
+    REQUIRE(ballercade_inspect(used, 0x4201, &value) == BALLERCADE_OK && value == 0x99);
+    REQUIRE(ballercade_reset(used) == BALLERCADE_OK);
+
+    uint8_t video[2][FRAME_BYTES];
+    int16_t audio[2][800];
+    ballercade_trace_event *trace[2];
+    trace[0] = calloc(RESET_TRACE_CAPACITY, sizeof(**trace));
+    trace[1] = calloc(RESET_TRACE_CAPACITY, sizeof(**trace));
+    REQUIRE(trace[0] != NULL && trace[1] != NULL);
+    for (unsigned frame = 0; frame < 3; frame++) {
+        ballercade_advance_result result[2];
+        static const uint8_t switches[] = {
+            0, BALLERCADE_PLAYER_UP, BALLERCADE_PLAYER_UP | BALLERCADE_PLAYER_DOWN};
+        ballercade_input input = make_input(switches[frame]);
+        ballercade_machine *machines[2] = {fresh, used};
+        for (size_t i = 0; i < 2; i++) {
+            ballercade_advance_request request;
+            request_buffers(&request, &input, video[i], FRAME_BYTES, audio[i], 800,
+                            trace[i], RESET_TRACE_CAPACITY, BALLERCADE_MAX_ADVANCE_TSTATES);
+            result[i] = ballercade_advance(machines[i], &request);
+            REQUIRE(result[i].status == BALLERCADE_OK && result[i].frame_complete);
+            REQUIRE(!result[i].trace_truncated);
+        }
+        REQUIRE(result[0].audio_samples == result[1].audio_samples);
+        REQUIRE(memcmp(audio[0], audio[1], result[0].audio_samples * sizeof(int16_t)) == 0);
+        REQUIRE(memcmp(video[0], video[1], FRAME_BYTES) == 0);
+        REQUIRE(result[0].trace_written == result[1].trace_written);
+        REQUIRE(same_events(trace[0], trace[1], result[0].trace_written));
+    }
+    for (unsigned address = 0x4000; address < 0x5000; address++) {
+        uint8_t expected = 0;
+        REQUIRE(ballercade_inspect(fresh, (uint16_t)address, &expected) == BALLERCADE_OK);
+        REQUIRE(ballercade_inspect(used, (uint16_t)address, &value) == BALLERCADE_OK);
+        REQUIRE(value == expected);
+    }
+    /* The probes ran and the interrupt enabled in the second frame arrived. */
+    REQUIRE(ballercade_inspect(fresh, 0x4101, &value) == BALLERCADE_OK && value != 0);
+    free(trace[0]); free(trace[1]);
+    ballercade_destroy(fresh); ballercade_destroy(used);
+    return true;
+}
+
 static bool test_vertical_blank(const fixture *f) {
     static const uint8_t program[] = {
         0x3e, 0x07, 0xd3, 0x01,       /* Right palette, pixel 1. */
@@ -1060,6 +1184,7 @@ int main(int argc, char **argv) {
     else if (strcmp(case_name, "scanline_irq") == 0) ok = test_scanline_irq(&f);
     else if (strcmp(case_name, "irq_pulse") == 0) ok = test_irq_pulse(&f);
     else if (strcmp(case_name, "irq_clearing") == 0) ok = test_irq_clearing(&f);
+    else if (strcmp(case_name, "reset") == 0) ok = test_reset(&f);
     else if (strcmp(case_name, "devices") == 0) ok = test_devices(&f);
     else if (strcmp(case_name, "boundaries") == 0) ok = test_boundaries(&f);
     else if (strcmp(case_name, "determinism") == 0) ok = test_determinism(&f);
