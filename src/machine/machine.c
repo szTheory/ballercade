@@ -35,6 +35,7 @@ struct ballercade_machine {
     uint8_t io_registers[32];
     uint8_t magic_control;
     bool magic_low_nibble_next;
+    uint8_t magic_shift_data;
     uint8_t magic_intercept;
     uint8_t horizontal_boundary;
     uint8_t background_pixels;
@@ -140,6 +141,16 @@ static uint8_t expand_magic_pixels(ballercade_machine *machine, uint8_t packed) 
     return pixels;
 }
 
+/* The carry is the post-expand byte of the previous Magic write, from any
+   address. Rotate (control bit 2) is not implemented: such a write is not
+   shifted. */
+static uint8_t shift_magic_pixels(ballercade_machine *machine, uint8_t pixels) {
+    unsigned wide = ((unsigned)machine->magic_shift_data << 8u) | pixels;
+    machine->magic_shift_data = pixels;
+    if ((machine->magic_control & 0x04u) != 0u) return pixels;
+    return (uint8_t)(wide >> (2u * (machine->magic_control & 0x03u)));
+}
+
 /* Bits 4-7 flag the pixels that collided in the latest OR or XOR write and bits
    0-3 those since the last read of port 0x08. Bit 0 and bit 4 are the leftmost
    pixel. A collision is a nonzero pixel written over a nonzero pixel. */
@@ -160,6 +171,7 @@ static void write_memory(ballercade_machine *machine, uint16_t address,
         uint8_t previous = machine->screen[address];
         uint8_t transformed = (machine->magic_control & 0x08u) != 0u ?
             expand_magic_pixels(machine, value) : value;
+        transformed = shift_magic_pixels(machine, transformed);
         if ((machine->magic_control & 0x30u) != 0u)
             record_intercept(machine, previous, transformed);
         if ((machine->magic_control & 0x10u) != 0u) transformed |= previous;
@@ -208,6 +220,7 @@ static void write_port(ballercade_machine *machine, uint16_t address,
     } else if (port == 0x0cu) {
         machine->magic_control = value;
         machine->magic_low_nibble_next = false;
+        machine->magic_shift_data = 0;
         machine->io_registers[port] = value;
     } else if (port >= 0x0du && port <= 0x0fu) {
         machine->io_registers[port] = value;
@@ -420,6 +433,7 @@ ballercade_status ballercade_reset(ballercade_machine *machine) {
     memset(machine->io_registers, 0, sizeof(machine->io_registers));
     machine->magic_control = 0;
     machine->magic_low_nibble_next = false;
+    machine->magic_shift_data = 0;
     machine->magic_intercept = 0;
     machine->horizontal_boundary = 0;
     machine->background_pixels = 0;
