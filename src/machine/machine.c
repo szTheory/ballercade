@@ -49,6 +49,13 @@ struct ballercade_machine {
     uint8_t master_counter;
     uint8_t tone_a_counter;
     bool tone_a_high;
+    uint8_t tone_b_counter;
+    bool tone_b_high;
+    uint8_t tone_c_counter;
+    bool tone_c_high;
+    uint8_t noise_clock;
+    uint16_t noise_state;
+    uint16_t vibrato_clock;
     bool scanline_irq_pending;
     bool scanline_irq_driven_last_tick;
     uint8_t scanline_irq_vector;
@@ -325,23 +332,66 @@ static void scanline_irq_clock(ballercade_machine *machine) {
     }
 }
 
+/* Sound follows the pinned MAME Astrocade model. Registers are indexed from
+   port 0x10: master, tones A to C, vibrato, tone C volume with the noise
+   controls, tone A and B volumes, and noise volume with the noise mask. */
+static void noise_clock_tstate(ballercade_machine *machine) {
+    if (++machine->noise_clock < 64u) return;
+    machine->noise_clock = 0;
+    unsigned state = machine->noise_state;
+    unsigned feedback = ~((state >> 14u) ^ (state >> 13u)) & 1u;
+    machine->noise_state = (uint16_t)((state << 1u) | feedback);
+    machine->vibrato_clock++;
+}
+
+static uint8_t master_modulation(const ballercade_machine *machine) {
+    const uint8_t *sound = &machine->io_registers[0x10u];
+    if ((sound[5] & 0x10u) != 0u) {
+        /* Noise modulation: noise bits 14..7, bit-reversed, under a mask. */
+        unsigned window = (unsigned)(machine->noise_state >> 7u) & 0xffu;
+        unsigned reversed = 0;
+        for (unsigned bit = 0; bit < 8u; bit++)
+            reversed |= ((window >> bit) & 1u) << (7u - bit);
+        return (uint8_t)(reversed & sound[7]);
+    }
+    /* Vibrato: the depth applies while the selected clock bit is clear. */
+    unsigned speed = sound[4] >> 6u;
+    if (((machine->vibrato_clock >> speed) & 0x0200u) != 0u) return 0u;
+    return (uint8_t)(sound[4] & 0x3fu);
+}
+
+static void tone_clock(uint8_t *counter, bool *high, uint8_t reload) {
+    *counter = (uint8_t)(*counter + 1u);
+    if (*counter != 0u) return;
+    *high = !*high;
+    *counter = (uint8_t)~reload;
+}
+
+static int32_t sound_level(const ballercade_machine *machine) {
+    const uint8_t *sound = &machine->io_registers[0x10u];
+    int32_t level = 0;
+    if (machine->tone_a_high) level += sound[6] & 0x0fu;
+    if (machine->tone_b_high) level += sound[6] >> 4u;
+    if (machine->tone_c_high) level += sound[5] & 0x0fu;
+    if ((sound[5] & 0x20u) != 0u && (machine->noise_state & 0x4000u) != 0u)
+        level += sound[7] >> 4u;
+    return level;
+}
+
 static void sound_clock_tstate(ballercade_machine *machine, uint64_t timestamp) {
-    uint8_t next_master = (uint8_t)(machine->master_counter + 1u);
-    if (next_master == 0u) {
-        machine->master_counter = (uint8_t)~machine->io_registers[0x10u];
-        /* Modulation is not implemented: writes to registers 0x14 and 0x15 are
-           stored and have no effect. */
-        uint8_t next_tone = (uint8_t)(machine->tone_a_counter + 1u);
-        if (next_tone == 0u) {
-            machine->tone_a_high = !machine->tone_a_high;
-            machine->tone_a_counter = (uint8_t)~machine->io_registers[0x11u];
+    noise_clock_tstate(machine);
+    machine->master_counter = (uint8_t)(machine->master_counter + 1u);
+    if (machine->master_counter == 0u) {
+        machine->master_counter = (uint8_t)((uint8_t)~machine->io_registers[0x10u] +
+                                            master_modulation(machine));
+        bool tone_a_was_high = machine->tone_a_high;
+        tone_clock(&machine->tone_a_counter, &machine->tone_a_high, machine->io_registers[0x11u]);
+        tone_clock(&machine->tone_b_counter, &machine->tone_b_high, machine->io_registers[0x12u]);
+        tone_clock(&machine->tone_c_counter, &machine->tone_c_high, machine->io_registers[0x13u]);
+        if (machine->tone_a_high != tone_a_was_high) {
             trace_event(machine, timestamp, BALLERCADE_DEVICE_AUDIO,
                         BALLERCADE_TRACE_IO_WRITE, 0x11u, 0, machine->tone_a_high ? 1u : 0u, 0);
-        } else {
-            machine->tone_a_counter = next_tone;
         }
-    } else {
-        machine->master_counter = next_master;
     }
 
     machine->sample_phase += SAMPLE_RATE_NUMERATOR;
@@ -349,9 +399,9 @@ static void sound_clock_tstate(ballercade_machine *machine, uint64_t timestamp) 
         machine->sample_phase -= cpu_clock_hz;
         if (machine->active_audio_written < machine->active_audio_capacity &&
             machine->active_audio != NULL) {
-            uint8_t volume = (uint8_t)(machine->io_registers[0x16u] & 0x0fu);
-            /* 0..15 volume codes projected linearly to the documented quarter-scale S16 range. */
-            int32_t sample = machine->tone_a_high ? (int32_t)volume * 546 : 0;
+            /* Each voice's 0..15 volume code is projected linearly to quarter-scale
+               S16, so the four voices together stay in range. */
+            int32_t sample = sound_level(machine) * 546;
             machine->active_audio[machine->active_audio_written++] = (int16_t)sample;
         }
     }
@@ -535,6 +585,13 @@ ballercade_status ballercade_reset(ballercade_machine *machine) {
     machine->master_counter = 0;
     machine->tone_a_counter = 0;
     machine->tone_a_high = false;
+    machine->tone_b_counter = 0;
+    machine->tone_b_high = false;
+    machine->tone_c_counter = 0;
+    machine->tone_c_high = false;
+    machine->noise_clock = 0;
+    machine->noise_state = 0;
+    machine->vibrato_clock = 0;
     machine->frame_phase = 0;
     machine->scanline_irq_pending = false;
     machine->scanline_irq_driven_last_tick = false;

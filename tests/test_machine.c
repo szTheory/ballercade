@@ -356,6 +356,138 @@ static bool test_palette_rgb(const fixture *f) {
     return true;
 }
 
+/* Runs a program that loads the eight sound registers (ports 0x10..0x17) and
+   halts, then returns the audio of `frames` frames (800 samples each at most). */
+static bool sound_frames(const fixture *f, const uint8_t registers[8], unsigned frames,
+                         int16_t *audio, size_t *count) {
+    uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+    size_t length = 0;
+    for (uint8_t i = 0; i < 8u; i++) {
+        const uint8_t load[] = {0x3e, registers[i], 0xd3, (uint8_t)(0x10u + i)};
+        memcpy(cart + length, load, sizeof(load));
+        length += sizeof(load);
+    }
+    cart[length] = 0x76; /* HALT. */
+    fixture test = {f->boot, cart};
+    ballercade_machine *machine = new_loaded_machine(&test);
+    if (machine == NULL) return false;
+    uint8_t video[FRAME_BYTES];
+    ballercade_input input = make_input(0);
+    bool ok = true;
+    *count = 0;
+    for (unsigned n = 0; ok && n < frames; n++) {
+        ballercade_advance_request request;
+        request_buffers(&request, &input, video, sizeof(video), audio + *count, 800, NULL, 0,
+                        BALLERCADE_MAX_ADVANCE_TSTATES);
+        ballercade_advance_result result = ballercade_advance(machine, &request);
+        ok = result.status == BALLERCADE_OK && result.frame_complete;
+        *count += result.audio_samples;
+    }
+    ballercade_destroy(machine);
+    return ok;
+}
+
+/* The CPU T-state at which sample `index` is taken. */
+static uint64_t sample_tstate(size_t index) {
+    return ((uint64_t)(index + 1u) * BALLERCADE_CPU_CLOCK_NUMERATOR + UINT64_C(383999)) /
+           UINT64_C(384000);
+}
+
+/* Tones B and C have their own dividers and volumes and add to tone A. */
+static bool test_sound_tones(const fixture *f) {
+    /* Master 99 clocks the tones at 256 + n * 100 T, and with counters starting
+       at zero each tone first toggles on its 256th clock. */
+    static const uint8_t registers[8] = {99, 0, 1, 3, 0, 9, 0x53, 0};
+    int16_t audio[800];
+    size_t count = 0;
+    REQUIRE(sound_frames(f, registers, 1u, audio, &count));
+    const uint64_t first = 256u + 255u * 100u; /* 25,756 T */
+    bool sounded = false;
+    for (size_t i = 0; i < count; i++) {
+        uint64_t t = sample_tstate(i);
+        int level = 0;
+        if (t >= first) {
+            uint64_t clocks = (t - first) / 100u;
+            if (clocks % 2u < 1u) level += 3;       /* A: toggles every clock. */
+            if (clocks % 4u < 2u) level += 5;       /* B: every second clock. */
+            if (clocks % 8u < 4u) level += 9;       /* C: every fourth clock. */
+        }
+        REQUIRE(audio[i] == level * 546);
+        sounded = sounded || level == 17;
+    }
+    REQUIRE(sounded);
+    return true;
+}
+
+/* The noise generator shifts every 64 T from zero, filling with ones. Bit 14
+   is first set by the 15th shift and first clear again at the 29th. */
+static bool test_sound_noise(const fixture *f) {
+    static const uint8_t enabled[8] = {0, 0, 0, 0, 0, 0x20, 0, 0xf0};
+    static const uint8_t disabled[8] = {0, 0, 0, 0, 0, 0x00, 0, 0xf0};
+    int16_t audio[800];
+    size_t count = 0;
+    REQUIRE(sound_frames(f, enabled, 1u, audio, &count));
+    for (size_t i = 0; i < count; i++) {
+        uint64_t shifts = sample_tstate(i) / 64u;
+        if (shifts < 15u) REQUIRE(audio[i] == 0);
+        else if (shifts < 29u) REQUIRE(audio[i] == 15 * 546);
+        else if (shifts == 29u) REQUIRE(audio[i] == 0);
+    }
+    REQUIRE(sound_frames(f, disabled, 1u, audio, &count));
+    for (size_t i = 0; i < count; i++) REQUIRE(audio[i] == 0);
+    return true;
+}
+
+/* Master period, in T-states, chosen by the reload that happens at `at`. */
+static uint64_t modulated_period(const uint8_t registers[8], uint64_t at) {
+    uint64_t shifts = at / 64u;
+    uint64_t period = (uint64_t)registers[0] + 1u;
+    if ((registers[5] & 0x10u) == 0u) {
+        if (((shifts >> (registers[4] >> 6u)) & 0x200u) == 0u) period -= registers[4] & 0x3fu;
+        return period;
+    }
+    uint16_t noise = 0;
+    for (uint64_t i = 0; i < shifts; i++)
+        noise = (uint16_t)((noise << 1u) | (((noise >> 14u) & 1u) == ((noise >> 13u) & 1u)));
+    unsigned added = 0;
+    /* Mask bit 7 takes noise bit 7, down to mask bit 0 taking noise bit 14. */
+    for (unsigned bit = 0; bit < 8u; bit++)
+        if ((registers[7] & (0x80u >> bit)) != 0u && ((noise >> (7u + bit)) & 1u) != 0u)
+            added += 0x80u >> bit;
+    return period - added;
+}
+
+/* Vibrato and noise modulation both add to the master counter's reload, which
+   shortens the master period. Tone A with divider zero first rises on the
+   256th master clock and then toggles on every one. */
+static bool test_sound_modulation(const fixture *f) {
+    static const uint8_t cases[][8] = {
+        {199, 0, 0, 0, 40, 0x00, 0x0f, 0},        /* Vibrato, fastest. */
+        {199, 0, 0, 0, 0x40 | 40, 0x00, 0x0f, 0}, /* Half as fast. */
+        {199, 0, 0, 0, 40, 0x10, 0x0f, 0},        /* Noise mode, empty mask. */
+        {199, 0, 0, 0, 0, 0x10, 0x0f, 0x80},      /* One reversed noise bit. */
+        {255, 0, 0, 0, 0, 0x10, 0x0f, 0x7f},      /* The other seven. */
+    };
+    for (size_t which = 0; which < sizeof(cases) / sizeof(cases[0]); which++) {
+        int16_t audio[3 * 800];
+        size_t count = 0;
+        REQUIRE(sound_frames(f, cases[which], 3u, audio, &count));
+        uint64_t next = 256u;
+        unsigned clocks = 0, rises = 0;
+        for (size_t i = 0; i < count; i++) {
+            while (next <= sample_tstate(i)) {
+                clocks++;
+                next += modulated_period(cases[which], next);
+            }
+            bool high = clocks >= 256u && (clocks - 256u) % 2u == 0u;
+            REQUIRE((audio[i] != 0) == high);
+            rises += high && i > 0u && audio[i - 1u] == 0;
+        }
+        REQUIRE(rises > 10u);
+    }
+    return true;
+}
+
 static bool test_magic_expand(const fixture *f) {
     static const uint8_t program[] = {
         0x3e, 0x09, 0xd3, 0x19,       /* Map zero to 1 and one to 2. */
@@ -2102,6 +2234,9 @@ int main(int argc, char **argv) {
     else if (strcmp(case_name, "bus") == 0) ok = test_bus(&f);
     else if (strcmp(case_name, "block_io") == 0) ok = test_block_io(&f);
     else if (strcmp(case_name, "palette_rgb") == 0) ok = test_palette_rgb(&f);
+    else if (strcmp(case_name, "sound_tones") == 0) ok = test_sound_tones(&f);
+    else if (strcmp(case_name, "sound_noise") == 0) ok = test_sound_noise(&f);
+    else if (strcmp(case_name, "sound_modulation") == 0) ok = test_sound_modulation(&f);
     else if (strcmp(case_name, "scanline_irq") == 0) ok = test_scanline_irq(&f);
     else if (strcmp(case_name, "irq_pulse") == 0) ok = test_irq_pulse(&f);
     else if (strcmp(case_name, "irq_clearing") == 0) ok = test_irq_clearing(&f);

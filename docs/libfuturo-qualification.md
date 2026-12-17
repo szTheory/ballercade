@@ -124,7 +124,7 @@ profile:
 | --- | --- |
 | Profile / effective configuration | `ballercade-astrocade-home-v1` / `ballercade-home-default` |
 | Core | `ballercade` |
-| API / behavior revision | `1` / `3` |
+| API / behavior revision | `1` / `4` |
 | Input mask and sample point | Bits 0–1, sampled at the start of a positive advance |
 | Work | One complete frame per positive call; at most eight frames per loaded session; zero overshoot |
 | Time | `LF_TIME_FRAME`, `14318181/238420` frames per second; generic core ticks are invalid and zero |
@@ -132,7 +132,10 @@ profile:
 | Audio | Native interleaved mono S16 at 48,000/1 Hz; at most 800 scalar samples per call |
 | Media | Persistent media extent 0 bytes; maximum load envelope 16,404 bytes |
 
-Behavior revision 3 adds the pinned MAME rotate behavior to the home profile.
+Behavior revision 4 adds Tones B and C, noise and master modulation following
+the pinned MAME sound model. [Sound rules](stock-home.md#sound-and-audio-projection)
+It also renders hue codes 1 to 31 in color, where earlier revisions showed gray.
+Revision 3 added the pinned MAME rotate behavior to the home profile.
 Revision 2 introduced shift with carry, flop, their ordering with expansion
 and blending, and collision flags computed from the transformed byte.
 Revision 1 is the provider at the `v1.1` tag. The API revision remains 1.

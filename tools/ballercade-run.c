@@ -33,11 +33,12 @@ enum { MAX_DUMP_FRAMES = 10000 };
 static void usage(FILE *out) {
     fputs("Usage: ballercade-run --firmware FILE --cart FILE --ticks N [--trace]\n"
           "       ballercade-run --firmware FILE --cart FILE --frames N [--dump-state FILE]\n"
-          "                      [--dump-magic FILE]\n"
+          "                      [--dump-magic FILE] [--dump-audio FILE]\n"
           "Provide 8 KiB of firmware and a raw 4 KiB or 8 KiB cartridge.\n"
           "--frames N runs N complete frames (1 to 10000) and cannot be combined with\n"
           "--ticks or --trace; --dump-state FILE writes one state block per frame.\n"
           "--dump-magic FILE writes one Magic trace summary per frame.\n"
+          "--dump-audio FILE writes the 48 kHz mono audio as signed 16-bit little-endian.\n"
           "A completed frame exits 0; a valid budget reached before a frame exits 2;\n"
           "unavailable inputs, invalid requests and other failures exit 1.\n", out);
 }
@@ -117,13 +118,15 @@ static bool write_magic_frame(FILE *out, uint64_t frame, const ballercade_trace_
 }
 
 static int run_frames(ballercade_machine *machine, uint64_t frames, const char *dump_path,
-                      const char *magic_path) {
+                      const char *magic_path, const char *audio_path) {
     uint8_t video[BALLERCADE_VIDEO_BYTES];
     int16_t audio[800];
     ballercade_input neutral = {{0}, {128, 128, 128, 128}, 0};
     FILE *dump = NULL;
     FILE *magic = NULL;
+    FILE *pcm = NULL;
     bool created_magic = false;
+    bool created_pcm = false;
     ballercade_trace_event *trace = NULL;
     const size_t trace_capacity = 4u * BALLERCADE_MAX_ADVANCE_TSTATES;
     unsigned control = 0;
@@ -144,6 +147,11 @@ static int run_frames(ballercade_machine *machine, uint64_t frames, const char *
         if (fputs("frame control_writes rotate_bit_writes magic_writes modes\n", magic) < 0) {
             goto write_failed;
         }
+    }
+    if (audio_path != NULL) {
+        pcm = fopen(audio_path, "wb");
+        if (pcm == NULL) goto write_failed;
+        created_pcm = true;
     }
     uint64_t cumulative = 0;
     uint64_t complete = 0;
@@ -166,6 +174,12 @@ static int run_frames(ballercade_machine *machine, uint64_t frames, const char *
         }
         cumulative = result.cumulative_tstates;
         complete = result.complete_frames;
+        for (size_t i = 0; pcm != NULL && i < result.audio_samples; i++) {
+            uint16_t sample = (uint16_t)audio[i];
+            if (fputc(sample & 0xff, pcm) == EOF || fputc(sample >> 8, pcm) == EOF) {
+                goto write_failed;
+            }
+        }
         if (dump != NULL) {
             ballercade_debug_snapshot snap;
             if (ballercade_debug_snapshot_read(machine, &snap) != BALLERCADE_OK) {
@@ -193,6 +207,11 @@ static int run_frames(ballercade_machine *machine, uint64_t frames, const char *
         magic = NULL;
         goto write_failed;
     }
+    if (pcm != NULL && fclose(pcm) != 0) {
+        pcm = NULL;
+        goto write_failed;
+    }
+    pcm = NULL;
     free(trace);
     printf("frames=%" PRIu64 " cumulative_tstates=%" PRIu64 " complete_frames=%" PRIu64 "\n",
            frames, cumulative, complete);
@@ -202,9 +221,11 @@ write_failed:
 failed:
     if (dump != NULL) fclose(dump);
     if (magic != NULL) fclose(magic);
+    if (pcm != NULL) fclose(pcm);
     free(trace);
     if (dump_path != NULL) remove(dump_path);
     if (created_magic) remove(magic_path);
+    if (created_pcm) remove(audio_path);
     return 1;
 }
 
@@ -215,6 +236,7 @@ int main(int argc, char **argv) {
     const char *frames_text = NULL;
     const char *dump_path = NULL;
     const char *magic_path = NULL;
+    const char *audio_path = NULL;
     bool trace_enabled = false;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--help") == 0) { usage(stdout); return 0; }
@@ -224,6 +246,7 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) frames_text = argv[++i];
         else if (strcmp(argv[i], "--dump-state") == 0 && i + 1 < argc) dump_path = argv[++i];
         else if (strcmp(argv[i], "--dump-magic") == 0 && i + 1 < argc) magic_path = argv[++i];
+        else if (strcmp(argv[i], "--dump-audio") == 0 && i + 1 < argc) audio_path = argv[++i];
         else if (strcmp(argv[i], "--trace") == 0) trace_enabled = true;
         else { usage(stderr); return 1; }
     }
@@ -246,8 +269,14 @@ int main(int argc, char **argv) {
             fputs("ballercade-run: capture paths must differ\n", stderr);
             return 1;
         }
-    } else if (dump_path != NULL || magic_path != NULL) {
-        fputs("ballercade-run: --dump-state and --dump-magic require --frames\n", stderr);
+        if (audio_path != NULL &&
+            ((dump_path != NULL && strcmp(audio_path, dump_path) == 0) ||
+             (magic_path != NULL && strcmp(audio_path, magic_path) == 0))) {
+            fputs("ballercade-run: capture paths must differ\n", stderr);
+            return 1;
+        }
+    } else if (dump_path != NULL || magic_path != NULL || audio_path != NULL) {
+        fputs("ballercade-run: capture options require --frames\n", stderr);
         return 1;
     } else if (firmware_path == NULL || cart_path == NULL || !parse_ticks(ticks_text, &ticks)) {
         fputs("ballercade-run: provide firmware, cart and a nonnegative guest tick budget\n", stderr);
@@ -280,7 +309,7 @@ int main(int argc, char **argv) {
     }
 
     if (frames_text != NULL) {
-        int code = run_frames(machine, frames, dump_path, magic_path);
+        int code = run_frames(machine, frames, dump_path, magic_path, audio_path);
         ballercade_destroy(machine);
         return code;
     }

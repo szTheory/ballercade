@@ -166,6 +166,17 @@ class RunnerDump(unittest.TestCase):
             self.assertEqual(b["bytes"][0x101], 0xC0)
             self.assertEqual(b["palette"], "0000000000000000")
 
+    def test_audio_dump(self):
+        pcm = self.path("audio.s16")
+        r = run_polled("--frames", "3", "--dump-audio", pcm)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # Three 29,802.5 T-state frames end at T 89,408: floor(89408 * 384000 / 14318181).
+        with open(pcm, "rb") as handle:
+            self.assertEqual(len(handle.read()), 2 * 2397)
+        refused = run_polled("--ticks", "100", "--dump-audio", self.path("unused.s16"))
+        self.assertEqual(refused.returncode, 1)
+        self.assertFalse(os.path.exists(self.path("unused.s16")))
+
     def test_deterministic(self):
         a, b = self.path("a.dump"), self.path("b.dump")
         self.assertEqual(run("--frames", "3", "--dump-state", a).returncode, 0)

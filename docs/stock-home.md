@@ -174,27 +174,37 @@ inputs do not change the first digital-controller witness. Input is copied at
 the beginning of each positive advance and remains fixed for that call. A
 zero-work query does not latch it.
 
-## Tone A and audio projection
+## Sound and audio projection
 
 The fixture sets the master oscillator to `0x1f`, Tone A to `0x03`, and Tone A
 volume to `0x0f`. The Bally system description gives master frequency as
 `1789 kHz / (master + 1)` and Tone A as the master divided by twice
-`(tone A + 1)`. With modulation disabled, this selects about 6.99 kHz. The
+`(tone A + 1)`. Tones B and C (ports `0x12` and `0x13`) divide the same
+master. With modulation disabled, this selects about 6.99 kHz. The
 independent test derives the first Tone A transition from the reset counters:
 the first master rollover is at 256 T-states, followed by 255 intervals of 32
 T-states, so the first transition is at 8,416 T-states. Subsequent Tone A
 transitions occur every four master cycles (128 CPU T-states). The update order
-is CPU tick, bus service/register write, master and Tone A counter update, then
-sample accumulator update. Reset clears the oscillator counters and phase.
+is CPU tick, bus service/register write, noise, master and tone counter update,
+then sample accumulator update. Reset clears the oscillator counters, phases,
+noise generator and vibrato clock.
 
-The Bally description identifies Tone A volume as the low four bits of port
-`0x16`, with zero silent and fifteen loudest. The selected machine slice keeps
-that 4-bit volume code and projects Tone A's high state to a deterministic
-nonnegative S16 value of `volume * 546`; its low state is zero. This normalizes
-the maximum code to 8,190, consistent with a quarter-scale digital mix. The
-public descriptions do not publish an internal resistor transfer curve or
-measured analog output levels, so this value is explicitly a host-side digital
-projection, not a resistor-network measurement or hardware qualification.
+Voice volumes are four-bit codes: Tone A is the low half of port `0x16`, Tone
+B the high half, Tone C the low half of port `0x15`, and noise the high half of
+port `0x17`. Bit 5 of port `0x15` enables noise output. Each sample is the sum of
+the volumes of the voices that are high, times 546. One voice reaches 8,190 and
+all four reach 32,760. The public descriptions do not publish an internal
+resistor transfer curve or measured analog output levels, so this is a
+host-side digital projection, not a resistor-network measurement or hardware
+qualification.
+
+The noise generator is a 15-bit feedback shift register clocked every 64
+T-states. Bit 4 of port `0x15` chooses how the master period is modulated. When
+clear, the low six bits of port `0x14` are added to the master reload while the
+vibrato clock bit selected by its top two bits is clear. When set, noise bits
+14 to 7, bit-reversed and masked by port `0x17`, are added instead. These rules
+follow the pinned MAME model and are hardware-unverified.
+
 Audio sampling uses an integer accumulator at 48 kHz against the
 14,318,181 Hz crystal and produces exactly
 `floor(T * 384,000 / 14,318,181)` samples after `T` CPU T-states.
@@ -240,7 +250,7 @@ interrupts and other hardware variants remain outside this profile.
 - The [Bally Professional Arcade service manual](https://ballyalley.com/documentation/misc_hardware_docs/Bally/full_size/bally_service_manual.pdf)
   identifies the 14.31818 MHz crystal and stock 8 KiB ROM / 4 KiB RAM hardware.
 - The pinned [MAME Astrocade sound model](https://github.com/mamedev/mame/blob/148ff819fe7d13dde7a208f65566f4e747b5f3c5/src/devices/sound/astrocde.cpp)
-  is a behavioral cross-check for the master/Tone A counter reloads and 4-bit
+  is a behavioral cross-check for the tone, noise and modulation counters and 4-bit
   channel-volume sum. It is not the hardware authority for this profile.
 - The pinned [floooh/chips Z80 header](https://github.com/floooh/chips/blob/7ef8776f637a6424ac615da64de6b968b06de791/chips/z80.h)
   supplies the cycle-stepped CPU and bus-pin API. CMake verifies its SHA-256 on

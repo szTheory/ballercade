@@ -74,6 +74,22 @@ The self-test, `tests/test_reference_compare.py` (ctest
 `ballercade_reference_compare`), uses fabricated dumps and real runner dumps.
 Its expected values come from hand derivation, never from candidate output.
 
+## Sound comparison (local only)
+
+`generate-sound-cart.py` writes a straight-line cart that holds each voice and
+modulation mode for about half a second. It needs no interrupt, so the pinned
+MAME can run it. Capture both sides and compare:
+
+    python3 -I tools/reference/generate-sound-cart.py DIR/cart.bin
+    ballercade-run --firmware astro.bin --cart DIR/cart.bin --frames 300 --dump-audio DIR/candidate.s16
+    balcade astrocde -rompath roms -cart DIR/cart.bin -video none -sound none -wavwrite DIR/reference.wav -seconds_to_run 6
+    python3 -I tools/reference/compare-audio.py DIR/candidate.s16 DIR/reference.wav
+
+`astro.bin` is the generated firmware, as for the screen comparison. The tool
+finds one alignment on the noise segment, averages both captures over six
+samples and prints a correlation per segment. It exits 1 if any is below 0.9.
+It compares waveform shape, not level.
+
 ## Reference oracle (local only)
 
 The reference is MAME, named here by identity only: MAME built at commit
