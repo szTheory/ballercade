@@ -201,15 +201,21 @@ static int video_matches(const uint8_t *video, size_t stride,
   return 1;
 }
 
+static uint64_t expected_sample_tick(uint64_t sample_index) {
+  return (sample_index * CPU_CLOCK_NUMERATOR + SAMPLE_RATE_NUMERATOR - 1U) /
+         SAMPLE_RATE_NUMERATOR;
+}
+
+/* Tone A rises at 8416 T and toggles every 128 T. A sample is the mean level
+   over the T-states since the previous one. */
 static int16_t expected_audio_sample(uint64_t sample_index) {
-  const uint64_t numerator = sample_index * CPU_CLOCK_NUMERATOR;
-  const uint64_t sample_tick =
-      (numerator + SAMPLE_RATE_NUMERATOR - 1U) / SAMPLE_RATE_NUMERATOR;
-  if (sample_tick < 8416U) return 0;
-  {
-    const uint64_t transitions = (sample_tick - 8416U) / 128U + 1U;
-    return (transitions & 1U) != 0U ? 8190 : 0;
+  const uint64_t first = expected_sample_tick(sample_index - 1U) + 1U;
+  const uint64_t last = expected_sample_tick(sample_index);
+  uint64_t high = 0U;
+  for (uint64_t tick = first; tick <= last; ++tick) {
+    if (tick >= 8416U && ((tick - 8416U) / 128U & 1U) == 0U) ++high;
   }
+  return (int16_t)(high * 8190U / (last - first + 1U));
 }
 
 static int audio_matches(const int16_t *audio, size_t count,
@@ -409,7 +415,7 @@ static int test_profile_and_capabilities(void) {
                     default_profile.effective_configuration_id) == 0,
          "default and explicit lookup resolve the same configuration");
   EXPECT(default_profile.api_revision == 1U &&
-             default_profile.behavior_revision == 4U &&
+             default_profile.behavior_revision == 5U &&
              default_profile.input_mask == 3U &&
              default_profile.max_work_units == 1U &&
              default_profile.max_guest_units == 8U &&

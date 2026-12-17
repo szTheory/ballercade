@@ -117,8 +117,8 @@ grep -Fx 'api_revision=1' "$source_report" >/dev/null ||
     fail "the source report is missing API revision 1"
 report_api=$(sed -n 's/^api_revision=//p' "$source_report")
 report_behavior=$(sed -n 's/^behavior_revision=//p' "$source_report")
-grep -Fx 'behavior_revision=4' "$source_report" >/dev/null ||
-    fail "the source report is missing behavior revision 4"
+grep -Fx 'behavior_revision=5' "$source_report" >/dev/null ||
+    fail "the source report is missing behavior revision 5"
 grep '^canonical_trace_bytes=[1-9][0-9]*$' "$source_report" >/dev/null ||
     fail "the source report is missing its full canonical trace length"
 
@@ -305,8 +305,8 @@ ctest --test-dir "$consumer_build" --build-config Release \
     -R '^ballercade_libfuturo_relocated$'
 cmp "$tmp_root/source.report" "$tmp_root/moved.report" >/dev/null ||
     fail "the moved consumer report differs from the source report"
-grep -Fx 'behavior_revision=4' "$tmp_root/moved.report" >/dev/null ||
-    fail "the moved report is missing behavior revision 4"
+grep -Fx 'behavior_revision=5' "$tmp_root/moved.report" >/dev/null ||
+    fail "the moved report is missing behavior revision 5"
 
 find "$moved_prefix/lib/cmake" -type f -name '*.cmake' -print > "$tmp_root/package-configs"
 while IFS= read -r config_file; do

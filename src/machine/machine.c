@@ -61,6 +61,8 @@ struct ballercade_machine {
     uint8_t scanline_irq_vector;
     uint64_t frame_phase;
     uint64_t sample_phase;
+    uint32_t sample_level_sum;
+    uint32_t sample_level_tstates;
     uint64_t total_tstates;
     uint64_t complete_frames;
 
@@ -394,6 +396,10 @@ static void sound_clock_tstate(ballercade_machine *machine, uint64_t timestamp) 
         }
     }
 
+    /* Averaging each sample's T-states keeps tones above the output Nyquist
+       rate from folding down as loud audible ones. */
+    machine->sample_level_sum += (uint32_t)sound_level(machine);
+    machine->sample_level_tstates++;
     machine->sample_phase += SAMPLE_RATE_NUMERATOR;
     if (machine->sample_phase >= cpu_clock_hz) {
         machine->sample_phase -= cpu_clock_hz;
@@ -401,9 +407,11 @@ static void sound_clock_tstate(ballercade_machine *machine, uint64_t timestamp) 
             machine->active_audio != NULL) {
             /* Each voice's 0..15 volume code is projected linearly to quarter-scale
                S16, so the four voices together stay in range. */
-            int32_t sample = sound_level(machine) * 546;
+            uint32_t sample = machine->sample_level_sum * 546u / machine->sample_level_tstates;
             machine->active_audio[machine->active_audio_written++] = (int16_t)sample;
         }
+        machine->sample_level_sum = 0;
+        machine->sample_level_tstates = 0;
     }
 }
 
@@ -597,6 +605,8 @@ ballercade_status ballercade_reset(ballercade_machine *machine) {
     machine->scanline_irq_driven_last_tick = false;
     machine->scanline_irq_vector = 0xffu;
     machine->sample_phase = 0;
+    machine->sample_level_sum = 0;
+    machine->sample_level_tstates = 0;
     machine->total_tstates = 0;
     machine->complete_frames = 0;
     machine->pins = z80_reset(&machine->cpu);

@@ -191,9 +191,12 @@ noise generator and vibrato clock.
 
 Voice volumes are four-bit codes: Tone A is the low half of port `0x16`, Tone
 B the high half, Tone C the low half of port `0x15`, and noise the high half of
-port `0x17`. Bit 5 of port `0x15` enables noise output. Each sample is the sum of
-the volumes of the voices that are high, times 546. One voice reaches 8,190 and
-all four reach 32,760. The public descriptions do not publish an internal
+port `0x17`. Bit 5 of port `0x15` enables noise output. The level at a T-state is
+the sum of the volumes of the voices that are high, times 546. Each sample is the
+mean level over the T-states since the previous sample, rounded down. This keeps
+tones above 24 kHz, which some software uses for silence, from folding down into
+loud audible tones. It is a simple filter, so some aliasing remains. One voice
+reaches 8,190 and all four reach 32,760. The public descriptions do not publish an internal
 resistor transfer curve or measured analog output levels, so this is a
 host-side digital projection, not a resistor-network measurement or hardware
 qualification.

@@ -73,6 +73,12 @@ static void request_buffers(ballercade_advance_request *r, const ballercade_inpu
     };
 }
 
+/* The CPU T-state at which sample `index` is taken. */
+static uint64_t sample_tstate(size_t index) {
+    return ((uint64_t)(index + 1u) * BALLERCADE_CPU_CLOCK_NUMERATOR + UINT64_C(383999)) /
+           UINT64_C(384000);
+}
+
 static uint32_t expected_audio_samples(uint64_t ticks) {
     return (uint32_t)((ticks * UINT64_C(384000)) / BALLERCADE_CPU_CLOCK_NUMERATOR);
 }
@@ -152,8 +158,13 @@ static bool test_magic(const fixture *f) {
         (((first_transition_tick - 1u) * UINT64_C(384000)) /
          BALLERCADE_CPU_CLOCK_NUMERATOR) + 1u;
     REQUIRE(sample_after_transition < result.audio_samples);
-    REQUIRE(audio[sample_after_transition - 2u] == 0);
-    REQUIRE(audio[sample_after_transition - 1u] == 8190);
+    /* The sample that straddles the edge is high for part of its T-states. */
+    const size_t edge = (size_t)sample_after_transition - 1u;
+    const uint64_t before = sample_tstate(edge - 1u);
+    const uint64_t high = sample_tstate(edge) - first_transition_tick + 1u;
+    REQUIRE(audio[edge - 1u] == 0);
+    REQUIRE(audio[edge] == (int)(high * 8190u / (sample_tstate(edge) - before)));
+    REQUIRE(audio[edge + 1u] == 8190);
     REQUIRE(audio[0] == 0);
     bool audio_nonconstant = false;
     for (size_t i = 1; i < result.audio_samples; i++) {
@@ -310,7 +321,8 @@ static bool test_block_io(const fixture *f) {
     REQUIRE(component_at(video[0], 4, 0, 0) == 73u);
     REQUIRE(memcmp(video[0], video[1], FRAME_BYTES) == 0);
     REQUIRE(sample_count[0] == sample_count[1] && sample_count[0] > 250u);
-    REQUIRE(audio[0][0] == 0 && audio[0][225] == 8190);
+    /* Sample 225 is high for 12 of its 37 T-states. */
+    REQUIRE(audio[0][0] == 0 && audio[0][225] == 2656 && audio[0][226] == 8190);
     REQUIRE(memcmp(audio[0], audio[1], sample_count[0] * sizeof(audio[0][0])) == 0);
     return true;
 }
@@ -387,52 +399,79 @@ static bool sound_frames(const fixture *f, const uint8_t registers[8], unsigned 
     return ok;
 }
 
-/* The CPU T-state at which sample `index` is taken. */
-static uint64_t sample_tstate(size_t index) {
-    return ((uint64_t)(index + 1u) * BALLERCADE_CPU_CLOCK_NUMERATOR + UINT64_C(383999)) /
-           UINT64_C(384000);
+/* A sample is the mean voice level over the T-states since the previous one. */
+typedef int (*level_at)(const uint8_t registers[8], uint64_t tstate);
+
+static int mean_sample(level_at level, const uint8_t registers[8], size_t index) {
+    uint64_t first = index == 0u ? 1u : sample_tstate(index - 1u) + 1u;
+    uint64_t last = sample_tstate(index);
+    uint64_t sum = 0;
+    for (uint64_t t = first; t <= last; t++) sum += (uint64_t)level(registers, t);
+    return (int)(sum * 546u / (last - first + 1u));
+}
+
+/* Master 99 clocks the tones at 256 + n * 100 T, and with counters starting at
+   zero each tone first toggles on its 256th clock. */
+static int tones_level(const uint8_t registers[8], uint64_t t) {
+    (void)registers;
+    const uint64_t first = 256u + 255u * 100u; /* 25,756 T */
+    if (t < first) return 0;
+    uint64_t clocks = (t - first) / 100u;
+    return (clocks % 2u < 1u ? 3 : 0)      /* A: toggles every clock. */
+           + (clocks % 4u < 2u ? 5 : 0)    /* B: every second clock. */
+           + (clocks % 8u < 4u ? 9 : 0);   /* C: every fourth clock. */
+}
+
+/* Tone A alone with divider zero toggles every master clock, so master 35
+   gives 24.9 kHz, above the output Nyquist rate. */
+static int ultrasonic_level(const uint8_t registers[8], uint64_t t) {
+    (void)registers;
+    const uint64_t first = 256u + 255u * 36u;
+    return t >= first && (t - first) / 36u % 2u == 0u ? 15 : 0;
 }
 
 /* Tones B and C have their own dividers and volumes and add to tone A. */
 static bool test_sound_tones(const fixture *f) {
-    /* Master 99 clocks the tones at 256 + n * 100 T, and with counters starting
-       at zero each tone first toggles on its 256th clock. */
     static const uint8_t registers[8] = {99, 0, 1, 3, 0, 9, 0x53, 0};
+    static const uint8_t ultrasonic[8] = {35, 0, 0, 0, 0, 0, 0x0f, 0};
     int16_t audio[800];
     size_t count = 0;
     REQUIRE(sound_frames(f, registers, 1u, audio, &count));
-    const uint64_t first = 256u + 255u * 100u; /* 25,756 T */
     bool sounded = false;
     for (size_t i = 0; i < count; i++) {
-        uint64_t t = sample_tstate(i);
-        int level = 0;
-        if (t >= first) {
-            uint64_t clocks = (t - first) / 100u;
-            if (clocks % 2u < 1u) level += 3;       /* A: toggles every clock. */
-            if (clocks % 4u < 2u) level += 5;       /* B: every second clock. */
-            if (clocks % 8u < 4u) level += 9;       /* C: every fourth clock. */
-        }
-        REQUIRE(audio[i] == level * 546);
-        sounded = sounded || level == 17;
+        REQUIRE(audio[i] == mean_sample(tones_level, registers, i));
+        sounded = sounded || audio[i] == 17 * 546;
     }
     REQUIRE(sounded);
+    REQUIRE(sound_frames(f, ultrasonic, 1u, audio, &count));
+    bool partial = false;
+    for (size_t i = 0; i < count; i++) {
+        REQUIRE(audio[i] == mean_sample(ultrasonic_level, ultrasonic, i));
+        partial = partial || (audio[i] > 0 && audio[i] < 15 * 546);
+    }
+    REQUIRE(partial);
     return true;
 }
 
 /* The noise generator shifts every 64 T from zero, filling with ones. Bit 14
    is first set by the 15th shift and first clear again at the 29th. */
+static int noise_level(const uint8_t registers[8], uint64_t t) {
+    (void)registers;
+    uint16_t noise = 0;
+    for (uint64_t i = 0; i < t / 64u; i++)
+        noise = (uint16_t)((noise << 1u) | (((noise >> 14u) & 1u) == ((noise >> 13u) & 1u)));
+    return (noise & 0x4000u) != 0u ? 15 : 0;
+}
+
 static bool test_sound_noise(const fixture *f) {
     static const uint8_t enabled[8] = {0, 0, 0, 0, 0, 0x20, 0, 0xf0};
     static const uint8_t disabled[8] = {0, 0, 0, 0, 0, 0x00, 0, 0xf0};
     int16_t audio[800];
     size_t count = 0;
+    REQUIRE(noise_level(enabled, 14u * 64u) == 0 && noise_level(enabled, 15u * 64u) == 15 &&
+            noise_level(enabled, 29u * 64u) == 0);
     REQUIRE(sound_frames(f, enabled, 1u, audio, &count));
-    for (size_t i = 0; i < count; i++) {
-        uint64_t shifts = sample_tstate(i) / 64u;
-        if (shifts < 15u) REQUIRE(audio[i] == 0);
-        else if (shifts < 29u) REQUIRE(audio[i] == 15 * 546);
-        else if (shifts == 29u) REQUIRE(audio[i] == 0);
-    }
+    for (size_t i = 0; i < count; i++) REQUIRE(audio[i] == mean_sample(noise_level, enabled, i));
     REQUIRE(sound_frames(f, disabled, 1u, audio, &count));
     for (size_t i = 0; i < count; i++) REQUIRE(audio[i] == 0);
     return true;
@@ -472,16 +511,21 @@ static bool test_sound_modulation(const fixture *f) {
         int16_t audio[3 * 800];
         size_t count = 0;
         REQUIRE(sound_frames(f, cases[which], 3u, audio, &count));
-        uint64_t next = 256u;
+        uint64_t next = 256u, t = 0;
         unsigned clocks = 0, rises = 0;
         for (size_t i = 0; i < count; i++) {
-            while (next <= sample_tstate(i)) {
-                clocks++;
-                next += modulated_period(cases[which], next);
+            uint64_t sum = 0, tstates = 0;
+            while (t < sample_tstate(i)) {
+                t++;
+                if (next <= t) {
+                    clocks++;
+                    next += modulated_period(cases[which], next);
+                }
+                sum += clocks >= 256u && (clocks - 256u) % 2u == 0u ? 15u : 0u;
+                tstates++;
             }
-            bool high = clocks >= 256u && (clocks - 256u) % 2u == 0u;
-            REQUIRE((audio[i] != 0) == high);
-            rises += high && i > 0u && audio[i - 1u] == 0;
+            REQUIRE(audio[i] == (int)(sum * 546u / tstates));
+            rises += i > 0u && audio[i] != 0 && audio[i - 1u] == 0;
         }
         REQUIRE(rises > 10u);
     }
