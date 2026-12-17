@@ -57,9 +57,22 @@ jobs:
 
   private-paths:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - run: tools/check-public-tree.sh --history HEAD
+
+  # The one check branch protection needs from this workflow.
+  required:
+    if: ${{ always() }}
+    needs: [public-gate, private-paths]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          PUBLIC_GATE: ${{ needs.public-gate.result }}
+          PRIVATE_PATHS: ${{ needs.private-paths.result }}
+        run: test "$PUBLIC_GATE" = success && test "$PRIVATE_PATHS" = success

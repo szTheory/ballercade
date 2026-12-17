@@ -1,0 +1,67 @@
+# Publishes a draft release after Linux, macOS and Windows pass on its commit.
+# Run it from the ref the draft release's tag points at.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the draft release to publish
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: tools/check-public-tree.sh --history HEAD
+      - run: sh tools/test-public.sh
+      - run: sh tools/test-public.sh --sanitizers
+      - run: sh tools/test-libfuturo-provider.sh
+      - run: sh tools/test-libfuturo-provider.sh --sanitizers
+
+  platforms:
+    uses: ./.github/workflows/platforms.yml
+    permissions:
+      actions: read
+      contents: read
+
+  publish:
+    # Runs even after a failure, then an explicit check: a skipped platform job must fail the release.
+    if: ${{ !cancelled() }}
+    needs: [linux, platforms]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      LINUX: ${{ needs.linux.result }}
+      PLATFORMS: ${{ needs.platforms.result }}
+      TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Require every platform
+        run: test "$LINUX" = success && test "$PLATFORMS" = success
+      - name: Require a run from the tag itself
+        run: test "$GITHUB_REF" = "refs/tags/$TAG"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require the draft's Linux package, built from this commit
+        run: |
+          set -eu
+          package="ballercade-$TAG-linux-x86_64.zip"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$package" --dir "$RUNNER_TEMP/release"
+          python3 -I tools/verify-deck-candidate.py "$RUNNER_TEMP/release/$package"
+          built="$(unzip -p "$RUNNER_TEMP/release/$package" candidate-manifest.json |
+              python3 -I -c 'import json, sys; print(json.load(sys.stdin)["source_sha"])')"
+          test "$built" = "$GITHUB_SHA"
+      - name: Publish the draft
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false

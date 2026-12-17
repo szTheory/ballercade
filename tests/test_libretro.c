@@ -8,12 +8,12 @@
 #include "libretro.h"
 
 #include <stdarg.h>
-#include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <unistd.h>
+
+#include "host_compat.h"
 
 enum {
     PIXEL_COUNT = BALLERCADE_VIDEO_WIDTH * BALLERCADE_VIDEO_HEIGHT,
@@ -198,7 +198,7 @@ static bool write_file(const char *path, const uint8_t *bytes, size_t size) {
 static bool make_system_directory(char directory[SYSTEM_PATH_CAPACITY],
                                   char firmware_path[SYSTEM_PATH_CAPACITY],
                                   const uint8_t firmware[BALLERCADE_FIRMWARE_BYTES]) {
-    memcpy(directory, "/tmp/ballercade-libretro.XXXXXX", sizeof("/tmp/ballercade-libretro.XXXXXX"));
+    memcpy(directory, BALLERCADE_SCRATCH_PATTERN, sizeof(BALLERCADE_SCRATCH_PATTERN));
     if (mkdtemp(directory) == NULL) return false;
     int written = snprintf(firmware_path, SYSTEM_PATH_CAPACITY,
                            "%s/ballercade-boot.bin", directory);

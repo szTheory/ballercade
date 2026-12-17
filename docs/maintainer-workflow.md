@@ -30,6 +30,11 @@ Run the public history check on pull requests and pushes to main. Add the
 portable build and synthetic fixture gate with the first machine slice. Keep
 that gate runnable from a clean public checkout.
 
+Pull requests run on Linux only. macOS and Windows must pass before a release,
+and run weekly when main has changed. Publish only through the Release workflow:
+push the tag, create a draft release for it with the Linux package built from
+that commit, then run the workflow from the tag. Publishing the draft by hand skips the platform checks.
+
 Publish an experimental prerelease as soon as the first installable artifact
 passes its documented acceptance checks. Publish subsequent versions at
 natural delivery points, such as a verified player-visible fix or a newly
