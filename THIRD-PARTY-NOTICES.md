@@ -9,7 +9,7 @@ not choose or grant a project-wide license for Ballercade.
 | --- | --- | --- |
 | chips Z80 header | `https://github.com/floooh/chips`, `chips/z80.h`, commit `7ef8776f637a6424ac615da64de6b968b06de791` | `6ca70ffd91b1bdbaf00f7a41e7092b326145fd1c95dcdd7bb01183370de734f3`; used by the native machine and compiled into the optional experimental LibFuturo provider SDK |
 | Libretro API header | `https://github.com/libretro/libretro-common`, `include/libretro.h`, commit `ae22debd425c33fe355ac2e51d9a140d7e8b3fa6` | `469b0fbe2919ca9f5372b48a94ff8af51f70ee00c364798ec70670ecf6b7f9da`; used by the optional Libretro module and ABI tests |
-| LibFuturo | `https://github.com/szTheory/libfuturo.git`, tag `v0.1.0`, commit `784e6295262390b7d3d45006604e3fbb9a09c95a` | Optional source control and experimental provider SDK; fetched in a disposable build tree and installed only to a task-owned staging prefix |
+| LibFuturo | `https://github.com/szTheory/libfuturo.git`, tag `v0.1.0`, commit `5b290d6c5a6df08a27b491e7e94346aad6a6250a` | Optional source control and experimental provider SDK; fetched in a disposable build tree and installed only to a task-owned staging prefix |
 | Nesturbator | `https://github.com/szTheory/nesturbator.git`, tag `v0.1.12`, commit `2338608ab184f040620a30d17756f5e06a42d4e3` | Transitive LibFuturo core; its static archive and upstream notices are installed with the experimental SDK |
 
 The generated firmware and cartridge fixtures are original Ballercade test

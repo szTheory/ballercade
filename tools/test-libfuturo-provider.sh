@@ -35,7 +35,7 @@ consumer_project="$tmp_root/consumer project"
 consumer_build="$tmp_root/consumer build"
 negative_build="$tmp_root/negative consumer build"
 parallelism=${CMAKE_BUILD_PARALLEL_LEVEL:-2}
-libfuturo_pin=784e6295262390b7d3d45006604e3fbb9a09c95a
+libfuturo_pin=5b290d6c5a6df08a27b491e7e94346aad6a6250a
 nesturbator_pin=2338608ab184f040620a30d17756f5e06a42d4e3
 z80_sha=6ca70ffd91b1bdbaf00f7a41e7092b326145fd1c95dcdd7bb01183370de734f3
 
