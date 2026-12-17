@@ -81,14 +81,18 @@ modulation mode for about half a second. It needs no interrupt, so the pinned
 MAME can run it. Capture both sides and compare:
 
     python3 -I tools/reference/generate-sound-cart.py DIR/cart.bin
-    ballercade-run --firmware astro.bin --cart DIR/cart.bin --frames 300 --dump-audio DIR/candidate.s16
-    balcade astrocde -rompath roms -cart DIR/cart.bin -video none -sound none -wavwrite DIR/reference.wav -seconds_to_run 6
+    ballercade-run --firmware astro.bin --cart DIR/cart.bin --frames 450 --dump-audio DIR/candidate.s16
+    balcade astrocde -rompath roms -cart DIR/cart.bin -video none -sound none -wavwrite DIR/reference.wav -seconds_to_run 9
     python3 -I tools/reference/compare-audio.py DIR/candidate.s16 DIR/reference.wav
 
 `astro.bin` is the generated firmware, as for the screen comparison. The tool
 finds one alignment on the noise segment, averages both captures over six
-samples and prints a correlation per segment. It exits 1 if any is below 0.9.
-It compares waveform shape, not level.
+samples and prints a correlation and a level per segment. Levels are RMS around
+the mean, relative to the first tone, so overall gain and DC offset are not
+compared. It exits 1 if a correlation is below 0.9 or two levels differ by more
+than 0.1; the above-Nyquist tone and the silent segment are judged on level
+only. `tests/test_compare_audio.py` checks the comparator itself in CI. CI never
+runs MAME.
 
 ## Reference oracle (local only)
 
