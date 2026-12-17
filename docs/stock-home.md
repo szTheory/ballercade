@@ -167,7 +167,13 @@ Libretro adapter maps keys 0 to 9 as follows:
 In Libretro with the Joypad controller selected, RetroPad X, Y and B press keypad
 1, 2 and 3. With the Joypad or Keyboard controller selected, the number row and
 numeric pad press keypad 0 to 9. Other controller types give neutral keypad
-input, and other keypad bits are not mapped by the adapter. The reset default for rotary
+input, and other keypad bits are not mapped by the adapter.
+
+With the Joypad controller, holding L or R turns player one's knob down or up by
+2 each frame, stopping at 0 and 255. The knob stays where it is left, including
+across a console reset; loading content returns it to the midpoint. With the
+Keyboard controller it keeps its value, and with no controller it reads 128.
+The reset default for rotary
 values is the documented API midpoint 128; this is a deterministic profile
 default, not a claim about a physical controller position. Rotary and keypad
 inputs do not change the first digital-controller witness. Input is copied at
