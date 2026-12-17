@@ -357,12 +357,67 @@ static void sound_clock_tstate(ballercade_machine *machine, uint64_t timestamp) 
     }
 }
 
-static uint8_t pixel_component(uint8_t color_register) {
-    uint16_t intensity = (uint16_t)(color_register & 0x07u);
-    return (uint8_t)((intensity * 255u + 3u) / 7u);
+static void decode_color(uint8_t color_register, uint8_t rgb[3]) {
+    /* Fixed-point RGB offsets (scale 100000) from the pinned MAME Astrocade
+       model: R-Y = .75*sin(hue angle), B-Y = 1.15*cos(hue angle),
+       G-Y = (-.299*(R-Y) - .114*(B-Y))/.587. Hue steps are 1/32 turn. */
+    static const int32_t chroma[32][3] = {
+        {     0,      0,       0},
+        { 14632, -29358,  112790},
+        { 28701, -35253,  106246},
+        { 41668, -39794,   95619},
+        { 53033, -42806,   81317},
+        { 62360, -44172,   63891},
+        { 69291, -43842,   44009},
+        { 73559, -41826,   22435},
+        { 75000, -38203,       0},
+        { 73559, -33112,  -22435},
+        { 69291, -26748,  -44009},
+        { 62360, -19356,  -63891},
+        { 53033, -11221,  -81317},
+        { 41668,  -2654,  -95619},
+        { 28701,   6014, -106246},
+        { 14632,  14452, -112790},
+        {     0,  22334, -115000},
+        {-14632,  29358, -112790},
+        {-28701,  35253, -106246},
+        {-41668,  39794,  -95619},
+        {-53033,  42806,  -81317},
+        {-62360,  44172,  -63891},
+        {-69291,  43842,  -44009},
+        {-73559,  41826,  -22435},
+        {-75000,  38203,       0},
+        {-73559,  33112,   22435},
+        {-69291,  26748,   44009},
+        {-62360,  19356,   63891},
+        {-53033,  11221,   81317},
+        {-41668,   2654,   95619},
+        {-28701,  -6014,  106246},
+        {-14632, -14452,  112790},
+    };
+    int32_t intensity = color_register & 0x07u;
+    unsigned hue = color_register >> 3u;
+    if (hue == 0u) {
+        uint8_t gray = (uint8_t)((intensity * 255 + 3) / 7);
+        rgb[0] = rgb[1] = rgb[2] = gray;
+        return;
+    }
+
+    /* Use an exact luminance of 2*intensity/15 before clamping to RGB8. */
+    const int32_t scale = 15 * INT32_C(100000);
+    for (unsigned channel = 0; channel < 3u; channel++) {
+        int32_t level = intensity * INT32_C(200000) + 15 * chroma[hue][channel];
+        if (level < 0) level = 0;
+        if (level > scale) level = scale;
+        rgb[channel] = (uint8_t)(level * 255 / scale);
+    }
 }
 
 static void render_rgb24(const ballercade_machine *machine, uint8_t *rgb24) {
+    uint8_t palette[8][3];
+    for (unsigned index = 0; index < 8u; index++) {
+        decode_color(machine->palette[index], palette[index]);
+    }
     for (unsigned y = 0; y < BALLERCADE_VIDEO_HEIGHT; y++) {
         bool blank = y * 2u >= machine->vertical_blank;
         for (unsigned x = 0; x < BALLERCADE_VIDEO_WIDTH; x++) {
@@ -372,11 +427,8 @@ static void render_rgb24(const ballercade_machine *machine, uint8_t *rgb24) {
             uint8_t pixel = (uint8_t)((packed >> shift) & 0x03u);
             uint8_t register_index = pixel;
             if ((x / 4u) < machine->horizontal_boundary) register_index = (uint8_t)(register_index + 4u);
-            uint8_t component = pixel_component(machine->palette[register_index]);
             size_t offset = ((size_t)y * BALLERCADE_VIDEO_WIDTH + x) * 3u;
-            rgb24[offset] = component;
-            rgb24[offset + 1u] = component;
-            rgb24[offset + 2u] = component;
+            memcpy(rgb24 + offset, palette[register_index], sizeof(palette[register_index]));
         }
     }
 }

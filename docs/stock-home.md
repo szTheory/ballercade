@@ -81,6 +81,14 @@ projection is `(intensity * 255 + 3) / 7`, yielding RGB values 0, 73, 146, and
 and the eight output color-register ports; it does not define this host RGB
 conversion as an analog capture.
 
+For hue codes 1–31, the renderer uses the high five register bits to select
+fixed-point RGB offsets derived from the pinned MAME Astrocade model. Pink
+(`0x3c`), yellow (`0x7c`), green (`0xbc`), and blue (`0xfc`) at the same
+intensity give RGB values (255, 29, 193), (173, 172, 0), (0, 242, 78), and
+(98, 99, 255), respectively. The conversion is a digital approximation.
+Original-hardware color accuracy remains open.
+[Pinned MAME palette model](https://github.com/mamedev/mame/blob/148ff819fe7d13dde7a208f65566f4e747b5f3c5/src/mame/bally/astrocde_v.cpp#L92)
+
 Port `0x0a` selects the first blank raster line in home coordinates. In
 low-resolution mode each output row samples the first of its two raster
 lines. At and beyond the blank line, the renderer uses the background pixel

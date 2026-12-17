@@ -315,6 +315,47 @@ static bool test_block_io(const fixture *f) {
     return true;
 }
 
+static bool test_palette_rgb(const fixture *f) {
+    uint8_t cart[BALLERCADE_CART_BYTES] = {
+        0x3e, 0x3c, 0xd3, 0x00,       /* Pink. */
+        0x3e, 0x7c, 0xd3, 0x01,       /* Yellow. */
+        0x3e, 0xbc, 0xd3, 0x02,       /* Green. */
+        0x3e, 0xfc, 0xd3, 0x03,       /* Blue. */
+        0x3e, 0x02, 0xd3, 0x05,       /* Left palette levels 0, 2, 4, 7. */
+        0x3e, 0x04, 0xd3, 0x06,
+        0x3e, 0x07, 0xd3, 0x07,
+        0x3e, 0x01, 0xd3, 0x09,       /* Left palette for the first byte. */
+        0x3e, 0x1b, 0x32, 0x00, 0x40, /* Pixels 0, 1, 2, 3 on both sides. */
+        0x32, 0x01, 0x40,
+        0x76,
+    };
+    fixture test = {f->boot, cart};
+    ballercade_machine *machine = new_loaded_machine(&test);
+    REQUIRE(machine != NULL);
+    uint8_t video[FRAME_BYTES];
+    int16_t audio[800];
+    ballercade_input input = make_input(0);
+    ballercade_advance_request request;
+    request_buffers(&request, &input, video, sizeof(video), audio, 800, NULL, 0,
+                    BALLERCADE_MAX_ADVANCE_TSTATES);
+    ballercade_advance_result result = ballercade_advance(machine, &request);
+    ballercade_destroy(machine);
+    REQUIRE(result.status == BALLERCADE_OK && result.frame_complete);
+
+    /* Chromatic samples from the pinned MAME Astrocade model at luma 8/15.
+       Hue zero retains Ballercade's documented grayscale levels. */
+    static const uint8_t expected[][3] = {
+        {0, 0, 0}, {73, 73, 73}, {146, 146, 146}, {255, 255, 255},
+        {255, 29, 193}, {173, 172, 0}, {0, 242, 78}, {98, 99, 255},
+    };
+    for (unsigned x = 0; x < sizeof(expected) / sizeof(expected[0]); x++) {
+        for (unsigned channel = 0; channel < 3; channel++) {
+            REQUIRE(component_at(video, x, 0, channel) == expected[x][channel]);
+        }
+    }
+    return true;
+}
+
 static bool test_magic_expand(const fixture *f) {
     static const uint8_t program[] = {
         0x3e, 0x09, 0xd3, 0x19,       /* Map zero to 1 and one to 2. */
@@ -2060,6 +2101,7 @@ int main(int argc, char **argv) {
     else if (strcmp(case_name, "ports") == 0) ok = test_ports(&f);
     else if (strcmp(case_name, "bus") == 0) ok = test_bus(&f);
     else if (strcmp(case_name, "block_io") == 0) ok = test_block_io(&f);
+    else if (strcmp(case_name, "palette_rgb") == 0) ok = test_palette_rgb(&f);
     else if (strcmp(case_name, "scanline_irq") == 0) ok = test_scanline_irq(&f);
     else if (strcmp(case_name, "irq_pulse") == 0) ok = test_irq_pulse(&f);
     else if (strcmp(case_name, "irq_clearing") == 0) ok = test_irq_clearing(&f);
