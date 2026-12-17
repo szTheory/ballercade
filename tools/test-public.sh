@@ -37,16 +37,18 @@ cmake -S . -B "$build_dir" \
 cmake --build "$build_dir" --parallel "$parallelism" --target \
     ballercade_native_gate ballercade_libretro_gate ballercade_libfuturo_gate
 ctest --test-dir "$build_dir" --output-on-failure --stop-on-failure \
+    --parallel "${CTEST_PARALLEL_LEVEL:-4}" \
     --no-tests=error -L '^ballercade$'
-if [ "$sanitizers" = ON ]; then
-    sh tools/check-magic-mutation.sh --sanitizers
-else
+# The mutation check proves that the tests reject wrong rules. One plain run
+# shows that; rebuilding every mutant again under sanitizers adds no coverage of
+# shipped code. The script still accepts --sanitizers for manual use.
+if [ "$sanitizers" = OFF ]; then
     sh tools/check-magic-mutation.sh
 fi
 
 if [ "$sanitizers" = ON ]; then
     printf '%s\n' \
-        'Public sanitizer gate passed: native, Libretro, pinned LibFuturo control/reference, and Magic oracle mutation.'
+        'Public sanitizer gate passed: native, Libretro, and pinned LibFuturo control/reference.'
 else
     printf '%s\n' \
         'Public gate passed: native, Libretro, pinned LibFuturo control/reference, and Magic oracle mutation.'
