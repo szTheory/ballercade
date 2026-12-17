@@ -207,6 +207,7 @@ static int run_frames(ballercade_machine *machine, uint64_t frames, const char *
         magic = NULL;
         goto write_failed;
     }
+    magic = NULL;
     if (pcm != NULL && fclose(pcm) != 0) {
         pcm = NULL;
         goto write_failed;

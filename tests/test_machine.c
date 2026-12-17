@@ -1,6 +1,7 @@
 #include "ballercade.h"
 #include "machine_debug.h"
 
+#include <math.h>
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -327,42 +328,62 @@ static bool test_block_io(const fixture *f) {
     return true;
 }
 
-static bool test_palette_rgb(const fixture *f) {
-    uint8_t cart[BALLERCADE_CART_BYTES] = {
-        0x3e, 0x3c, 0xd3, 0x00,       /* Pink. */
-        0x3e, 0x7c, 0xd3, 0x01,       /* Yellow. */
-        0x3e, 0xbc, 0xd3, 0x02,       /* Green. */
-        0x3e, 0xfc, 0xd3, 0x03,       /* Blue. */
-        0x3e, 0x02, 0xd3, 0x05,       /* Left palette levels 0, 2, 4, 7. */
-        0x3e, 0x04, 0xd3, 0x06,
-        0x3e, 0x07, 0xd3, 0x07,
-        0x3e, 0x01, 0xd3, 0x09,       /* Left palette for the first byte. */
-        0x3e, 0x1b, 0x32, 0x00, 0x40, /* Pixels 0, 1, 2, 3 on both sides. */
-        0x32, 0x01, 0x40,
-        0x76,
+/* The pinned MAME Astrocade palette, in its own floating-point form. Ballercade
+   keeps a documented grayscale for hue zero. */
+static void reference_color(unsigned value, uint8_t rgb[3]) {
+    unsigned hue = value >> 3u, intensity = value & 7u;
+    if (hue == 0u) {
+        rgb[0] = rgb[1] = rgb[2] = (uint8_t)((intensity * 255u + 3u) / 7u);
+        return;
+    }
+    const double angle = (hue / 32.0) * (2.0 * 3.14159265358979323846);
+    const float ry = (float)(0.75 * sin(angle));
+    const float by = (float)(1.15 * cos(angle));
+    const float y = (float)(2u * intensity / 15.0);
+    const int raw[3] = {
+        (int)((ry + y) * 255),
+        (int)(((y - 0.299f * (ry + y) - 0.114f * (by + y)) / 0.587f) * 255),
+        (int)((by + y) * 255),
     };
-    fixture test = {f->boot, cart};
-    ballercade_machine *machine = new_loaded_machine(&test);
-    REQUIRE(machine != NULL);
-    uint8_t video[FRAME_BYTES];
-    int16_t audio[800];
-    ballercade_input input = make_input(0);
-    ballercade_advance_request request;
-    request_buffers(&request, &input, video, sizeof(video), audio, 800, NULL, 0,
-                    BALLERCADE_MAX_ADVANCE_TSTATES);
-    ballercade_advance_result result = ballercade_advance(machine, &request);
-    ballercade_destroy(machine);
-    REQUIRE(result.status == BALLERCADE_OK && result.frame_complete);
+    for (unsigned channel = 0; channel < 3u; channel++)
+        rgb[channel] = (uint8_t)(raw[channel] < 0 ? 0 : raw[channel] > 255 ? 255 : raw[channel]);
+}
 
-    /* Chromatic samples from the pinned MAME Astrocade model at luma 8/15.
-       Hue zero retains Ballercade's documented grayscale levels. */
-    static const uint8_t expected[][3] = {
-        {0, 0, 0}, {73, 73, 73}, {146, 146, 146}, {255, 255, 255},
-        {255, 29, 193}, {173, 172, 0}, {0, 242, 78}, {98, 99, 255},
-    };
-    for (unsigned x = 0; x < sizeof(expected) / sizeof(expected[0]); x++) {
-        for (unsigned channel = 0; channel < 3; channel++) {
-            REQUIRE(component_at(video, x, 0, channel) == expected[x][channel]);
+static bool test_palette_rgb(const fixture *f) {
+    for (unsigned base = 0; base < 256u; base += 8u) {
+        uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+        size_t length = 0;
+        for (unsigned port = 0; port < 8u; port++) {
+            const uint8_t load[] = {0x3e, (uint8_t)(base + port), 0xd3, (uint8_t)port};
+            memcpy(cart + length, load, sizeof(load));
+            length += sizeof(load);
+        }
+        static const uint8_t draw[] = {
+            0x3e, 0x01, 0xd3, 0x09,       /* Left palette for the first byte. */
+            0x3e, 0x1b, 0x32, 0x00, 0x40, /* Pixels 0, 1, 2, 3 on both sides. */
+            0x32, 0x01, 0x40,
+            0x76,
+        };
+        memcpy(cart + length, draw, sizeof(draw));
+        fixture test = {f->boot, cart};
+        ballercade_machine *machine = new_loaded_machine(&test);
+        REQUIRE(machine != NULL);
+        uint8_t video[FRAME_BYTES];
+        int16_t audio[800];
+        ballercade_input input = make_input(0);
+        ballercade_advance_request request;
+        request_buffers(&request, &input, video, sizeof(video), audio, 800, NULL, 0,
+                        BALLERCADE_MAX_ADVANCE_TSTATES);
+        ballercade_advance_result result = ballercade_advance(machine, &request);
+        ballercade_destroy(machine);
+        REQUIRE(result.status == BALLERCADE_OK && result.frame_complete);
+        /* Columns 0..3 show registers 4..7; columns 4..7 show registers 0..3. */
+        for (unsigned x = 0; x < 8u; x++) {
+            uint8_t expected[3];
+            reference_color(base + ((x + 4u) & 7u), expected);
+            for (unsigned channel = 0; channel < 3; channel++) {
+                REQUIRE(component_at(video, x, 0, channel) == expected[channel]);
+            }
         }
     }
     return true;
@@ -483,7 +504,7 @@ static uint64_t modulated_period(const uint8_t registers[8], uint64_t at) {
     uint64_t period = (uint64_t)registers[0] + 1u;
     if ((registers[5] & 0x10u) == 0u) {
         if (((shifts >> (registers[4] >> 6u)) & 0x200u) == 0u) period -= registers[4] & 0x3fu;
-        return period;
+        return ((period - 1u) & 0xffu) + 1u; /* The 8-bit reload wraps. */
     }
     uint16_t noise = 0;
     for (uint64_t i = 0; i < shifts; i++)
@@ -493,7 +514,7 @@ static uint64_t modulated_period(const uint8_t registers[8], uint64_t at) {
     for (unsigned bit = 0; bit < 8u; bit++)
         if ((registers[7] & (0x80u >> bit)) != 0u && ((noise >> (7u + bit)) & 1u) != 0u)
             added += 0x80u >> bit;
-    return period - added;
+    return ((period - added - 1u) & 0xffu) + 1u;
 }
 
 /* Vibrato and noise modulation both add to the master counter's reload, which
@@ -506,11 +527,15 @@ static bool test_sound_modulation(const fixture *f) {
         {199, 0, 0, 0, 40, 0x10, 0x0f, 0},        /* Noise mode, empty mask. */
         {199, 0, 0, 0, 0, 0x10, 0x0f, 0x80},      /* One reversed noise bit. */
         {255, 0, 0, 0, 0, 0x10, 0x0f, 0x7f},      /* The other seven. */
+        {199, 0, 0, 0, 0x80 | 40, 0x00, 0x0f, 0}, /* Quarter speed. */
+        {199, 0, 0, 0, 0xc0 | 40, 0x00, 0x0f, 0}, /* Eighth speed. */
+        {199, 0, 0, 0, 0x3f, 0x00, 0x0f, 0},      /* Every depth bit. */
+        {20, 0, 0, 0, 40, 0x00, 0x0f, 0},         /* Reload wraps. */
     };
     for (size_t which = 0; which < sizeof(cases) / sizeof(cases[0]); which++) {
-        int16_t audio[3 * 800];
+        static int16_t audio[12 * 800];
         size_t count = 0;
-        REQUIRE(sound_frames(f, cases[which], 3u, audio, &count));
+        REQUIRE(sound_frames(f, cases[which], 12u, audio, &count));
         uint64_t next = 256u, t = 0;
         unsigned clocks = 0, rises = 0;
         for (size_t i = 0; i < count; i++) {
@@ -528,6 +553,53 @@ static bool test_sound_modulation(const fixture *f) {
             rises += i > 0u && audio[i] != 0 && audio[i - 1u] == 0;
         }
         REQUIRE(rises > 10u);
+    }
+    return true;
+}
+
+/* Reset clears every oscillator, phase and noise state: after it, a program that
+   plays all voices sounds exactly as it does from a fresh load. */
+static bool test_sound_reset(const fixture *f) {
+    static const uint8_t cases[][8] = {
+        {31, 1, 3, 7, 0x40 | 20, 0x2f, 0x97, 0xf0}, /* Vibrato and noise voice. */
+        {99, 2, 5, 9, 0, 0x3f, 0x97, 0xf5},         /* Noise modulation. */
+    };
+    for (size_t which = 0; which < sizeof(cases) / sizeof(cases[0]); which++) {
+        uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+        size_t length = 0;
+        for (uint8_t i = 0; i < 8u; i++) {
+            const uint8_t load[] = {0x3e, cases[which][i], 0xd3, (uint8_t)(0x10u + i)};
+            memcpy(cart + length, load, sizeof(load));
+            length += sizeof(load);
+        }
+        cart[length] = 0x76; /* HALT. */
+        fixture test = {f->boot, cart};
+        ballercade_machine *fresh = new_loaded_machine(&test);
+        ballercade_machine *used = new_loaded_machine(&test);
+        REQUIRE(fresh != NULL && used != NULL);
+        uint8_t video[FRAME_BYTES];
+        ballercade_input input = make_input(0);
+        int16_t audio[2][800];
+        ballercade_advance_request request;
+        /* Stop away from a frame boundary so every phase is mid-way. */
+        request_buffers(&request, &input, video, sizeof(video), audio[1], 800, NULL, 0, 12345u);
+        REQUIRE(ballercade_advance(used, &request).status == BALLERCADE_OK);
+        REQUIRE(ballercade_reset(used) == BALLERCADE_OK);
+        for (unsigned frame = 0; frame < 3; frame++) {
+            ballercade_machine *machines[2] = {fresh, used};
+            size_t samples[2];
+            for (size_t i = 0; i < 2; i++) {
+                request_buffers(&request, &input, video, sizeof(video), audio[i], 800, NULL, 0,
+                                BALLERCADE_MAX_ADVANCE_TSTATES);
+                ballercade_advance_result result = ballercade_advance(machines[i], &request);
+                REQUIRE(result.status == BALLERCADE_OK && result.frame_complete);
+                samples[i] = result.audio_samples;
+            }
+            REQUIRE(samples[0] == samples[1]);
+            REQUIRE(memcmp(audio[0], audio[1], samples[0] * sizeof(int16_t)) == 0);
+        }
+        ballercade_destroy(fresh);
+        ballercade_destroy(used);
     }
     return true;
 }
@@ -2281,6 +2353,7 @@ int main(int argc, char **argv) {
     else if (strcmp(case_name, "sound_tones") == 0) ok = test_sound_tones(&f);
     else if (strcmp(case_name, "sound_noise") == 0) ok = test_sound_noise(&f);
     else if (strcmp(case_name, "sound_modulation") == 0) ok = test_sound_modulation(&f);
+    else if (strcmp(case_name, "sound_reset") == 0) ok = test_sound_reset(&f);
     else if (strcmp(case_name, "scanline_irq") == 0) ok = test_scanline_irq(&f);
     else if (strcmp(case_name, "irq_pulse") == 0) ok = test_irq_pulse(&f);
     else if (strcmp(case_name, "irq_clearing") == 0) ok = test_irq_clearing(&f);

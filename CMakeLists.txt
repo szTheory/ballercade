@@ -82,12 +82,13 @@ add_custom_target(ballercade_polled_cart_file DEPENDS "${BALLERCADE_POLLED_CART_
 
 add_executable(ballercade_machine_tests tests/test_machine.c)
 add_dependencies(ballercade_machine_tests ballercade_fixture_files)
-target_link_libraries(ballercade_machine_tests PRIVATE ballercade_machine_debug)
+target_link_libraries(ballercade_machine_tests PRIVATE ballercade_machine_debug
+                          $<$<NOT:$<BOOL:${MSVC}>>:m>)
 if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(ballercade_machine_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 endif()
 
-foreach(test_name IN ITEMS magic magic_expand magic_transform intercept ports bus block_io palette_rgb sound_tones sound_noise sound_modulation scanline_irq irq_pulse irq_clearing irq_trace reset devices boundaries determinism port08_dump)
+foreach(test_name IN ITEMS magic magic_expand magic_transform intercept ports bus block_io palette_rgb sound_tones sound_noise sound_modulation sound_reset scanline_irq irq_pulse irq_clearing irq_trace reset devices boundaries determinism port08_dump)
   add_test(NAME "ballercade_${test_name}"
     COMMAND ballercade_machine_tests --case "${test_name}"
       --boot "${BALLERCADE_BOOT_FILE}" --cart "${BALLERCADE_CART_FILE}")
