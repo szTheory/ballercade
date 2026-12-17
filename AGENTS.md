@@ -26,8 +26,14 @@ Ballercade is a portable-C emulator project for the Bally Astrocade home console
 - For each CI/CD run or rerun, inspect queue delays, job and step timings, and
   failure logs during the run and at completion. Shorten time to actionable
   feedback where measurements support it. Before narrowing a check, account
-  for its unique coverage and diagnostics. Record improvements that need
-  separate scope.
+  for its unique coverage and diagnostics. Look for low-value or duplicate
+  checks and for ways to surface failures earlier. Record improvements that
+  need separate scope.
+- Do not spend CI runs on guidance-only Markdown such as this file: run
+  `tools/check-public-tree.sh --history HEAD` locally and put `[skip ci]` in the
+  commit message. Files under `docs/` ship in the package and still need CI.
+- Keep lessons from a session durable: fix them at once, or record them as
+  OpenGSD todos or seeds in `.planning`.
 - Maintainers with planning access should read `.planning/bootstrap/START-HERE.md`
   before OpenGSD kickoff and keep `.planning` in its own ignored Git checkout.
   Public contributors and CI can work from the public tree alone.
