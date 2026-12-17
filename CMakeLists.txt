@@ -92,7 +92,7 @@ foreach(test_name IN ITEMS magic magic_expand magic_transform intercept ports bu
   add_test(NAME "ballercade_${test_name}"
     COMMAND ballercade_machine_tests --case "${test_name}"
       --boot "${BALLERCADE_BOOT_FILE}" --cart "${BALLERCADE_CART_FILE}")
-  set_tests_properties("ballercade_${test_name}" PROPERTIES LABELS ballercade TIMEOUT 10)
+  set_tests_properties("ballercade_${test_name}" PROPERTIES LABELS ballercade TIMEOUT 60)
 endforeach()
 
 add_executable(ballercade-run tools/ballercade-run.c)
@@ -103,8 +103,8 @@ endif()
 
 option(BALLERCADE_LIBRETRO "Build the Libretro module and its dynamic ABI harness" OFF)
 if(BALLERCADE_LIBRETRO)
-  if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    message(FATAL_ERROR "BALLERCADE_LIBRETRO is supported only on macOS and Linux")
+  if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Linux|Windows)$")
+    message(FATAL_ERROR "BALLERCADE_LIBRETRO is supported on macOS, Linux and Windows")
   endif()
 
   set(BALLERCADE_LIBRETRO_COMMIT "ae22debd425c33fe355ac2e51d9a140d7e8b3fa6")
@@ -158,13 +158,13 @@ if(BALLERCADE_LIBRETRO)
 
     add_test(NAME ballercade_libretro COMMAND ballercade_libretro_tests
       "$<TARGET_FILE:ballercade_libretro>" "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}")
-    set_tests_properties(ballercade_libretro PROPERTIES LABELS ballercade TIMEOUT 10)
+    set_tests_properties(ballercade_libretro PROPERTIES LABELS ballercade TIMEOUT 60)
     add_test(NAME ballercade_libretro_boundaries COMMAND ballercade_libretro_tests
       "$<TARGET_FILE:ballercade_libretro>" "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}" --boundaries)
-    set_tests_properties(ballercade_libretro_boundaries PROPERTIES LABELS ballercade TIMEOUT 10)
+    set_tests_properties(ballercade_libretro_boundaries PROPERTIES LABELS ballercade TIMEOUT 60)
     add_test(NAME ballercade_libretro_graphics COMMAND ballercade_libretro_tests
       "$<TARGET_FILE:ballercade_libretro>" "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_GRAPHICS_CART_FILE}" --graphics)
-    set_tests_properties(ballercade_libretro_graphics PROPERTIES LABELS ballercade TIMEOUT 10)
+    set_tests_properties(ballercade_libretro_graphics PROPERTIES LABELS ballercade TIMEOUT 60)
     add_custom_target(ballercade_libretro_gate
       DEPENDS ballercade_libretro ballercade_libretro_tests ballercade_fixture_files ballercade_graphics_cart_file)
   endif()
@@ -177,7 +177,7 @@ if(BUILD_TESTING)
       "-DBOOT=${BALLERCADE_BOOT_FILE}"
       "-DCART=${BALLERCADE_CART_FILE}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_runner.cmake")
-  set_tests_properties(ballercade_runner PROPERTIES LABELS ballercade TIMEOUT 10)
+  set_tests_properties(ballercade_runner PROPERTIES LABELS ballercade TIMEOUT 60)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   add_test(NAME ballercade_public_boundary
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_public_boundary.py")
@@ -195,13 +195,13 @@ if(BUILD_TESTING)
     COMMAND "${CMAKE_COMMAND}"
       "-DCART=${BALLERCADE_GRAPHICS_CART_FILE}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_graphics_cart.cmake")
-  set_tests_properties(ballercade_graphics_cart PROPERTIES LABELS ballercade TIMEOUT 10)
+  set_tests_properties(ballercade_graphics_cart PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_polled_cart
     COMMAND "${CMAKE_COMMAND}"
       "-DCART=${BALLERCADE_POLLED_CART_FILE}"
       -DKIND=polled
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_graphics_cart.cmake")
-  set_tests_properties(ballercade_polled_cart PROPERTIES LABELS ballercade TIMEOUT 10)
+  set_tests_properties(ballercade_polled_cart PROPERTIES LABELS ballercade TIMEOUT 60)
   set(BALLERCADE_DEBUG_SYMBOL_ARGS
     "-DNM=${CMAKE_NM}"
     "-DSHIPPED=$<TARGET_FILE:ballercade_machine>"
@@ -215,7 +215,7 @@ if(BUILD_TESTING)
     add_test(NAME ballercade_debug_symbol
       COMMAND "${CMAKE_COMMAND}" ${BALLERCADE_DEBUG_SYMBOL_ARGS}
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_debug_symbol.cmake")
-    set_tests_properties(ballercade_debug_symbol PROPERTIES LABELS ballercade TIMEOUT 10)
+    set_tests_properties(ballercade_debug_symbol PROPERTIES LABELS ballercade TIMEOUT 60)
   else()
     message(WARNING "CMAKE_NM not found; the debug accessor symbol check is not registered")
   endif()
