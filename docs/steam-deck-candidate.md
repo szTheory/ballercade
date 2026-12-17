@@ -92,7 +92,8 @@ original config or install the candidate into RetroArch's shared core folder.
 
 ~~~sh
 root="$HOME/Games/ballercade-candidate"
-mkdir -p "$root/core" "$root/system" "$root/save" "$root/logs" "$root/playlists"
+mkdir -p "$root/core" "$root/system" "$root/save" "$root/logs" "$root/playlists" \
+  "$root/config" "$root/remaps" "$root/screenshots"
 cp /path/to/candidate/core/ballercade_libretro.so "$root/core/"
 cp /path/to/installed/retroarch.cfg "$root/retroarch.cfg"
 cat > "$root/candidate.cfg" <<EOF
@@ -101,6 +102,12 @@ savefile_directory = "$root/save"
 savestate_directory = "$root/save"
 playlist_directory = "$root/playlists"
 log_dir = "$root/logs"
+rgui_config_directory = "$root/config"
+input_remapping_directory = "$root/remaps"
+core_options_path = "$root/config/core-options.cfg"
+screenshot_directory = "$root/screenshots"
+auto_overrides_enable = "false"
+auto_remaps_enable = "false"
 config_save_on_exit = "false"
 history_list_enable = "false"
 EOF
@@ -205,7 +212,7 @@ ES-DE launches this core. [RetroArch input and controls](https://docs.libretro.c
 
 This early guest profile has low-resolution video, the player-one D-pad
 and RetroPad A for the trigger, and deterministic mono S16 audio projected
-to stereo. Hold L or R to turn the knob down or up, with Select for player two's knob.
+to stereo. Hold L or R to turn the knob down or up, and L2 or R2 for player two's knob.
 Broader retail compatibility, analog audio levels
 and hardware equivalence remain unqualified. Save-state
 exports are unsupported.

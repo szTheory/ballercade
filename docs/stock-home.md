@@ -170,8 +170,8 @@ numeric pad press keypad 0 to 9. Other controller types give neutral keypad
 input, and other keypad bits are not mapped by the adapter.
 
 With the Joypad controller, holding L or R turns player one's knob down or up by
-2 each frame, stopping at 0 and 255. Holding Select as well turns player two's
-knob instead. A knob stays where it is left, including across a console reset;
+2 each frame, stopping at 0 and 255. L2 and R2 do the same for player two's
+knob. A knob stays where it is left, including across a console reset;
 loading content returns both to the midpoint. With the Keyboard controller they
 keep their values, and with no controller they read 128.
 The reset default for rotary
