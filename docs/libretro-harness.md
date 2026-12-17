@@ -80,6 +80,8 @@ documents only the synthetic route; it does not qualify historical content.
   lifecycle cleanup. Save-state exports report size zero and reject requests;
   special loads return false; cheats are no-ops; memory exports return null
   and size zero. The region export reports NTSC.
+- A refused load says why, through a frontend message and an error log line.
+  The text names the expected firmware file but no directory.
 
 `ballercade_libretro` exercises normal frame callbacks and renders the keypad
 columns and controller switches from guest I/O. It checks both sets of

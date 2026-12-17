@@ -14,8 +14,8 @@ RATE = 48000
 SOUND = runpy.run_path(str(Path(__file__).with_name("generate-sound-cart.py")))
 WINDOW = 9600  # 0.2 s from the middle of each segment
 MAX_LAG = 1200
-# Ballercade point-samples and MAME filters as it resamples. Averaging both over
-# the same span removes that difference from wideband noise.
+# Ballercade averages each output sample and MAME filters as it resamples.
+# Smoothing both over the same span narrows that difference on wideband noise.
 SMOOTHING = 6
 
 
