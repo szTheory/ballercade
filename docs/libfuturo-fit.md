@@ -35,7 +35,7 @@ The local source test used the following exact inputs:
 
 | Item | Observed identity |
 | --- | --- |
-| LibFuturo | tag `v0.1.0`, commit `784e6295262390b7d3d45006604e3fbb9a09c95a`, public origin `https://github.com/szTheory/libfuturo.git` |
+| LibFuturo | tag `v0.1.0`, commit `5b290d6c5a6df08a27b491e7e94346aad6a6250a`, public origin `https://github.com/szTheory/libfuturo.git` |
 | Transitive core | Nesturbator `v0.1.12`, commit `2338608ab184f040620a30d17756f5e06a42d4e3`, public origin `https://github.com/szTheory/nesturbator.git` |
 | LibFuturo source build ID | `sha256:fa832e649b0bf74cfe6ff3a97ba9fba81d631ac13c9911dbd480aab88cb07c18` |
 | Generated boot fixture | 8,192 bytes; SHA-256 `2f17e00fc083be6ac9988ed8f574d6b10e88724475d619b36e9e7cd580a61c56` |

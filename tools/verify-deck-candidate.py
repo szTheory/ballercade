@@ -25,8 +25,13 @@ BASE_FILES = frozenset({
     "SHA256SUMS",
 })
 GRAPHICS_CART = "smoke/ballercade-graphics-cart.bin"
-VERSION_FILES = {1: BASE_FILES, 2: BASE_FILES | {GRAPHICS_CART}}
-ALLOWLIST = VERSION_FILES[2]
+# Version 3 added the project licence; older packages still verify.
+VERSION_FILES = {
+    1: BASE_FILES,
+    2: BASE_FILES | {GRAPHICS_CART},
+    3: BASE_FILES | {GRAPHICS_CART, "LICENSE"},
+}
+ALLOWLIST = VERSION_FILES[3]
 EXPECTED_DIRS = frozenset({"core", "smoke", "smoke/system", "docs"})
 EXPECTED_BOOT_SHA256 = "2f17e00fc083be6ac9988ed8f574d6b10e88724475d619b36e9e7cd580a61c56"
 EXPECTED_CART_SHA256 = "aae7b80e51a78cd887f9fc901d88516bcaa2459f8ebe9dcd8e7ffb2385725c79"
@@ -237,7 +242,7 @@ def _verify_manifest(files: dict[str, bytes], core_sha: str) -> None:
         "boot": {"path": "smoke/system/ballercade-boot.bin", "size": 8192, "sha256": EXPECTED_BOOT_SHA256},
         "cart": {"path": "smoke/ballercade-cart.bin", "size": 8192, "sha256": EXPECTED_CART_SHA256},
     }
-    if version == 2:
+    if version >= 2:
         expected_fixture["graphics"] = {
             "path": GRAPHICS_CART, "size": 8192, "sha256": EXPECTED_GRAPHICS_SHA256,
         }
@@ -248,7 +253,7 @@ def _verify_manifest(files: dict[str, bytes], core_sha: str) -> None:
         if len(data) != expected["size"] or _digest(data) != expected["sha256"]:
             raise CandidateError("packaged fixture bytes do not match the public generated fixtures")
     harness = manifest.get("harness")
-    modes = ("normal", "boundaries", "graphics") if version == 2 else ("normal", "boundaries")
+    modes = ("normal", "boundaries", "graphics") if version >= 2 else ("normal", "boundaries")
     if not isinstance(harness, list) or len(harness) != len(modes):
         raise CandidateError(f"manifest must record {', '.join(modes)} harness results")
     for item, mode in zip(harness, modes, strict=True):

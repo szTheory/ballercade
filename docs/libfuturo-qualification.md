@@ -61,9 +61,13 @@ the provider patch to a disposable SDK checkout:
 
 | Input | Identity |
 | --- | --- |
-| LibFuturo | `https://github.com/szTheory/libfuturo.git`, `784e6295262390b7d3d45006604e3fbb9a09c95a` |
+| LibFuturo | `https://github.com/szTheory/libfuturo.git`, `5b290d6c5a6df08a27b491e7e94346aad6a6250a` |
 | Nesturbator | `https://github.com/szTheory/nesturbator.git`, `2338608ab184f040620a30d17756f5e06a42d4e3` |
 | chips `z80.h` | `https://github.com/floooh/chips`, commit `7ef8776f637a6424ac615da64de6b968b06de791`, SHA-256 `6ca70ffd91b1bdbaf00f7a41e7092b326145fd1c95dcdd7bb01183370de734f3` |
+
+On 2026-12-17 the LibFuturo history was rewritten and the earlier pin,
+`784e6295`, left every branch and tag. Tag `v0.1.0` now names `5b290d6c`, which
+differs from the earlier pin only by removed planning files.
 
 The provider patch and the copied adapter, machine, private machine header,
 public header, and Z80 header are hashed inputs to the run. The overlay check

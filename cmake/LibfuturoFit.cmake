@@ -1,7 +1,7 @@
 include(FetchContent)
 
 set(BALLERCADE_LIBFUTURO_COMMIT
-  "784e6295262390b7d3d45006604e3fbb9a09c95a")
+  "5b290d6c5a6df08a27b491e7e94346aad6a6250a")
 set(_ballercade_libfuturo_repository
   "https://github.com/szTheory/libfuturo.git")
 
