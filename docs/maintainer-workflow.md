@@ -32,8 +32,8 @@ that gate runnable from a clean public checkout.
 
 Pull requests run on Linux only. macOS and Windows must pass before a release,
 and run weekly when main has changed. Publish only through the Release workflow:
-create a draft release with its artifacts, then run the workflow from the
-draft's tag. Publishing the draft by hand skips the platform checks.
+push the tag, create a draft release for it with the Linux package built from
+that commit, then run the workflow from the tag. Publishing the draft by hand skips the platform checks.
 
 Publish an experimental prerelease as soon as the first installable artifact
 passes its documented acceptance checks. Publish subsequent versions at

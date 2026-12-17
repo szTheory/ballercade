@@ -4,8 +4,6 @@ name: Platforms
 
 on:
   workflow_call:
-  push: # TEMPORARY: validate before merge
-    branches: [ci/platform-release-gate]
   workflow_dispatch:
   schedule:
     - cron: "17 6 * * 1"
@@ -62,3 +60,19 @@ jobs:
       - run: cmake --build build --target ballercade_native_gate ballercade_libretro_gate
       # The repository boundary check does not depend on the platform; it runs on Linux.
       - run: ctest --test-dir build --output-on-failure --no-tests=error -L '^ballercade$' -E '^ballercade_public_boundary$'
+
+  # A called workflow succeeds when jobs are skipped, so check the results here.
+  passed:
+    needs: [changed, macos, windows]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CHANGED: ${{ needs.changed.result }}
+      RUN: ${{ needs.changed.outputs.run }}
+      MACOS: ${{ needs.macos.result }}
+      WINDOWS: ${{ needs.windows.result }}
+    steps:
+      - run: |
+          test "$CHANGED" = success
+          if [ "$RUN" = true ]; then test "$MACOS" = success && test "$WINDOWS" = success; fi
