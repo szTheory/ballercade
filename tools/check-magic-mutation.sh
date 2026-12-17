@@ -48,7 +48,7 @@ cp src/machine/machine_internal.h "$source_dir/src/machine/machine_internal.h"
 cp src/machine/machine_debug.h "$source_dir/src/machine/machine_debug.h"
 cp src/host/libretro.c "$source_dir/src/host/libretro.c"
 cp tests/check_runner.cmake tests/generate_fixture.c tests/test_libretro.c \
-    tests/test_machine.c tests/graphics_cart.h tests/generate_graphics_cart.c \
+    tests/test_machine.c tests/graphics_cart.h tests/host_compat.h tests/generate_graphics_cart.c \
     tests/check_graphics_cart.cmake "$source_dir/tests/"
 cp tools/ballercade-run.c "$source_dir/tools/ballercade-run.c"
 
