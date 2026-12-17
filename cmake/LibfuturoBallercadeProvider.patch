@@ -1,0 +1,287 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 0cb2814..fe41981 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -961,6 +961,10 @@ add_library(libfuturo STATIC
+   src/nesturbator_adapter.c
+   src/sha256.c
+ )
++target_sources(libfuturo PRIVATE
++  src/ballercade_adapter.c
++  src/machine/machine.c)
++target_compile_definitions(libfuturo PRIVATE LF_HAS_BALLERCADE=1)
+ add_library(libfuturo::libfuturo ALIAS libfuturo)
+ target_link_libraries(libfuturo PRIVATE nesturbator::nesturbator)
+ if(LIBFUTURO_ENABLE_MUHTARI)
+diff --git a/src/libfuturo_internal.h b/src/libfuturo_internal.h
+index 55b2752..e73c02c 100644
+--- a/src/libfuturo_internal.h
++++ b/src/libfuturo_internal.h
+@@ -5,6 +5,44 @@
+
+ typedef struct lf_muhtari_state lf_muhtari_state;
+
++#if defined(LF_HAS_BALLERCADE)
++typedef struct lf_ballercade_state lf_ballercade_state;
++lf_status lf_ballercade_query_profile(const char *configuration_id,
++                                      lf_profile *out);
++lf_status lf_ballercade_get_capability(const char *configuration_id,
++                                       lf_capability capability,
++                                       uint32_t *supported);
++lf_status lf_ballercade_create(lf_allocate_fn allocate,
++                               lf_deallocate_fn deallocate,
++                               void *allocator_context,
++                               lf_ballercade_state **out);
++void lf_ballercade_destroy(lf_ballercade_state **owned);
++lf_status lf_ballercade_set_input(lf_ballercade_state *state,
++                                  const lf_input *input);
++lf_status lf_ballercade_load(lf_ballercade_state *state,
++                             const lf_load_request *request,
++                             lf_load_result *out);
++lf_status lf_ballercade_advance(lf_ballercade_state *state,
++                                const lf_run_request *request,
++                                lf_run_result *out);
++lf_status lf_ballercade_copy_media(lf_ballercade_state *state,
++                                   uint8_t *destination,
++                                   size_t capacity_bytes,
++                                   lf_media_info *out);
++lf_status lf_ballercade_import_media(lf_ballercade_state *state,
++                                     const char *identity,
++                                     const uint8_t *source,
++                                     size_t extent_bytes);
++lf_status lf_ballercade_get_snapshot_size(lf_ballercade_state *state,
++                                          size_t *required_bytes);
++lf_status lf_ballercade_capture_snapshot(lf_ballercade_state *state,
++                                         uint8_t *destination,
++                                         size_t capacity_bytes);
++lf_status lf_ballercade_restore_snapshot(lf_ballercade_state *state,
++                                         const uint8_t *source,
++                                         size_t extent_bytes);
++#endif
++
+ #if defined(LF_HAS_GABBABOY)
+ typedef struct lf_gabbaboy_state lf_gabbaboy_state;
+ #endif
+diff --git a/src/synthetic.c b/src/synthetic.c
+index 93af583..ff15b94 100644
+--- a/src/synthetic.c
++++ b/src/synthetic.c
+@@ -46,7 +46,10 @@ typedef enum lf_owner_kind {
+   LF_OWNER_NESTURBATOR = 2,
+ #endif
+   LF_OWNER_MUHTARI = 3,
+-  LF_OWNER_GABBABOY = 4
++  LF_OWNER_GABBABOY = 4,
++#if defined(LF_HAS_BALLERCADE)
++  LF_OWNER_BALLERCADE = 5
++#endif
+ } lf_owner_kind;
+
+ struct lf_instance {
+@@ -68,6 +71,9 @@ struct lf_instance {
+ #if defined(LF_HAS_GABBABOY)
+   lf_gabbaboy_state *gabbaboy;
+ #endif
++#if defined(LF_HAS_BALLERCADE)
++  lf_ballercade_state *ballercade;
++#endif
+ };
+
+ static void *default_allocate(void *context, size_t bytes) {
+@@ -85,6 +91,13 @@ static int is_synthetic_profile(const char *profile_id) {
+          strcmp(profile_id, k_synthetic_profile_id) == 0;
+ }
+
++#if defined(LF_HAS_BALLERCADE)
++static int is_ballercade_profile(const char *profile_id) {
++  return profile_id != NULL &&
++         strcmp(profile_id, "ballercade-astrocade-home-v1") == 0;
++}
++#endif
++
+ static int is_nesturbator_profile(const char *profile_id) {
+ #if defined(LF_WEB_BUILD)
+   (void)profile_id;
+@@ -202,6 +215,12 @@ static void fill_synthetic_run_metadata(lf_run_result *out) {
+ }
+
+ static void release_instance_payload(lf_instance *instance) {
++#if defined(LF_HAS_BALLERCADE)
++  if (instance->owner_kind == LF_OWNER_BALLERCADE) {
++    lf_ballercade_destroy(&instance->ballercade);
++    return;
++  }
++#endif
+   if (instance->owner_kind == LF_OWNER_SYNTHETIC) {
+     if (instance->media != NULL) {
+       instance->deallocate(instance->allocator_context, instance->media);
+@@ -321,6 +340,11 @@ lf_status lf_get_profile(const char *profile_id, const char *configuration_id,
+     fill_synthetic_profile(out);
+     return LF_OK;
+   }
++#if defined(LF_HAS_BALLERCADE)
++  if (is_ballercade_profile(profile_id)) {
++    return lf_ballercade_query_profile(configuration_id, out);
++  }
++#endif
+ #if !defined(LF_WEB_BUILD)
+   if (is_nesturbator_profile(profile_id)) {
+     if (configuration_id != NULL) {
+@@ -353,9 +377,19 @@ lf_status lf_get_capability(const char *profile_id,
+   }
+   *supported = 0U;
+   if (!is_synthetic_profile(profile_id) && !is_nesturbator_profile(profile_id) &&
+-      !is_muhtari_profile(profile_id) && !is_gabbaboy_profile(profile_id)) {
++      !is_muhtari_profile(profile_id) && !is_gabbaboy_profile(profile_id)
++#if defined(LF_HAS_BALLERCADE)
++      && !is_ballercade_profile(profile_id)
++#endif
++      ) {
+     return LF_INVALID_ARGUMENT;
+   }
++#if defined(LF_HAS_BALLERCADE)
++  if (is_ballercade_profile(profile_id)) {
++    return lf_ballercade_get_capability(configuration_id, capability,
++                                        supported);
++  }
++#endif
+ #if defined(LF_HAS_GABBABOY)
+   if (is_gabbaboy_profile(profile_id)) {
+     const lf_status status = lf_gabbaboy_validate_configuration(
+@@ -473,7 +507,11 @@ lf_status lf_create(const char *profile_id, const lf_create_options *options,
+   }
+   *out = NULL;
+   if (!is_synthetic_profile(profile_id) && !is_nesturbator_profile(profile_id) &&
+-      !is_muhtari_profile(profile_id) && !is_gabbaboy_profile(profile_id)) {
++      !is_muhtari_profile(profile_id) && !is_gabbaboy_profile(profile_id)
++#if defined(LF_HAS_BALLERCADE)
++      && !is_ballercade_profile(profile_id)
++#endif
++      ) {
+     return LF_INVALID_ARGUMENT;
+   }
+   if (options != NULL) {
+@@ -511,6 +549,22 @@ lf_status lf_create(const char *profile_id, const lf_create_options *options,
+     return LF_OK;
+   }
+
++#if defined(LF_HAS_BALLERCADE)
++  if (is_ballercade_profile(profile_id)) {
++    instance->owner_kind = LF_OWNER_BALLERCADE;
++    {
++      const lf_status status = lf_ballercade_create(
++          allocate, deallocate, allocator_context, &instance->ballercade);
++      if (status != LF_OK) {
++        deallocate(allocator_context, instance);
++        return status;
++      }
++    }
++    *out = instance;
++    return LF_OK;
++  }
++#endif
++
+ #if defined(LF_HAS_MUHTARI)
+   if (is_muhtari_profile(profile_id)) {
+     instance->owner_kind = LF_OWNER_MUHTARI;
+@@ -586,6 +640,11 @@ lf_status lf_set_input(lf_instance *instance, const lf_input *input) {
+   if (instance == NULL || input == NULL) {
+     return LF_INVALID_ARGUMENT;
+   }
++#if defined(LF_HAS_BALLERCADE)
++  if (instance->owner_kind == LF_OWNER_BALLERCADE) {
++    return lf_ballercade_set_input(instance->ballercade, input);
++  }
++#endif
+ #if !defined(LF_WEB_BUILD)
+   if (instance->owner_kind == LF_OWNER_NESTURBATOR) {
+     return lf_nesturbator_set_input(instance->nesturbator, input);
+@@ -618,6 +677,11 @@ lf_status lf_load(lf_instance *instance, const lf_load_request *request,
+     *out = (lf_load_result){.struct_size = sizeof(*out)};
+     return LF_INVALID_ARGUMENT;
+   }
++#if defined(LF_HAS_BALLERCADE)
++  if (instance->owner_kind == LF_OWNER_BALLERCADE) {
++    return lf_ballercade_load(instance->ballercade, request, out);
++  }
++#endif
+ #if !defined(LF_WEB_BUILD)
+   if (instance->owner_kind == LF_OWNER_NESTURBATOR) {
+     return lf_nesturbator_load(instance->nesturbator, request, out);
+@@ -674,6 +738,11 @@ lf_status lf_advance(lf_instance *instance, const lf_run_request *request,
+   if (out == NULL || out->struct_size != sizeof(*out)) {
+     return LF_INVALID_ARGUMENT;
+   }
++#if defined(LF_HAS_BALLERCADE)
++  if (instance != NULL && instance->owner_kind == LF_OWNER_BALLERCADE) {
++    return lf_ballercade_advance(instance->ballercade, request, out);
++  }
++#endif
+ #if !defined(LF_WEB_BUILD)
+   if (instance != NULL && instance->owner_kind == LF_OWNER_NESTURBATOR) {
+     return lf_nesturbator_advance(instance->nesturbator, request, out);
+@@ -710,6 +779,12 @@ lf_status lf_copy_media(lf_instance *instance, uint8_t *destination,
+       destination == NULL) {
+     return LF_INVALID_ARGUMENT;
+   }
++#if defined(LF_HAS_BALLERCADE)
++  if (instance->owner_kind == LF_OWNER_BALLERCADE) {
++    return lf_ballercade_copy_media(instance->ballercade, destination,
++                                    capacity_bytes, out);
++  }
++#endif
+ #if !defined(LF_WEB_BUILD)
+   if (instance->owner_kind == LF_OWNER_NESTURBATOR) {
+     return lf_nesturbator_copy_media(instance->nesturbator, destination,
+@@ -747,6 +822,12 @@ lf_status lf_import_media(lf_instance *instance, const char *identity,
+       source == NULL || extent_bytes == 0U) {
+     return LF_INVALID_ARGUMENT;
+   }
++#if defined(LF_HAS_BALLERCADE)
++  if (instance->owner_kind == LF_OWNER_BALLERCADE) {
++    return lf_ballercade_import_media(instance->ballercade, identity, source,
++                                      extent_bytes);
++  }
++#endif
+ #if !defined(LF_WEB_BUILD)
+   if (instance->owner_kind == LF_OWNER_NESTURBATOR) {
+     return lf_nesturbator_import_media(instance->nesturbator, identity,
+@@ -784,6 +865,12 @@ lf_status lf_get_snapshot_size(lf_instance *instance,
+   if (instance == NULL || required_bytes == NULL) {
+     return LF_INVALID_ARGUMENT;
+   }
++#if defined(LF_HAS_BALLERCADE)
++  if (instance->owner_kind == LF_OWNER_BALLERCADE) {
++    return lf_ballercade_get_snapshot_size(instance->ballercade,
++                                           required_bytes);
++  }
++#endif
+ #if !defined(LF_WEB_BUILD)
+   if (instance->owner_kind == LF_OWNER_NESTURBATOR) {
+     return lf_nesturbator_get_snapshot_size(instance->nesturbator,
+@@ -809,6 +896,12 @@ lf_status lf_capture_snapshot(lf_instance *instance, uint8_t *destination,
+   if (instance == NULL || destination == NULL) {
+     return LF_INVALID_ARGUMENT;
+   }
++#if defined(LF_HAS_BALLERCADE)
++  if (instance->owner_kind == LF_OWNER_BALLERCADE) {
++    return lf_ballercade_capture_snapshot(instance->ballercade, destination,
++                                          capacity_bytes);
++  }
++#endif
+ #if !defined(LF_WEB_BUILD)
+   if (instance->owner_kind == LF_OWNER_NESTURBATOR) {
+     return lf_nesturbator_capture_snapshot(instance->nesturbator,
+@@ -835,6 +928,12 @@ lf_status lf_restore_snapshot(lf_instance *instance, const uint8_t *source,
+   if (instance == NULL || source == NULL || extent_bytes == 0U) {
+     return LF_INVALID_ARGUMENT;
+   }
++#if defined(LF_HAS_BALLERCADE)
++  if (instance->owner_kind == LF_OWNER_BALLERCADE) {
++    return lf_ballercade_restore_snapshot(instance->ballercade, source,
++                                          extent_bytes);
++  }
++#endif
+ #if !defined(LF_WEB_BUILD)
+   if (instance->owner_kind == LF_OWNER_NESTURBATOR) {
+     return lf_nesturbator_restore_snapshot(instance->nesturbator, source,

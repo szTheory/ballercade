@@ -1,0 +1,263 @@
+# Steam Deck candidate: owner test
+
+This guide is for the Linux x86_64 Actions candidate from the Deck candidate
+workflow. It is an experimental CI artifact, not a release. The Ubuntu build
+and staged-byte harness checks do not establish SteamOS compatibility or
+RetroArch/ES-DE behavior. The package contains Ballercade-generated smoke
+fixtures plus the third-party notices for its pinned build inputs. Those
+notices do not make a project-wide rights or license claim.
+
+## Get and verify one candidate
+
+Download the ZIP from the successful Deck candidate run for the source SHA you
+intend to test. Keep the run URL, artifact ID, run attempt, archive digest and
+inner core digest together. Do not use an artifact from a different run or
+attempt.
+
+Before extracting or launching, compare the downloaded archive to the
+service-generated SHA-256 in the Actions job summary:
+
+~~~sh
+archive_sha256='PASTE_THE_JOB_SUMMARY_ARCHIVE_SHA256'
+printf '%s  %s\n' "$archive_sha256" candidate.zip | sha256sum --check -
+~~~
+
+After that succeeds, extract into a new local candidate directory. Check every
+packaged file and compare the inner core to the core SHA-256 in the same job
+summary. Archive identity and core identity are separate values.
+
+~~~sh
+unzip -q candidate.zip -d candidate
+cd candidate
+sha256sum --check SHA256SUMS
+printf '%s  %s\n' \
+  'PASTE_THE_JOB_SUMMARY_CORE_SHA256' \
+  'core/ballercade_libretro.so' | sha256sum --check -
+~~~
+
+The stage verifier can also validate a ZIP without extracting or running its
+contents. Use it from a checkout of the exact source commit:
+
+~~~sh
+python3 tools/verify-deck-candidate.py candidate.zip \
+  --archive-sha 'PASTE_THE_JOB_SUMMARY_ARCHIVE_SHA256' \
+  --core-sha 'PASTE_THE_JOB_SUMMARY_CORE_SHA256'
+~~~
+
+Manifest v2 adds the generated graphics cartridge and a passing graphics
+result alongside the normal and boundary runs. The workflow runs all three
+against the same staged Release core. The verifier also accepts v1 archives
+using the original fixture inventory and two harness results.
+
+## Run a bounded RetroArch replay
+
+On Linux x86_64, run the verifier and installed RetroArch together from the
+checkout. The candidate record is a local JSON file with `archive_sha256`
+and `core_sha256` from the Actions job and a `local_zip` path. Use
+`--archive` when the ZIP lives at a different path.
+
+~~~sh
+python3 tools/replay-deck-candidate.py /path/to/private/candidate.json \
+  --firmware /path/to/authorized/firmware.bin \
+  --cart /path/to/authorized/cart.bin
+~~~
+
+Omit both media options for the bundled smoke pair. Use `--flatpak` for
+the installed RetroArch Flatpak or `--retroarch PATH` for another native
+binary. The replay points RetroArch's configuration, remap, core option and
+screenshot paths into its own profile. The Flatpak route has not been checked
+on a Flatpak install. For a headless Linux session, start RetroArch in a virtual display.
+The command defaults to two cold 180-frame launches. Each attempt stores
+its own config, saves, states, playlists, log and last-frame screenshot
+under `.local/retroarch-replays/`. The automated replay disables frontend
+audio. An attempt fails unless the log shows that RetroArch loaded the core
+and the content, using the message wording of RetroArch 1.14.0. The run also
+fails when the attempts' last frames differ. Check the screenshot for
+recognizable content; a loaded game can still draw a blank frame.
+
+## Prepare a private interactive launch
+
+Use a directory you control on the Deck, outside the project checkout if you
+have one. The examples below use `~/Games/ballercade-candidate`; replace that
+with your chosen absolute path. Keep local firmware, cartridges and raw logs
+there or elsewhere under your control, never in the public repository.
+
+Create a candidate-only RetroArch configuration copy and override. Start
+RetroArch once if needed to create its config, then copy the config used by the
+installed package. Native Linux commonly uses
+`~/.config/retroarch/retroarch.cfg`; Flatpak commonly uses
+`~/.var/app/org.libretro.RetroArch/config/retroarch/retroarch.cfg`. Confirm the
+actual path in RetroArch's Directory settings for your package. Do not edit the
+original config or install the candidate into RetroArch's shared core folder.
+
+~~~sh
+root="$HOME/Games/ballercade-candidate"
+mkdir -p "$root/core" "$root/system" "$root/save" "$root/logs" "$root/playlists"
+cp /path/to/candidate/core/ballercade_libretro.so "$root/core/"
+cp /path/to/installed/retroarch.cfg "$root/retroarch.cfg"
+cat > "$root/candidate.cfg" <<EOF
+system_directory = "$root/system"
+savefile_directory = "$root/save"
+savestate_directory = "$root/save"
+playlist_directory = "$root/playlists"
+log_dir = "$root/logs"
+config_save_on_exit = "false"
+history_list_enable = "false"
+EOF
+~~~
+
+Place the bundled generated firmware in the private system directory with
+the filename expected by the core. Keep the smoke cartridge beside the
+private profile, outside the scanned ROM tree.
+
+~~~sh
+cp /path/to/candidate/smoke/system/ballercade-boot.bin \
+  "$root/system/ballercade-boot.bin"
+cp /path/to/candidate/smoke/ballercade-cart.bin "$root/ballercade-cart.bin"
+~~~
+
+Create one wrapper that takes one content path, selects the candidate core by
+its explicit absolute path and applies the copied config plus candidate-only
+settings. Set `mode` to `native` or `flatpak` for the RetroArch package you
+installed. For a Flatpak launch, the wrapper grants filesystem access only to
+the candidate directory and the selected content's parent directory for that
+one invocation; it does not add a persistent or global sandbox override.
+
+~~~sh
+cat > "$root/launch.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+content="${1:?usage: launch.sh CONTENT.bin}"
+[[ -r "$content" ]] || { echo "content is not readable" >&2; exit 2; }
+core="$root/core/ballercade_libretro.so"
+base_config="$root/retroarch.cfg"
+candidate_config="$root/candidate.cfg"
+mode="native" # Change to flatpak for org.libretro.RetroArch.
+exec >"$root/logs/retroarch-$$.log" 2>&1
+case "$mode" in
+  native)
+    exec retroarch --verbose --config "$base_config" --appendconfig "$candidate_config" \
+      -L "$core" "$content"
+    ;;
+  flatpak)
+    content_dir="$(dirname -- "$content")"
+    exec flatpak run --filesystem="$root" --filesystem="$content_dir" \
+      org.libretro.RetroArch --verbose --config "$base_config" \
+      --appendconfig "$candidate_config" -L "$core" "$content"
+    ;;
+  *)
+    echo "mode must be native or flatpak" >&2
+    exit 2
+    ;;
+esac
+EOF
+chmod 700 "$root/launch.sh"
+~~~
+
+Use your installed package's actual RetroArch command if it differs from
+`retroarch` or the Flatpak application ID shown above. The official CLI forms
+use `-L CORE CONTENT`; `--config` and `--appendconfig` keep this route's base
+copy and candidate override separate from the normal config.
+
+## Smoke route, then authorized local content
+
+Run the bundled generated pair first:
+
+~~~sh
+"$root/launch.sh" "$root/ballercade-cart.bin"
+~~~
+
+The generated picture is grayscale. The loop responds to the RetroPad's Right
+and A controls with different visible witness blocks; holding both selects
+the brightest block. The fixture also configures a Tone A square-wave output.
+These are synthetic control-path checks, not a hardware color or analog-audio
+measurement.
+
+For a separate owner-content attempt, select only a pair you are authorized to
+use. The frontend adapter accepts exactly 8,192 bytes of firmware and a
+raw cartridge of exactly 4,096 or 8,192 bytes. Install the firmware locally
+as `ballercade-boot.bin` and use a `.bin` cartridge. Check the source files
+before copying:
+
+~~~sh
+wc -c -- /path/to/authorized/firmware.bin /path/to/authorized/cart.bin
+sha256sum -- /path/to/authorized/firmware.bin /path/to/authorized/cart.bin
+~~~
+
+An unsupported size or profile is a stop: do not pad,
+truncate, rename compressed content to make it look raw, or search for
+third-party firmware or games. Keep these local identities, files and raw logs
+private. Install the firmware into the private candidate system directory. Use the
+same existing cart path for direct RetroArch and ES-DE.
+
+~~~sh
+cp /path/to/authorized/firmware.bin "$root/system/ballercade-boot.bin"
+"$root/launch.sh" "/path/to/existing/authorized/cart.bin"
+~~~
+
+The stock BIOS menus accept Astrocade keypad digits. For choices 1, 2 and 3,
+use RetroPad X, Y and B, respectively. These are logical RetroPad names. The
+physical buttons follow your RetroArch controller bindings. You can also use
+keyboard digits 0–9 on the number row or numeric pad. Enable RetroArch Game
+Focus if a frontend hotkey consumes a digit. The same mapping applies when
+ES-DE launches this core. [RetroArch input and controls](https://docs.libretro.com/guides/input-and-controls/)
+
+This early guest profile has low-resolution video, the player-one D-pad
+and RetroPad A for the trigger, and deterministic mono S16 audio projected
+to stereo. Broader retail compatibility, rotary control, analog audio levels
+and hardware equivalence remain unqualified. Save-state
+exports are unsupported.
+
+## Use the existing Bally Astrocade entry in ES-DE
+
+Keep the existing Bally Astrocade system and game entry. When a Deck run
+is needed, add a labeled candidate launch command to that system's custom
+definition and select it only for the existing game through its alternative
+emulator setting. Keep the stable command available for rollback. Back up
+the active custom systems and game metadata before changing them. Store the
+pinned package, wrapper and generated smoke cart outside the scanned ROM tree.
+
+Use the wrapper's absolute path followed by ES-DE's `%ROM%` token. ES-DE
+quotes the selected cart path when expanding the token. Check the resolved
+command and core checksum before asking for a physical run. Use the same
+owner cart and firmware as in direct RetroArch, then quit and relaunch the
+same game once.
+
+## Record the owner result locally
+
+Keep a short report and any raw logs in your chosen local path. Include:
+
+~~~text
+Candidate source SHA / run URL / artifact ID:
+Candidate core SHA-256:
+SteamOS version:
+RetroArch package source and version:
+ES-DE package source and version:
+Scenario label (do not include private file paths):
+Route: direct RetroArch | ES-DE
+Core/content load:
+First frame:
+First Right response:
+Other D-pad directions exercised in the owner scenario:
+First A response:
+First audio:
+Sustained elapsed play:
+Quit/relaunch result:
+First stop point or failure:
+~~~
+
+CI identity is not Deck acceptance. The host results and any release
+publication remain pending until both installed routes have been reported and
+reviewed separately.
+
+## Roll back
+
+Quit the game, then restore its previous per-game emulator selection and
+candidate command from the backup. Keep the original media and default
+RetroArch configuration in place.
+
+References: [RetroArch CLI](https://docs.libretro.com/guides/cli-intro/),
+[ES-DE advanced configuration](https://docs.es-de.org/install/),
+[Libretro synthetic harness](libretro-harness.md), and
+[stock home profile](stock-home.md).

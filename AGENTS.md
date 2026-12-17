@@ -13,10 +13,21 @@ Ballercade is a portable-C emulator project for the Bally Astrocade home console
   success, failure and boundary behavior. Use deterministic properties,
   meaningful mutation checks and independent references where they reveal bugs.
   Minimize discoveries into ordinary regression tests.
+- For consequential decisions, compare the relevant stakeholder perspectives
+  and use independent subagent reviews when authorized. Prefer primary sources,
+  challenge the highest-risk assumptions, and converge on one recommendation
+  per decision. Stop expanding the review when it stops changing the outcome.
+  Prefer a little local duplication over a dependency that adds more upkeep
+  than it removes. Run cheap consistency checks before expensive suites.
 - Keep owner data, firmware, game files and raw playtest logs in `.local/` or
   outside the checkout. Commit only deliberately publishable, rights-cleared
   materials. Read [maintainer workflow](docs/maintainer-workflow.md) before
   committing or packaging. Never include private source locations in public files.
+- For each CI/CD run or rerun, inspect queue delays, job and step timings, and
+  failure logs during the run and at completion. Shorten time to actionable
+  feedback where measurements support it. Before narrowing a check, account
+  for its unique coverage and diagnostics. Record improvements that need
+  separate scope.
 - Maintainers with planning access should read `.planning/bootstrap/START-HERE.md`
   before OpenGSD kickoff and keep `.planning` in its own ignored Git checkout.
   Public contributors and CI can work from the public tree alone.
