@@ -31,7 +31,8 @@ Ballercade is a portable-C emulator project for the Bally Astrocade home console
   need separate scope.
 - Do not spend CI runs on guidance-only Markdown such as this file: run
   `tools/check-public-tree.sh --history HEAD` locally and put `[skip ci]` in the
-  commit message. Files under `docs/` ship in the package and still need CI.
+  commit message of a direct push to main, never on a pull request, whose
+  required checks would stay pending. Files under `docs/` ship in the package and still need CI.
 - Keep lessons from a session durable: fix them at once, or record them as
   OpenGSD todos or seeds in `.planning`.
 - Maintainers with planning access should read `.planning/bootstrap/START-HERE.md`

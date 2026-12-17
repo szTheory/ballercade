@@ -524,11 +524,13 @@ class CandidateVerifier(unittest.TestCase):
         """A package whose manifest and checksums agree with the bytes it holds.
         The verifier does not parse the core, so synthetic bytes stand in."""
         files = {name: (ROOT / name).read_bytes() for name in DOCUMENTS}
+        if version == 3:
+            files["LICENSE"] = (ROOT / "LICENSE").read_bytes()
         files.update({CORE: b"synthetic core", BOOT: boot or self.boot, CART: cart or self.cart})
         fixture_paths = {"boot": BOOT, "cart": CART}
         graphics_path = "smoke/ballercade-graphics-cart.bin"
         modes = {"normal": CART, "boundaries": CART}
-        if version == 2:
+        if version >= 2:
             files[graphics_path] = self.graphics if graphics is None else graphics
             fixture_paths["graphics"] = graphics_path
             modes["graphics"] = graphics_path
@@ -577,7 +579,7 @@ class CandidateVerifier(unittest.TestCase):
         self.assertIn(reason, result.stderr)
 
     def test_generated_inputs_are_accepted_and_match_the_packaging_pins(self) -> None:
-        for version in (1, 2):
+        for version in (1, 2, 3):
             for archive in (False, True):
                 result = self.verify(self.candidate(version=version), archive)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -585,6 +587,12 @@ class CandidateVerifier(unittest.TestCase):
         self.assertIn(digest(self.boot), workflow)
         self.assertIn(digest(self.cart), workflow)
         self.assertIn(digest(self.graphics), workflow)
+
+    def test_v3_requires_the_licence(self) -> None:
+        files = self.candidate(version=3)
+        del files["LICENSE"]
+        self.update_checksums(files)
+        self.assert_refused(self.verify(files), "inventory")
 
     def test_v2_requires_graphics_result_in_order(self) -> None:
         for change in ("missing", "reordered", "wrong-cart"):
@@ -604,7 +612,7 @@ class CandidateVerifier(unittest.TestCase):
     def test_graphics_cart_identity_and_inventory_are_versioned(self) -> None:
         path = "smoke/ballercade-graphics-cart.bin"
         self.assert_refused(self.verify(self.candidate(version=2, graphics=bytes(8192))), "fixture")
-        for version in (1, 2):
+        for version in (1, 2, 3):
             files = self.candidate(version=version)
             if version == 1:
                 files[path] = self.graphics

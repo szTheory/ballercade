@@ -4,8 +4,8 @@ This guide is for the Linux x86_64 Actions candidate from the Deck candidate
 workflow. It is an experimental CI artifact, not a release. The Ubuntu build
 and staged-byte harness checks do not establish SteamOS compatibility or
 RetroArch/ES-DE behavior. The package contains Ballercade-generated smoke
-fixtures plus the third-party notices for its pinned build inputs. Those
-notices do not make a project-wide rights or license claim.
+fixtures, the project's Apache 2.0 license and the third-party notices for its
+pinned build inputs.
 
 ## Get and verify one candidate
 

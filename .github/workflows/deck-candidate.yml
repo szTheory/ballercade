@@ -55,6 +55,7 @@ jobs:
           cp "$BUILD_DIR/ballercade-boot.bin" "$STAGE_DIR/smoke/system/ballercade-boot.bin"
           cp "$BUILD_DIR/ballercade-cart.bin" "$STAGE_DIR/smoke/ballercade-cart.bin"
           cp "$BUILD_DIR/ballercade-graphics-cart.bin" "$STAGE_DIR/smoke/ballercade-graphics-cart.bin"
+          cp LICENSE "$STAGE_DIR/LICENSE"
           cp THIRD-PARTY-NOTICES.md "$STAGE_DIR/THIRD-PARTY-NOTICES.md"
           cp docs/stock-home.md "$STAGE_DIR/docs/stock-home.md"
           cp docs/libretro-harness.md "$STAGE_DIR/docs/libretro-harness.md"
@@ -114,6 +115,7 @@ jobs:
               "smoke/system/ballercade-boot.bin",
               "smoke/ballercade-cart.bin",
               "smoke/ballercade-graphics-cart.bin",
+              "LICENSE",
               "THIRD-PARTY-NOTICES.md",
               "docs/stock-home.md",
               "docs/libretro-harness.md",
@@ -148,7 +150,7 @@ jobs:
           if not image_version:
               raise SystemExit("GitHub runner image version is unavailable.")
           manifest = {
-              "schema_version": 2,
+              "schema_version": 3,
               "repository": os.environ["REPOSITORY"],
               "source_sha": os.environ["PR_HEAD_SHA"],
               "run": {

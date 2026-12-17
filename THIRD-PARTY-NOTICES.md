@@ -1,7 +1,8 @@
 # Third-party notices
 
-This file records notices for upstream code used by the public builds. It does
-not choose or grant a project-wide license for Ballercade.
+This file records notices for upstream code used by the public builds.
+Ballercade's own code is licensed under the Apache License 2.0; see
+[LICENSE](LICENSE).
 
 ## Pinned build inputs
 
