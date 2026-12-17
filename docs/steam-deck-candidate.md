@@ -205,7 +205,7 @@ ES-DE launches this core. [RetroArch input and controls](https://docs.libretro.c
 
 This early guest profile has low-resolution video, the player-one D-pad
 and RetroPad A for the trigger, and deterministic mono S16 audio projected
-to stereo. Hold L or R to turn the knob down or up.
+to stereo. Hold L or R to turn the knob down or up, with Select for player two's knob.
 Broader retail compatibility, analog audio levels
 and hardware equivalence remain unqualified. Save-state
 exports are unsupported.

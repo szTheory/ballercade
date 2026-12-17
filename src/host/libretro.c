@@ -23,8 +23,8 @@ typedef struct libretro_state {
     retro_input_state_t input_state;
     ballercade_machine *machine;
     unsigned controller_device;
-    /* Player one's dial. It stays where the player left it. */
-    uint8_t knob;
+    /* Players one and two's dials. They stay where the player left them. */
+    uint8_t knobs[2];
     bool initialized;
     uint8_t rgb24[BALLERCADE_VIDEO_BYTES];
     uint32_t xrgb8888[BALLERCADE_VIDEO_WIDTH * BALLERCADE_VIDEO_HEIGHT];
@@ -64,17 +64,21 @@ static struct retro_input_descriptor input_descriptors[] = {
     {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_B, "Keypad 3"},
     {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_L, "Knob Down"},
     {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_R, "Knob Up"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_SELECT, "Player 2 Knob (hold)"},
     {0u, 0u, 0u, 0u, NULL}
 };
 
+/* One pad reaches both dials: Select picks player two's. */
 static void turn_knob(void) {
     int turn = 0;
     if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_L) != 0)
         turn -= KNOB_STEP;
     if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_R) != 0)
         turn += KNOB_STEP;
-    int value = core.knob + turn;
-    core.knob = (uint8_t)(value < 0 ? 0 : value > 255 ? 255 : value);
+    unsigned player =
+        core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_SELECT) != 0 ? 1u : 0u;
+    int value = core.knobs[player] + turn;
+    core.knobs[player] = (uint8_t)(value < 0 ? 0 : value > 255 ? 255 : value);
 }
 
 static bool select_xrgb8888(void) {
@@ -254,8 +258,10 @@ RETRO_API void retro_run(void) {
         turn_knob();
     }
     if (core.controller_device == RETRO_DEVICE_JOYPAD ||
-        core.controller_device == RETRO_DEVICE_KEYBOARD)
-        input.rotary[0] = core.knob;
+        core.controller_device == RETRO_DEVICE_KEYBOARD) {
+        input.rotary[0] = core.knobs[0];
+        input.rotary[1] = core.knobs[1];
+    }
     if (core.input_state != NULL && (core.controller_device == RETRO_DEVICE_JOYPAD ||
                                      core.controller_device == RETRO_DEVICE_KEYBOARD)) {
         for (unsigned i = 0; i < sizeof(keypad_digit_bit) / sizeof(keypad_digit_bit[0]); i++) {
@@ -335,7 +341,8 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
 
     ballercade_machine *previous = core.machine;
     core.machine = candidate;
-    core.knob = KNOB_REST;
+    core.knobs[0] = KNOB_REST;
+    core.knobs[1] = KNOB_REST;
     if (previous != NULL) ballercade_destroy(previous);
     (void)core.environment(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, input_descriptors);
     return true;
