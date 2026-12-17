@@ -305,6 +305,8 @@ static int16_t frontend_input_state(unsigned port, unsigned device,
             case RETRO_DEVICE_ID_JOYPAD_X:
             case RETRO_DEVICE_ID_JOYPAD_Y:
             case RETRO_DEVICE_ID_JOYPAD_B:
+            case RETRO_DEVICE_ID_JOYPAD_L:
+            case RETRO_DEVICE_ID_JOYPAD_R:
                 return (observer.joypad_buttons & (1u << id)) != 0u;
         }
     } else if (device == RETRO_DEVICE_KEYBOARD) {
@@ -377,7 +379,7 @@ static bool run_and_compare_frame(const retro_api *api, ballercade_machine *base
     api->run();
 
     REQUIRE(observer.poll_calls == 1u);
-    REQUIRE(observer.state_calls == (expect_input_queries ? 8u : 0u));
+    REQUIRE(observer.state_calls == (expect_input_queries ? 10u : 0u));
     REQUIRE(observer.keyboard_calls == (expect_input_queries ? 20u : 0u));
     REQUIRE(observer.bad_input_order == 0u);
     REQUIRE(observer.bad_input_query == 0u);
@@ -437,6 +439,56 @@ static bool check_input_frame(const retro_api *api, unsigned number_row,
     return true;
 }
 
+/* Runs one frame holding `joypad` and reads back the player-one knob, which the
+   input program copies to the ninth screen byte. */
+static bool knob_reads(const retro_api *api, unsigned joypad, unsigned expected) {
+    static const uint32_t colors[] = {0x000000, 0x494949, 0x929292, 0xffffff};
+    memset(&observer, 0, sizeof(observer));
+    observer.joypad_buttons = joypad;
+    api->run();
+    REQUIRE(observer.video_calls == 1u && observer.bad_input_query == 0u);
+    for (unsigned pixel = 0; pixel < 4u; pixel++) {
+        unsigned color = (expected >> (6u - 2u * pixel)) & 3u;
+        REQUIRE(observed_pixel(32u + pixel, 0u) == colors[color]);
+    }
+    return true;
+}
+
+/* L and R turn a dial that stays where it was left and stops at both ends. */
+static bool check_knob(const retro_api *api, const struct retro_game_info *game) {
+    const unsigned down = 1u << RETRO_DEVICE_ID_JOYPAD_L;
+    const unsigned up = 1u << RETRO_DEVICE_ID_JOYPAD_R;
+    REQUIRE(api->load_game(game));
+    REQUIRE(knob_reads(api, 0u, 128u));
+    REQUIRE(knob_reads(api, up, 130u));
+    REQUIRE(knob_reads(api, up, 132u));
+    REQUIRE(knob_reads(api, 0u, 132u));
+    REQUIRE(knob_reads(api, up | down, 132u));
+    REQUIRE(knob_reads(api, down, 130u));
+    api->reset(); /* A console reset does not move a physical dial. */
+    REQUIRE(knob_reads(api, 0u, 130u));
+    for (unsigned n = 0; n < 70u; n++) api->run();
+    for (unsigned n = 0; n < 70u; n++) REQUIRE(knob_reads(api, down, n < 65u ? 128u - 2u * n : 0u));
+    for (unsigned n = 0; n < 135u; n++) REQUIRE(knob_reads(api, up, n < 127u ? 2u * n + 2u : 255u));
+    api->set_controller_port_device(0u, RETRO_DEVICE_KEYBOARD);
+    REQUIRE(knob_reads(api, down, 255u));
+    api->set_controller_port_device(0u, RETRO_DEVICE_NONE);
+    REQUIRE(knob_reads(api, down, 128u));
+    api->set_controller_port_device(0u, RETRO_DEVICE_JOYPAD);
+    REQUIRE(knob_reads(api, 0u, 255u));
+    REQUIRE(api->load_game(game));
+    REQUIRE(knob_reads(api, 0u, 128u));
+    static const struct { unsigned button; const char *label; } turns[] = {
+        {RETRO_DEVICE_ID_JOYPAD_L, "Knob Down"}, {RETRO_DEVICE_ID_JOYPAD_R, "Knob Up"}
+    };
+    for (unsigned i = 0; i < 2u; i++) {
+        const struct retro_input_descriptor *entry = input_descriptors;
+        while (entry->description != NULL && entry->id != turns[i].button) entry++;
+        REQUIRE(entry->description != NULL && strcmp(entry->description, turns[i].label) == 0);
+    }
+    return true;
+}
+
 static bool test_input_mapping(const retro_api *api) {
     /* Show the keypad columns and port-one switches as adjacent packed screen bytes. */
     static const uint8_t program[] = {
@@ -451,6 +503,7 @@ static bool test_input_mapping(const retro_api *api) {
         0xdb, 0x11, 0x32, 0x05, 0x40, /* The other three ports stay zero. */
         0xdb, 0x12, 0x32, 0x06, 0x40,
         0xdb, 0x13, 0x32, 0x07, 0x40,
+        0xdb, 0x1c, 0x32, 0x08, 0x40, /* Player-one knob. */
         0xc3, 0x0c, 0x20              /* Poll again. */
     };
     static const unsigned digit_bits[] = {17, 22, 16, 10, 21, 15, 9, 20, 14, 8};
@@ -518,6 +571,7 @@ static bool test_input_mapping(const retro_api *api) {
         REQUIRE(entry->description != NULL && strcmp(entry->description, name) == 0);
         REQUIRE(entry->port == 0u && entry->device == RETRO_DEVICE_JOYPAD && entry->index == 0u);
     }
+    REQUIRE(check_knob(api, &game));
     return true;
 }
 
