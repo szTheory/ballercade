@@ -370,11 +370,11 @@ static void tone_clock(uint8_t *counter, bool *high, uint8_t reload) {
 static int32_t sound_level(const ballercade_machine *machine) {
     const uint8_t *sound = &machine->io_registers[0x10u];
     int32_t level = 0;
-    if (machine->tone_a_high) level += sound[6] & 0x0fu;
-    if (machine->tone_b_high) level += sound[6] >> 4u;
-    if (machine->tone_c_high) level += sound[5] & 0x0fu;
+    if (machine->tone_a_high) level += (int32_t)(sound[6] & 0x0fu);
+    if (machine->tone_b_high) level += (int32_t)(sound[6] >> 4u);
+    if (machine->tone_c_high) level += (int32_t)(sound[5] & 0x0fu);
     if ((sound[5] & 0x20u) != 0u && (machine->noise_state & 0x4000u) != 0u)
-        level += sound[7] >> 4u;
+        level += (int32_t)(sound[7] >> 4u);
     return level;
 }
 
@@ -474,7 +474,7 @@ static void render_rgb24(const ballercade_machine *machine, uint8_t *rgb24) {
             size_t byte_index = (size_t)y * SCREEN_BYTES_PER_ROW + x / 4u;
             unsigned shift = (3u - (x % 4u)) * 2u;
             uint8_t packed = blank ? machine->background_pixels : machine->screen[byte_index];
-            uint8_t pixel = (uint8_t)((packed >> shift) & 0x03u);
+            uint8_t pixel = (uint8_t)(((unsigned)packed >> shift) & 0x03u);
             uint8_t register_index = pixel;
             if ((x / 4u) < machine->horizontal_boundary) register_index = (uint8_t)(register_index + 4u);
             size_t offset = ((size_t)y * BALLERCADE_VIDEO_WIDTH + x) * 3u;
