@@ -22,6 +22,12 @@ SEGMENTS = (
     ("noise", (71, 0, 0, 0, 0, 0x20, 0x00, 0xF0)),
     ("noise-modulation", (71, 31, 47, 23, 0, 0x1A, 0xAA, 0x7F)),
     ("all-voices", (71, 63, 95, 39, 0x20, 0x2F, 0xFF, 0xF0)),
+    # Tone A at master 35, divider 0, is 24.9 kHz: above the output Nyquist rate.
+    ("ultrasonic", (35, 0, 0, 0, 0, 0x00, 0x0F, 0x00)),
+    ("volume-4", (71, 63, 0, 0, 0, 0x00, 0x04, 0x00)),
+    ("volume-8", (71, 63, 0, 0, 0, 0x00, 0x08, 0x00)),
+    ("volume-15", (71, 63, 0, 0, 0, 0x00, 0x0F, 0x00)),
+    ("silence", (71, 63, 95, 39, 0, 0x00, 0x00, 0x00)),
 )
 
 

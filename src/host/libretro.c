@@ -64,21 +64,16 @@ static struct retro_input_descriptor input_descriptors[] = {
     {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_B, "Keypad 3"},
     {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_L, "Knob Down"},
     {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_R, "Knob Up"},
-    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_SELECT, "Player 2 Knob (hold)"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_L2, "Player 2 Knob Down"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_R2, "Player 2 Knob Up"},
     {0u, 0u, 0u, 0u, NULL}
 };
 
-/* One pad reaches both dials: Select picks player two's. */
-static void turn_knob(void) {
-    int turn = 0;
-    if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_L) != 0)
-        turn -= KNOB_STEP;
-    if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_R) != 0)
-        turn += KNOB_STEP;
-    unsigned player =
-        core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_SELECT) != 0 ? 1u : 0u;
-    int value = core.knobs[player] + turn;
-    core.knobs[player] = (uint8_t)(value < 0 ? 0 : value > 255 ? 255 : value);
+static void turn_knob(uint8_t *knob, unsigned down, unsigned up) {
+    int value = *knob;
+    if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, down) != 0) value -= KNOB_STEP;
+    if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, up) != 0) value += KNOB_STEP;
+    *knob = (uint8_t)(value < 0 ? 0 : value > 255 ? 255 : value);
 }
 
 static bool select_xrgb8888(void) {
@@ -255,7 +250,10 @@ RETRO_API void retro_run(void) {
             if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, keypad_menu_button[i]) != 0)
                 input.keypad |= UINT32_C(1) << keypad_digit_bit[i + 1u];
         }
-        turn_knob();
+        /* The handheld frontend takes Select for hotkeys, so player two has
+           the triggers rather than a modifier. */
+        turn_knob(&core.knobs[0], RETRO_DEVICE_ID_JOYPAD_L, RETRO_DEVICE_ID_JOYPAD_R);
+        turn_knob(&core.knobs[1], RETRO_DEVICE_ID_JOYPAD_L2, RETRO_DEVICE_ID_JOYPAD_R2);
     }
     if (core.controller_device == RETRO_DEVICE_JOYPAD ||
         core.controller_device == RETRO_DEVICE_KEYBOARD) {

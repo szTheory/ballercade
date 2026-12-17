@@ -88,7 +88,7 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(ballercade_machine_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 endif()
 
-foreach(test_name IN ITEMS magic magic_expand magic_transform intercept ports bus block_io palette_rgb sound_tones sound_noise sound_modulation sound_reset scanline_irq irq_pulse irq_clearing irq_trace reset devices boundaries determinism port08_dump)
+foreach(test_name IN ITEMS magic magic_expand magic_transform intercept ports bus block_io palette_rgb sound_tones sound_noise sound_modulation sound_reset sound_volume scanline_irq irq_pulse irq_clearing irq_trace reset devices boundaries determinism port08_dump)
   add_test(NAME "ballercade_${test_name}"
     COMMAND ballercade_machine_tests --case "${test_name}"
       --boot "${BALLERCADE_BOOT_FILE}" --cart "${BALLERCADE_CART_FILE}")
@@ -191,6 +191,9 @@ if(BUILD_TESTING)
     COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_reference_compare.py" -v)
   set_tests_properties(ballercade_reference_compare PROPERTIES LABELS ballercade TIMEOUT 60
     ENVIRONMENT "BALLERCADE_REQUIRE_RUNNER=1;BALLERCADE_RUNNER=$<TARGET_FILE:ballercade-run>;BALLERCADE_BOOT=${BALLERCADE_BOOT_FILE};BALLERCADE_GRAPHICS_CART=${BALLERCADE_GRAPHICS_CART_FILE}")
+  add_test(NAME ballercade_compare_audio
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_compare_audio.py")
+  set_tests_properties(ballercade_compare_audio PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_graphics_cart
     COMMAND "${CMAKE_COMMAND}"
       "-DCART=${BALLERCADE_GRAPHICS_CART_FILE}"
