@@ -7,6 +7,7 @@
 #include "graphics_cart.h"
 #include "libretro.h"
 
+#include <stdarg.h>
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -118,6 +119,18 @@ static bool accept_pixel_format = true;
 static bool support_system_directory = true;
 static unsigned pixel_format_calls;
 static unsigned system_directory_calls;
+static unsigned screen_messages;
+static unsigned log_errors;
+static char screen_message[256];
+static char log_message[256];
+
+static void RETRO_CALLCONV frontend_log(enum retro_log_level level, const char *format, ...) {
+    va_list arguments;
+    va_start(arguments, format);
+    (void)vsnprintf(log_message, sizeof(log_message), format, arguments);
+    va_end(arguments);
+    if (level == RETRO_LOG_ERROR) log_errors++;
+}
 static enum retro_pixel_format negotiated_pixel_format;
 static const struct retro_input_descriptor *input_descriptors;
 
@@ -216,6 +229,18 @@ static bool frontend_environment(unsigned command, void *data) {
     if (command == RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS) {
         input_descriptors = data;
         return data != NULL;
+    }
+    if (command == RETRO_ENVIRONMENT_GET_LOG_INTERFACE) {
+        if (data == NULL) return false;
+        ((struct retro_log_callback *)data)->log = frontend_log;
+        return true;
+    }
+    if (command == RETRO_ENVIRONMENT_SET_MESSAGE) {
+        const struct retro_message *message = data;
+        if (message == NULL || message->msg == NULL || message->frames == 0u) return false;
+        screen_messages++;
+        (void)snprintf(screen_message, sizeof(screen_message), "%s", message->msg);
+        return true;
     }
     return false;
 }
@@ -496,11 +521,24 @@ static bool test_input_mapping(const retro_api *api) {
     return true;
 }
 
-static bool refused_load_is_quiet(const retro_api *api,
-                                  const struct retro_game_info *game) {
+/* A refused load delivers no frame and, when the frontend can hear it, says
+   why exactly once on screen and in the log. A null reason expects silence. */
+static bool refused_load_says(const retro_api *api, const struct retro_game_info *game,
+                              const char *reason) {
     memset(&observer, 0, sizeof(observer));
+    screen_messages = 0u;
+    log_errors = 0u;
+    screen_message[0] = '\0';
+    log_message[0] = '\0';
     REQUIRE(!api->load_game(game));
     REQUIRE(no_frontend_delivery());
+    if (reason == NULL) {
+        REQUIRE(screen_messages == 0u && log_errors == 0u);
+        return true;
+    }
+    REQUIRE(screen_messages == 1u && log_errors == 1u);
+    REQUIRE(strstr(screen_message, reason) != NULL);
+    REQUIRE(strstr(log_message, reason) != NULL);
     return true;
 }
 
@@ -641,33 +679,33 @@ static bool test_boundaries(const char *module_path,
     CHECK(ballercade_load(baseline, BALLERCADE_PROFILE_ID,
                           firmware_span, cart_span) == BALLERCADE_OK);
 
-    CHECK(refused_load_is_quiet(&api, NULL));
-    CHECK(refused_load_is_quiet(&api, &null_cart));
-    CHECK(refused_load_is_quiet(&api, &short_cart));
-    CHECK(refused_load_is_quiet(&api, &long_cart));
+    CHECK(refused_load_says(&api, NULL, "no cartridge data"));
+    CHECK(refused_load_says(&api, &null_cart, "no cartridge data"));
+    CHECK(refused_load_says(&api, &short_cart, "4096 or 8192 bytes"));
+    CHECK(refused_load_says(&api, &long_cart, "4096 or 8192 bytes"));
 
     CHECK(unlink(firmware_path) == 0);
-    CHECK(refused_load_is_quiet(&api, &game));
+    CHECK(refused_load_says(&api, &game, "ballercade-boot.bin not found"));
     CHECK(write_sized_firmware(firmware_path, firmware, sizeof(firmware) - 1u));
-    CHECK(refused_load_is_quiet(&api, &game));
+    CHECK(refused_load_says(&api, &game, "must be exactly 8192 bytes"));
     CHECK(write_sized_firmware(firmware_path, oversized_firmware,
                                sizeof(oversized_firmware)));
-    CHECK(refused_load_is_quiet(&api, &game));
+    CHECK(refused_load_says(&api, &game, "must be exactly 8192 bytes"));
     CHECK(write_sized_firmware(firmware_path, firmware, sizeof(firmware)));
 
     support_system_directory = false;
-    CHECK(refused_load_is_quiet(&api, &game));
+    CHECK(refused_load_says(&api, &game, "no system directory"));
     support_system_directory = true;
     frontend_system_directory = NULL;
-    CHECK(refused_load_is_quiet(&api, &game));
+    CHECK(refused_load_says(&api, &game, "no system directory"));
     frontend_system_directory = system_directory;
 
     api.set_environment(NULL);
-    CHECK(refused_load_is_quiet(&api, &game));
+    CHECK(refused_load_says(&api, &game, NULL));
     api.set_environment(frontend_environment);
 
     accept_pixel_format = false;
-    CHECK(refused_load_is_quiet(&api, &game));
+    CHECK(refused_load_says(&api, &game, "XRGB8888"));
     CHECK(negotiated_pixel_format == RETRO_PIXEL_FORMAT_XRGB8888);
     accept_pixel_format = true;
 

@@ -67,18 +67,32 @@ static bool select_xrgb8888(void) {
     return core.environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format);
 }
 
-static bool read_firmware(const char *system_directory,
-                          uint8_t firmware[BALLERCADE_FIRMWARE_BYTES]) {
+/* A frontend shows only "failed to load", so tell the player why. */
+static bool refuse_load(const char *reason) {
+    if (core.environment == NULL) return false;
+    char text[160];
+    (void)snprintf(text, sizeof(text), "Ballercade: %s", reason);
+    struct retro_log_callback logging = {0};
+    if (core.environment(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &logging) && logging.log != NULL)
+        logging.log(RETRO_LOG_ERROR, "%s\n", text);
+    struct retro_message message = {text, 300u};
+    (void)core.environment(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+    return false;
+}
+
+/* Returns why the firmware could not be read, or NULL when it was. */
+static const char *read_firmware(const char *system_directory,
+                                 uint8_t firmware[BALLERCADE_FIRMWARE_BYTES]) {
+    static const char missing[] = "ballercade-boot.bin not found in the system directory";
     static const char filename[] = "ballercade-boot.bin";
     char path[SYSTEM_PATH_CAPACITY];
-    if (system_directory == NULL || system_directory[0] == '\0') return false;
 
     size_t directory_length = strlen(system_directory);
     size_t separator = system_directory[directory_length - 1u] == '/' ? 0u : 1u;
     size_t filename_length = sizeof(filename) - 1u;
     if (directory_length > sizeof(path) ||
         separator > sizeof(path) - directory_length ||
-        filename_length >= sizeof(path) - directory_length - separator) return false;
+        filename_length >= sizeof(path) - directory_length - separator) return missing;
 
     memcpy(path, system_directory, directory_length);
     size_t offset = directory_length;
@@ -86,14 +100,16 @@ static bool read_firmware(const char *system_directory,
     memcpy(path + offset, filename, filename_length + 1u);
 
     FILE *file = fopen(path, "rb");
-    if (file == NULL) return false;
+    if (file == NULL) return missing;
     uint8_t bounded[BALLERCADE_FIRMWARE_BYTES + 1u];
     size_t length = fread(bounded, 1u, sizeof(bounded), file);
-    bool ok = ferror(file) == 0 && length == BALLERCADE_FIRMWARE_BYTES;
-    if (fclose(file) != 0) ok = false;
-    if (!ok) return false;
+    bool readable = ferror(file) == 0;
+    if (fclose(file) != 0) readable = false;
+    if (!readable) return "ballercade-boot.bin could not be read";
+    if (length != BALLERCADE_FIRMWARE_BYTES)
+        return "ballercade-boot.bin must be exactly 8192 bytes";
     memcpy(firmware, bounded, BALLERCADE_FIRMWARE_BYTES);
-    return true;
+    return NULL;
 }
 
 static uint32_t pack_xrgb8888(uint8_t red, uint8_t green, uint8_t blue) {
@@ -270,27 +286,31 @@ RETRO_API void retro_cheat_set(unsigned index, bool enabled, const char *code) {
 }
 
 RETRO_API bool retro_load_game(const struct retro_game_info *game) {
-    if (!core.initialized || game == NULL || game->data == NULL ||
-        (game->size != BALLERCADE_CART_4K_BYTES && game->size != BALLERCADE_CART_BYTES) ||
-        !select_xrgb8888()) return false;
+    if (!core.initialized) return false;
+    if (game == NULL || game->data == NULL) return refuse_load("no cartridge data");
+    if (game->size != BALLERCADE_CART_4K_BYTES && game->size != BALLERCADE_CART_BYTES)
+        return refuse_load("cartridge must be 4096 or 8192 bytes");
     if (core.environment == NULL) return false;
+    if (!select_xrgb8888()) return refuse_load("the frontend does not support XRGB8888 video");
 
     const char *system_directory = NULL;
     if (!core.environment(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &system_directory) ||
-        system_directory == NULL) return false;
+        system_directory == NULL || system_directory[0] == '\0')
+        return refuse_load("the frontend gave no system directory");
 
     uint8_t firmware[BALLERCADE_FIRMWARE_BYTES];
-    if (!read_firmware(system_directory, firmware)) return false;
+    const char *firmware_problem = read_firmware(system_directory, firmware);
+    if (firmware_problem != NULL) return refuse_load(firmware_problem);
 
     ballercade_machine *candidate = ballercade_create();
-    if (candidate == NULL) return false;
+    if (candidate == NULL) return refuse_load("out of memory");
     ballercade_span firmware_span = {firmware, sizeof(firmware)};
     ballercade_span cart_span = {(const uint8_t *)game->data, game->size};
     ballercade_status status = ballercade_load(candidate, BALLERCADE_PROFILE_ID,
                                                firmware_span, cart_span);
     if (status != BALLERCADE_OK) {
         ballercade_destroy(candidate);
-        return false;
+        return refuse_load(ballercade_status_string(status));
     }
 
     ballercade_machine *previous = core.machine;
