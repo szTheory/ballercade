@@ -484,6 +484,37 @@ static int noise_level(const uint8_t registers[8], uint64_t t) {
     return (noise & 0x4000u) != 0u ? 15 : 0;
 }
 
+/* Each voice alone adds nothing at volume 0 and never gets quieter as its
+   volume rises to 15. */
+static bool test_sound_volume(const fixture *f) {
+    static const struct {
+        uint8_t registers[8];
+        unsigned volume_register, shift;
+    } voices[] = {
+        {{99, 0, 0, 0, 0, 0, 0x00, 0}, 6u, 0u},    /* Tone A. */
+        {{99, 0, 1, 0, 0, 0, 0x00, 0}, 6u, 4u},    /* Tone B. */
+        {{99, 0, 0, 3, 0, 0, 0x00, 0}, 5u, 0u},    /* Tone C. */
+        {{0, 0, 0, 0, 0, 0x20, 0x00, 0}, 7u, 4u},  /* Noise. */
+    };
+    int16_t audio[800];
+    size_t count = 0;
+    for (size_t voice = 0; voice < sizeof(voices) / sizeof(voices[0]); voice++) {
+        long previous = 0;
+        for (unsigned volume = 0; volume <= 15u; volume++) {
+            uint8_t registers[8];
+            memcpy(registers, voices[voice].registers, sizeof(registers));
+            registers[voices[voice].volume_register] |=
+                (uint8_t)(volume << voices[voice].shift);
+            REQUIRE(sound_frames(f, registers, 1u, audio, &count));
+            long total = 0;
+            for (size_t i = 0; i < count; i++) total += audio[i];
+            REQUIRE(volume == 0u ? total == 0 : total > previous);
+            previous = total;
+        }
+    }
+    return true;
+}
+
 static bool test_sound_noise(const fixture *f) {
     static const uint8_t enabled[8] = {0, 0, 0, 0, 0, 0x20, 0, 0xf0};
     static const uint8_t disabled[8] = {0, 0, 0, 0, 0, 0x00, 0, 0xf0};
@@ -2354,6 +2385,7 @@ int main(int argc, char **argv) {
     else if (strcmp(case_name, "sound_noise") == 0) ok = test_sound_noise(&f);
     else if (strcmp(case_name, "sound_modulation") == 0) ok = test_sound_modulation(&f);
     else if (strcmp(case_name, "sound_reset") == 0) ok = test_sound_reset(&f);
+    else if (strcmp(case_name, "sound_volume") == 0) ok = test_sound_volume(&f);
     else if (strcmp(case_name, "scanline_irq") == 0) ok = test_scanline_irq(&f);
     else if (strcmp(case_name, "irq_pulse") == 0) ok = test_irq_pulse(&f);
     else if (strcmp(case_name, "irq_clearing") == 0) ok = test_irq_clearing(&f);
