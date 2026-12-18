@@ -711,5 +711,51 @@ class CandidateVerifier(unittest.TestCase):
                 self.assert_refused(self.verify(files), "fixture")
 
 
+class WorkflowHygiene(unittest.TestCase):
+    """The candidate workflows keep one fixture-hash source and measured timeouts."""
+
+    @staticmethod
+    def job_block(text: str, name: str) -> str:
+        match = re.search(rf"^  {re.escape(name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", text, re.M | re.S)
+        if match is None:
+            raise AssertionError(f"workflow job is missing: {name}")
+        return match.group(1)
+
+    def timeout(self, text: str, name: str) -> int:
+        match = re.search(r"^    timeout-minutes: ([0-9]+)$", self.job_block(text, name), re.M)
+        if match is None:
+            raise AssertionError(f"job has no timeout: {name}")
+        return int(match.group(1))
+
+    def test_deck_candidate_has_one_fixture_hash_source(self) -> None:
+        workflow = (ROOT / ".github/workflows/deck-candidate.yml").read_text(encoding="utf-8")
+        self.assertNotIn("sha256sum --check -", workflow)
+        for label, data in zip(("boot", "cart", "graphics"), generated_fixtures(), strict=True):
+            with self.subTest(fixture=label):
+                self.assertEqual(workflow.count(digest(data)), 1)
+        self.assertIn("candidate-manifest.json", workflow)
+
+    def test_job_timeouts_are_tightened_to_measured_limits(self) -> None:
+        deck = (ROOT / ".github/workflows/deck-candidate.yml").read_text(encoding="utf-8")
+        release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        platforms = (ROOT / ".github/workflows/platforms.yml").read_text(encoding="utf-8")
+        self.assertEqual(self.timeout(deck, "candidate"), 10)
+        self.assertEqual(self.timeout(release, "linux"), 15)
+        self.assertEqual(self.timeout(release, "publish"), 5)
+        self.assertEqual(self.timeout(platforms, "macos"), 10)
+        self.assertEqual(self.timeout(platforms, "windows"), 10)
+        self.assertEqual(self.timeout(platforms, "changed"), 5)
+        self.assertEqual(self.timeout(platforms, "passed"), 5)
+
+    def test_release_publish_requires_the_tested_digests(self) -> None:
+        release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        for marker in (
+            "archive_sha256:", "core_sha256:", "inputs.archive_sha256", "inputs.core_sha256",
+            '--archive-sha "$ARCHIVE_SHA256"', '--core-sha "$CORE_SHA256"',
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, release)
+
+
 if __name__ == "__main__":
     unittest.main()

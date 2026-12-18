@@ -15,7 +15,7 @@ jobs:
   candidate:
     name: Build and verify Linux x86_64 candidate
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
@@ -72,17 +72,6 @@ jobs:
             echo "Candidate ELF machine is not x86-64." >&2
             exit 1
           fi
-
-          (
-            cd "$STAGE_DIR"
-            printf '%s  %s\n' \
-              '2f17e00fc083be6ac9988ed8f574d6b10e88724475d619b36e9e7cd580a61c56' \
-              'smoke/system/ballercade-boot.bin' \
-              'aae7b80e51a78cd887f9fc901d88516bcaa2459f8ebe9dcd8e7ffb2385725c79' \
-              'smoke/ballercade-cart.bin' \
-              'c67a2901f4bf1a7084f7138e0bf5bcd18acbb1e00473f1a3334919a295993bf9' \
-              'smoke/ballercade-graphics-cart.bin' | sha256sum --check -
-          )
 
           "$BUILD_DIR/ballercade_libretro_tests" \
             "$STAGE_DIR/core/ballercade_libretro.so" \

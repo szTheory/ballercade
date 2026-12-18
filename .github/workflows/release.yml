@@ -8,6 +8,12 @@ on:
       tag:
         description: Tag of the draft release to publish
         required: true
+      archive_sha256:
+        description: SHA-256 of the tested release ZIP
+        required: true
+      core_sha256:
+        description: SHA-256 of the core inside the tested release ZIP
+        required: true
 
 permissions:
   contents: read
@@ -15,7 +21,7 @@ permissions:
 jobs:
   linux:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,6 +51,8 @@ jobs:
       LINUX: ${{ needs.linux.result }}
       PLATFORMS: ${{ needs.platforms.result }}
       TAG: ${{ inputs.tag }}
+      ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
+      CORE_SHA256: ${{ inputs.core_sha256 }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Require every platform
@@ -59,7 +67,7 @@ jobs:
           set -eu
           package="ballercade-$TAG-linux-x86_64.zip"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$package" --dir "$RUNNER_TEMP/release"
-          python3 -I tools/verify-deck-candidate.py "$RUNNER_TEMP/release/$package"
+          python3 -I tools/verify-deck-candidate.py "$RUNNER_TEMP/release/$package" --archive-sha "$ARCHIVE_SHA256" --core-sha "$CORE_SHA256"
           built="$(unzip -p "$RUNNER_TEMP/release/$package" candidate-manifest.json |
               python3 -I -c 'import json, sys; print(json.load(sys.stdin)["source_sha"])')"
           test "$built" = "$GITHUB_SHA"
