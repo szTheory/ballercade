@@ -437,7 +437,7 @@ static bool check_input_frame(const retro_api *api, unsigned number_row,
         }
     }
     for (unsigned pixel = 0; pixel < 4u; pixel++) {
-        unsigned color = (expected_switches >> (6u - 2u * pixel)) & 3u;
+        unsigned color = ((unsigned)expected_switches >> (6u - 2u * pixel)) & 3u;
         REQUIRE(observed_pixel(16u + pixel, 0u) == colors[color]);
     }
     for (unsigned pixel = 0; pixel < 12u; pixel++)
@@ -1131,7 +1131,7 @@ static bool check_graphics_frame(unsigned n) {
                 name = INTERRUPT;
             else if (offset == GRAPHICS_COLLISION_ADDRESS - GRAPHICS_SCREEN_BASE)
                 name = COLLISION;
-            uint32_t expected = colors[(packed >> (6u - 2u * (x % 4u))) & 3u];
+            uint32_t expected = colors[((unsigned)packed >> (6u - 2u * (x % 4u))) & 3u];
             uint32_t actual = observed_pixel(x, y);
             if (actual != expected && differed[name][0] == '\0')
                 (void)snprintf(differed[name], sizeof(differed[name]),
