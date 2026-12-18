@@ -681,6 +681,8 @@ static bool test_input_mapping(const retro_api *api) {
         REQUIRE(check_input_frame(api, 1u << digit, 0u, 0u, expected, 0u));
         REQUIRE(check_input_frame(api, 0u, 1u << digit, 0u, expected, 0u));
     }
+    /* X, Y and B keep their keypad 1/2/3 aliases with no modifier held; the
+       zero expected switches assert that the aliases do not also play. */
     for (unsigned i = 0; i < 3u; i++) {
         unsigned button = 1u << menu_buttons[i];
         uint32_t expected = UINT32_C(1) << digit_bits[i + 1u];
@@ -720,6 +722,22 @@ static bool test_input_mapping(const retro_api *api) {
         while (entry->description != NULL && entry->id != menu_buttons[i]) entry++;
         const char *name = i == 0u ? "Keypad 1" : i == 1u ? "Keypad 2" : "Keypad 3";
         REQUIRE(entry->description != NULL && strcmp(entry->description, name) == 0);
+        REQUIRE(entry->port == 0u && entry->device == RETRO_DEVICE_JOYPAD && entry->index == 0u);
+    }
+    /* RetroArch names the three bank modifiers so a player can find them. */
+    static const struct {
+        unsigned button;
+        const char *label;
+    } bank_descriptors[] = {
+        {RETRO_DEVICE_ID_JOYPAD_START, "Numbers Keypad (Start)"},
+        {RETRO_DEVICE_ID_JOYPAD_L3, "Numbers Keypad (L3 Fallback)"},
+        {RETRO_DEVICE_ID_JOYPAD_R3, "Functions Keypad (R3)"}
+    };
+    for (size_t i = 0; i < sizeof(bank_descriptors) / sizeof(bank_descriptors[0]); i++) {
+        const struct retro_input_descriptor *entry = input_descriptors;
+        while (entry->description != NULL && entry->id != bank_descriptors[i].button) entry++;
+        REQUIRE(entry->description != NULL &&
+                strcmp(entry->description, bank_descriptors[i].label) == 0);
         REQUIRE(entry->port == 0u && entry->device == RETRO_DEVICE_JOYPAD && entry->index == 0u);
     }
     REQUIRE(check_keypad_banks(api));

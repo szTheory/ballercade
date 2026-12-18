@@ -159,6 +159,9 @@ static struct retro_input_descriptor input_descriptors[] = {
     {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_R, "Knob Up"},
     {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_L2, "Player 2 Knob Down"},
     {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_R2, "Player 2 Knob Up"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_START, "Numbers Keypad (Start)"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_L3, "Numbers Keypad (L3 Fallback)"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_R3, "Functions Keypad (R3)"},
     {0u, 0u, 0u, 0u, NULL}
 };
 
