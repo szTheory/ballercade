@@ -47,6 +47,24 @@ enum {
     KEYPAD_NONE = 0xffu
 };
 
+typedef struct bank_face_key {
+    unsigned button;
+    uint8_t keypad_bit;
+} bank_face_key;
+
+static unsigned held_directions(void) {
+    static const unsigned buttons[] = {
+        RETRO_DEVICE_ID_JOYPAD_UP, RETRO_DEVICE_ID_JOYPAD_DOWN,
+        RETRO_DEVICE_ID_JOYPAD_LEFT, RETRO_DEVICE_ID_JOYPAD_RIGHT
+    };
+    unsigned held = 0u;
+    for (size_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++) {
+        if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, buttons[i]) != 0)
+            held |= 1u << buttons[i];
+    }
+    return held;
+}
+
 /* The numbers bank puts the 3x3 calculator digits on the D-pad with A at
    the centre; B, X and Y carry 0, the decimal point and equals. Diagonals
    match exactly, so a third direction cancels the key instead of picking
@@ -70,14 +88,39 @@ static uint8_t numbers_direction_keypad(unsigned held) {
     }
 }
 
-static const struct {
-    unsigned button;
-    uint8_t keypad_bit;
-} numbers_face_keys[] = {
+/* The functions bank reuses the same 3x3 grid for the calculator operators,
+   with A on plus; B, X and Y carry CH, the up arrow and the down arrow. */
+static uint8_t functions_direction_keypad(unsigned held) {
+    unsigned directions = 0u;
+    if ((held & (1u << RETRO_DEVICE_ID_JOYPAD_UP)) != 0u) directions |= DIRECTION_UP;
+    if ((held & (1u << RETRO_DEVICE_ID_JOYPAD_DOWN)) != 0u) directions |= DIRECTION_DOWN;
+    if ((held & (1u << RETRO_DEVICE_ID_JOYPAD_LEFT)) != 0u) directions |= DIRECTION_LEFT;
+    if ((held & (1u << RETRO_DEVICE_ID_JOYPAD_RIGHT)) != 0u) directions |= DIRECTION_RIGHT;
+    switch (directions) {
+        case DIRECTION_UP | DIRECTION_LEFT: return 0u;
+        case DIRECTION_UP | DIRECTION_RIGHT: return 2u;
+        case DIRECTION_DOWN | DIRECTION_LEFT: return 23u;
+        case DIRECTION_DOWN | DIRECTION_RIGHT: return 13u;
+        case DIRECTION_UP: return 1u;
+        case DIRECTION_DOWN: return 19u;
+        case DIRECTION_LEFT: return 3u;
+        case DIRECTION_RIGHT: return 18u;
+        default: return KEYPAD_NONE;
+    }
+}
+
+static const bank_face_key numbers_face_keys[] = {
     {RETRO_DEVICE_ID_JOYPAD_A, 15u},
     {RETRO_DEVICE_ID_JOYPAD_B, 17u},
     {RETRO_DEVICE_ID_JOYPAD_X, 11u},
     {RETRO_DEVICE_ID_JOYPAD_Y, 5u}
+};
+
+static const bank_face_key functions_face_keys[] = {
+    {RETRO_DEVICE_ID_JOYPAD_A, 4u},
+    {RETRO_DEVICE_ID_JOYPAD_B, 7u},
+    {RETRO_DEVICE_ID_JOYPAD_X, 12u},
+    {RETRO_DEVICE_ID_JOYPAD_Y, 6u}
 };
 
 static const unsigned bank_modifiers[] = {
@@ -297,22 +340,22 @@ RETRO_API void retro_run(void) {
             if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, bank_modifiers[i]) != 0)
                 modifiers |= 1u << bank_modifiers[i];
         }
-        if ((modifiers & numbers_bank_modifier) != 0u) {
-            unsigned held = 0u;
-            static const unsigned directions[] = {
-                RETRO_DEVICE_ID_JOYPAD_UP, RETRO_DEVICE_ID_JOYPAD_DOWN,
-                RETRO_DEVICE_ID_JOYPAD_LEFT, RETRO_DEVICE_ID_JOYPAD_RIGHT
-            };
-            for (size_t i = 0; i < sizeof(directions) / sizeof(directions[0]); i++) {
-                if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, directions[i]) != 0)
-                    held |= 1u << directions[i];
-            }
-            uint8_t direction = numbers_direction_keypad(held);
+        if ((modifiers & numbers_bank_modifier) != 0u ||
+            (modifiers & (1u << RETRO_DEVICE_ID_JOYPAD_R3)) != 0u) {
+            /* Numbers wins when both banks are held. The bank is resolved
+               from this frame alone, so nothing latches across frames. */
+            bool numbers_bank = (modifiers & numbers_bank_modifier) != 0u;
+            unsigned held = held_directions();
+            uint8_t direction = numbers_bank ? numbers_direction_keypad(held)
+                                             : functions_direction_keypad(held);
             if (direction != KEYPAD_NONE) input.keypad |= UINT32_C(1) << direction;
-            for (size_t i = 0; i < sizeof(numbers_face_keys) / sizeof(numbers_face_keys[0]); i++) {
-                if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u,
-                                     numbers_face_keys[i].button) != 0)
-                    input.keypad |= UINT32_C(1) << numbers_face_keys[i].keypad_bit;
+            const bank_face_key *faces = numbers_bank ? numbers_face_keys : functions_face_keys;
+            size_t face_count = numbers_bank
+                ? sizeof(numbers_face_keys) / sizeof(numbers_face_keys[0])
+                : sizeof(functions_face_keys) / sizeof(functions_face_keys[0]);
+            for (size_t i = 0; i < face_count; i++) {
+                if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, faces[i].button) != 0)
+                    input.keypad |= UINT32_C(1) << faces[i].keypad_bit;
             }
         } else {
             for (size_t i = 0; i < sizeof(controller_switches) / sizeof(controller_switches[0]); i++) {
