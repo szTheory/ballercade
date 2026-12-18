@@ -6,6 +6,17 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 include(CTest)
 
+# Project-owned targets share one warning policy. GNU on non-Windows treats any
+# new warning as an error so the Linux CI compiler fails closed; Windows MinGW
+# and pinned third-party targets keep their current policy.
+set(BALLERCADE_WARNING_FLAGS)
+if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+  set(BALLERCADE_WARNING_FLAGS -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+  if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    list(APPEND BALLERCADE_WARNING_FLAGS -Werror)
+  endif()
+endif()
+
 set(BALLERCADE_Z80_SHA256 "6ca70ffd91b1bdbaf00f7a41e7092b326145fd1c95dcdd7bb01183370de734f3")
 set(BALLERCADE_Z80_DIR "${CMAKE_CURRENT_BINARY_DIR}/_deps/chips")
 set(BALLERCADE_Z80_HEADER "${BALLERCADE_Z80_DIR}/z80.h")
@@ -40,9 +51,7 @@ set_target_properties(ballercade_machine PROPERTIES
   C_VISIBILITY_PRESET hidden)
 target_include_directories(ballercade_machine PUBLIC include)
 target_include_directories(ballercade_machine SYSTEM PRIVATE "${BALLERCADE_Z80_DIR}")
-if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
-  target_compile_options(ballercade_machine PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-endif()
+target_compile_options(ballercade_machine PRIVATE ${BALLERCADE_WARNING_FLAGS})
 
 add_library(ballercade_machine_debug STATIC src/machine/machine.c)
 add_dependencies(ballercade_machine_debug ballercade_verify_z80)
@@ -52,11 +61,10 @@ set_target_properties(ballercade_machine_debug PROPERTIES
 target_compile_definitions(ballercade_machine_debug PRIVATE BALLERCADE_MACHINE_DEBUG=1)
 target_include_directories(ballercade_machine_debug PUBLIC include src/machine)
 target_include_directories(ballercade_machine_debug SYSTEM PRIVATE "${BALLERCADE_Z80_DIR}")
-if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
-  target_compile_options(ballercade_machine_debug PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-endif()
+target_compile_options(ballercade_machine_debug PRIVATE ${BALLERCADE_WARNING_FLAGS})
 
 add_executable(ballercade_fixture_generator tests/generate_fixture.c)
+target_compile_options(ballercade_fixture_generator PRIVATE ${BALLERCADE_WARNING_FLAGS})
 set(BALLERCADE_BOOT_FILE "${CMAKE_CURRENT_BINARY_DIR}/ballercade-boot.bin")
 set(BALLERCADE_CART_FILE "${CMAKE_CURRENT_BINARY_DIR}/ballercade-cart.bin")
 add_custom_command(OUTPUT "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}"
@@ -66,6 +74,7 @@ add_custom_command(OUTPUT "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}"
 add_custom_target(ballercade_fixture_files DEPENDS "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}")
 
 add_executable(ballercade_graphics_cart_generator tests/generate_graphics_cart.c)
+target_compile_options(ballercade_graphics_cart_generator PRIVATE ${BALLERCADE_WARNING_FLAGS})
 set(BALLERCADE_GRAPHICS_CART_FILE "${CMAKE_CURRENT_BINARY_DIR}/ballercade-graphics-cart.bin")
 add_custom_command(OUTPUT "${BALLERCADE_GRAPHICS_CART_FILE}"
   COMMAND ballercade_graphics_cart_generator "${BALLERCADE_GRAPHICS_CART_FILE}"
@@ -84,11 +93,9 @@ add_executable(ballercade_machine_tests tests/test_machine.c)
 add_dependencies(ballercade_machine_tests ballercade_fixture_files)
 target_link_libraries(ballercade_machine_tests PRIVATE ballercade_machine_debug
                           $<$<NOT:$<BOOL:${MSVC}>>:m>)
-if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
-  target_compile_options(ballercade_machine_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-endif()
+target_compile_options(ballercade_machine_tests PRIVATE ${BALLERCADE_WARNING_FLAGS})
 
-foreach(test_name IN ITEMS magic magic_expand magic_transform intercept ports bus block_io palette_rgb sound_tones sound_noise sound_modulation sound_reset sound_volume scanline_irq irq_pulse irq_clearing irq_trace reset devices boundaries determinism port08_dump)
+foreach(test_name IN ITEMS magic magic_expand magic_transform intercept ports bus block_io palette_rgb sound_tones sound_noise sound_modulation sound_reset sound_volume scanline_irq irq_pulse irq_clearing irq_trace reset devices keypad_columns boundaries determinism port08_dump)
   add_test(NAME "ballercade_${test_name}"
     COMMAND ballercade_machine_tests --case "${test_name}"
       --boot "${BALLERCADE_BOOT_FILE}" --cart "${BALLERCADE_CART_FILE}")
@@ -97,9 +104,7 @@ endforeach()
 
 add_executable(ballercade-run tools/ballercade-run.c)
 target_link_libraries(ballercade-run PRIVATE ballercade_machine_debug)
-if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
-  target_compile_options(ballercade-run PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-endif()
+target_compile_options(ballercade-run PRIVATE ${BALLERCADE_WARNING_FLAGS})
 
 option(BALLERCADE_LIBRETRO "Build the Libretro module and its dynamic ABI harness" OFF)
 if(BALLERCADE_LIBRETRO)
@@ -137,24 +142,21 @@ if(BALLERCADE_LIBRETRO)
 
   add_library(ballercade_libretro MODULE src/host/libretro.c)
   add_dependencies(ballercade_libretro ballercade_verify_libretro_header)
-  target_include_directories(ballercade_libretro PRIVATE include "${BALLERCADE_LIBRETRO_DIR}")
+  target_include_directories(ballercade_libretro PRIVATE include)
+  target_include_directories(ballercade_libretro SYSTEM PRIVATE "${BALLERCADE_LIBRETRO_DIR}")
   target_link_libraries(ballercade_libretro PRIVATE ballercade_machine)
+  target_compile_options(ballercade_libretro PRIVATE ${BALLERCADE_WARNING_FLAGS})
   set_target_properties(ballercade_libretro PROPERTIES
     PREFIX ""
     OUTPUT_NAME "ballercade_libretro"
     C_VISIBILITY_PRESET hidden)
-  if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
-    target_compile_options(ballercade_libretro PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-  endif()
 
   if(BUILD_TESTING)
     add_executable(ballercade_libretro_tests tests/test_libretro.c)
     add_dependencies(ballercade_libretro_tests ballercade_fixture_files)
-    target_include_directories(ballercade_libretro_tests PRIVATE "${BALLERCADE_LIBRETRO_DIR}")
+    target_include_directories(ballercade_libretro_tests SYSTEM PRIVATE "${BALLERCADE_LIBRETRO_DIR}")
     target_link_libraries(ballercade_libretro_tests PRIVATE ballercade_machine ${CMAKE_DL_LIBS})
-    if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
-      target_compile_options(ballercade_libretro_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-    endif()
+    target_compile_options(ballercade_libretro_tests PRIVATE ${BALLERCADE_WARNING_FLAGS})
 
     add_test(NAME ballercade_libretro COMMAND ballercade_libretro_tests
       "$<TARGET_FILE:ballercade_libretro>" "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}")
@@ -182,6 +184,9 @@ if(BUILD_TESTING)
   add_test(NAME ballercade_public_boundary
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_public_boundary.py")
   set_tests_properties(ballercade_public_boundary PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_replay_scene
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_replay_scene.py")
+  set_tests_properties(ballercade_replay_scene PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_runner_dump
     COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_runner_dump.py"
       "$<TARGET_FILE:ballercade-run>" "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_GRAPHICS_CART_FILE}"

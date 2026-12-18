@@ -543,7 +543,7 @@ static uint64_t modulated_period(const uint8_t registers[8], uint64_t at) {
     unsigned added = 0;
     /* Mask bit 7 takes noise bit 7, down to mask bit 0 taking noise bit 14. */
     for (unsigned bit = 0; bit < 8u; bit++)
-        if ((registers[7] & (0x80u >> bit)) != 0u && ((noise >> (7u + bit)) & 1u) != 0u)
+        if ((registers[7] & (0x80u >> bit)) != 0u && (((unsigned)noise >> (7u + bit)) & 1u) != 0u)
             added += 0x80u >> bit;
     return ((period - added - 1u) & 0xffu) + 1u;
 }
@@ -2032,6 +2032,54 @@ static bool test_devices(const fixture *f) {
     return true;
 }
 
+/* Keypad bit b reaches only port 0x14 + b/6, bit b%6, for all 24 keys. */
+static bool test_keypad_columns(const fixture *f) {
+    static const uint8_t program[] = {
+        0xdb, 0x14, 0x32, 0x00, 0x40, /* Column 0. */
+        0xdb, 0x15, 0x32, 0x01, 0x40, /* Column 1. */
+        0xdb, 0x16, 0x32, 0x02, 0x40, /* Column 2. */
+        0xdb, 0x17, 0x32, 0x03, 0x40, /* Column 3. */
+        0xc3, 0x00, 0x20              /* Poll again. */
+    };
+    uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+    memcpy(cart, program, sizeof(program));
+    fixture test = {f->boot, cart};
+    ballercade_machine *machine = new_loaded_machine(&test);
+    REQUIRE(machine != NULL);
+    uint8_t video[FRAME_BYTES];
+    int16_t audio[800];
+    ballercade_advance_request request;
+    ballercade_input input = make_input(0);
+    for (unsigned bit = 0; bit < 24u; bit++) {
+        input.keypad = UINT32_C(1) << bit;
+        request_buffers(&request, &input, video, sizeof(video), audio, 800,
+                        NULL, 0, BALLERCADE_MAX_ADVANCE_TSTATES);
+        ballercade_advance_result result = ballercade_advance(machine, &request);
+        REQUIRE(result.status == BALLERCADE_OK && result.frame_complete);
+        for (unsigned column = 0; column < 4u; column++) {
+            uint8_t value = 0;
+            REQUIRE(ballercade_inspect(machine, (uint16_t)(0x4000u + column),
+                                       &value) == BALLERCADE_OK);
+            uint8_t expected =
+                (uint8_t)(column == bit / 6u ? (1u << (bit % 6u)) : 0u);
+            REQUIRE(value == expected);
+        }
+    }
+    input.keypad = UINT32_C(0x00ffffff);
+    request_buffers(&request, &input, video, sizeof(video), audio, 800,
+                    NULL, 0, BALLERCADE_MAX_ADVANCE_TSTATES);
+    ballercade_advance_result result = ballercade_advance(machine, &request);
+    REQUIRE(result.status == BALLERCADE_OK && result.frame_complete);
+    for (unsigned column = 0; column < 4u; column++) {
+        uint8_t value = 0;
+        REQUIRE(ballercade_inspect(machine, (uint16_t)(0x4000u + column),
+                                   &value) == BALLERCADE_OK);
+        REQUIRE(value == 0x3fu);
+    }
+    ballercade_destroy(machine);
+    return true;
+}
+
 static bool test_cartridge_extents(const fixture *f) {
     uint8_t short_cart[BALLERCADE_CART_4K_BYTES] = {[0x0fff] = 0x5au};
     uint8_t full_cart[BALLERCADE_CART_BYTES] = {
@@ -2392,6 +2440,7 @@ int main(int argc, char **argv) {
     else if (strcmp(case_name, "irq_trace") == 0) ok = test_irq_trace(&f);
     else if (strcmp(case_name, "reset") == 0) ok = test_reset(&f);
     else if (strcmp(case_name, "devices") == 0) ok = test_devices(&f);
+    else if (strcmp(case_name, "keypad_columns") == 0) ok = test_keypad_columns(&f);
     else if (strcmp(case_name, "boundaries") == 0) ok = test_boundaries(&f);
     else if (strcmp(case_name, "determinism") == 0) ok = test_determinism(&f);
     else { fprintf(stderr, "unknown test case\n"); free_fixture(&f); return 2; }
