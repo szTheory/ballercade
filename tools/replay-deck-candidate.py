@@ -12,10 +12,12 @@ import platform
 import re
 import runpy
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import zipfile
+import zlib
 
 CORE = "core/ballercade_libretro.so"
 FIRMWARE = "smoke/system/ballercade-boot.bin"
@@ -28,6 +30,135 @@ LOAD_MARKERS = (
     "[Content]: Loading content file:",
     "[Core]: Unloading game..",  # logged only when a game had loaded
 )
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+PNG_CHANNELS = {2: 3, 6: 4}  # 8-bit RGB and RGBA
+MAX_PNG_PIXELS = 1 << 24
+
+
+class PngError(ValueError):
+    """The screenshot is not an 8-bit non-interlaced RGB or RGBA PNG."""
+
+
+def _paeth(left: int, up: int, upper_left: int) -> int:
+    estimate = left + up - upper_left
+    to_left = abs(estimate - left)
+    to_up = abs(estimate - up)
+    to_upper_left = abs(estimate - upper_left)
+    if to_left <= to_up and to_left <= to_upper_left:
+        return left
+    return up if to_up <= to_upper_left else upper_left
+
+
+def decode_png(data: bytes) -> tuple[int, int, int, list[bytes]]:
+    """Decode an 8-bit non-interlaced RGB or RGBA PNG into unfiltered rows."""
+    if not data.startswith(PNG_SIGNATURE):
+        raise PngError("not a PNG image")
+    position = len(PNG_SIGNATURE)
+    header: tuple[int, ...] | None = None
+    compressed = bytearray()
+    while position + 8 <= len(data):
+        length = struct.unpack(">I", data[position:position + 4])[0]
+        kind = data[position + 4:position + 8]
+        start = position + 8
+        end = start + length
+        if end + 4 > len(data):
+            raise PngError("truncated PNG chunk")
+        payload = data[start:end]
+        checksum = struct.unpack(">I", data[end:end + 4])[0]
+        if zlib.crc32(kind + payload) & 0xFFFFFFFF != checksum:
+            raise PngError("PNG chunk checksum mismatch")
+        position = end + 4
+        if kind == b"IHDR":
+            if header is not None or length != 13:
+                raise PngError("malformed PNG header")
+            header = struct.unpack(">IIBBBBB", payload)
+        elif kind == b"IDAT":
+            if header is None:
+                raise PngError("PNG data before header")
+            compressed += payload
+        elif kind == b"IEND":
+            break
+        elif kind == b"PLTE":
+            raise PngError("unsupported PNG palette")
+    if header is None or not compressed:
+        raise PngError("incomplete PNG image")
+    width, height, depth, color, compression, filter_method, interlace = header
+    if (depth != 8 or color not in PNG_CHANNELS or compression != 0
+            or filter_method != 0 or interlace != 0):
+        raise PngError("unsupported PNG format (need 8-bit non-interlaced RGB or RGBA)")
+    if width < 1 or height < 1 or width * height > MAX_PNG_PIXELS:
+        raise PngError("unsupported PNG dimensions")
+    channels = PNG_CHANNELS[color]
+    stride = width * channels
+    try:
+        raw = zlib.decompress(bytes(compressed))
+    except zlib.error as error:
+        raise PngError(f"PNG data does not decompress: {error}") from error
+    if len(raw) != height * (stride + 1):
+        raise PngError("PNG data has the wrong size")
+    rows: list[bytes] = []
+    previous = bytes(stride)
+    offset = 0
+    for _ in range(height):
+        filter_type = raw[offset]
+        line = bytearray(raw[offset + 1:offset + 1 + stride])
+        offset += stride + 1
+        if filter_type > 4:
+            raise PngError(f"unsupported PNG filter {filter_type}")
+        for index in range(stride):
+            if filter_type == 0:
+                continue
+            left = line[index - channels] if index >= channels else 0
+            up = previous[index]
+            upper_left = previous[index - channels] if index >= channels else 0
+            if filter_type == 1:
+                line[index] = (line[index] + left) & 0xFF
+            elif filter_type == 2:
+                line[index] = (line[index] + up) & 0xFF
+            elif filter_type == 3:
+                line[index] = (line[index] + (left + up) // 2) & 0xFF
+            else:
+                line[index] = (line[index] + _paeth(left, up, upper_left)) & 0xFF
+        rows.append(bytes(line))
+        previous = rows[-1]
+    return width, height, channels, rows
+
+
+def luminance(red: int, green: int, blue: int) -> int:
+    """Integer Rec. 601 luma; pure grays keep their level."""
+    return (299 * red + 587 * green + 114 * blue) // 1000
+
+
+def scene_problem(png_bytes: bytes, expect_smoke_marker: bool) -> str | None:
+    """Return why the screenshot is not intended evidence, or None."""
+    try:
+        _, _, channels, rows = decode_png(png_bytes)
+    except PngError as error:
+        return f"screenshot is unusable: {error}"
+    first = (rows[0][0], rows[0][1], rows[0][2])
+    uniform = True
+    dark = mid = mid_high = bright = False
+    for row in rows:
+        for index in range(0, len(row), channels):
+            red, green, blue = row[index], row[index + 1], row[index + 2]
+            if (red, green, blue) != first:
+                uniform = False
+            level = luminance(red, green, blue)
+            dark = dark or level <= 20
+            mid = mid or 60 <= level <= 90
+            mid_high = mid_high or 130 <= level <= 160
+            bright = bright or level >= 240
+    if uniform:
+        return "uniform last frame"
+    if expect_smoke_marker and not (dark and mid and mid_high and bright):
+        return "bundled smoke screenshot lacks the fixture marker"
+    return None
+
+
+def smoke_marker_expected(args: argparse.Namespace) -> bool:
+    """The bundled smoke pair carries the generated fixture marker; owner carts do not."""
+    return getattr(args, "cart", None) is None
+
 
 
 def write_config(profile: Path) -> Path:
@@ -118,6 +249,11 @@ def run_retroarch(
         problem = load_problem(log.read_text(errors="replace"))
         if problem:
             print(f"attempt {attempt}: load not verified, {problem}, see {log}", file=sys.stderr)
+            return None
+        problem = scene_problem(screenshot.read_bytes(), smoke_marker_expected(args))
+        if problem:
+            print(f"attempt {attempt}: scene not verified, {problem}, see {screenshot}",
+                  file=sys.stderr)
             return None
         digests.append(hashlib.sha256(screenshot.read_bytes()).hexdigest())
         print(f"attempt {attempt}: loaded and ran {args.frames} frames, {screenshot}")
