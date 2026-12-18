@@ -510,42 +510,132 @@ static bool check_knob(const retro_api *api, const struct retro_game_info *game)
     return true;
 }
 
-/* The numbers bank: Start or L3 plus the D-pad and face buttons reaches the
-   calculator digits, suppresses play, and latches nothing on release. */
-static bool check_numbers_bank(const retro_api *api) {
+/* Both keypad banks: Start or L3 plus the D-pad and face buttons reaches the
+   calculator digits, R3 reaches the calculator operators, play is suppressed
+   while a bank is held, and nothing latches on release. */
+static bool check_keypad_banks(const retro_api *api) {
     const unsigned start = 1u << RETRO_DEVICE_ID_JOYPAD_START;
     const unsigned l3 = 1u << RETRO_DEVICE_ID_JOYPAD_L3;
+    const unsigned r3 = 1u << RETRO_DEVICE_ID_JOYPAD_R3;
+    const unsigned select = 1u << RETRO_DEVICE_ID_JOYPAD_SELECT;
     const unsigned up = 1u << RETRO_DEVICE_ID_JOYPAD_UP;
     const unsigned down = 1u << RETRO_DEVICE_ID_JOYPAD_DOWN;
     const unsigned left = 1u << RETRO_DEVICE_ID_JOYPAD_LEFT;
     const unsigned right = 1u << RETRO_DEVICE_ID_JOYPAD_RIGHT;
-    const struct {
+    const unsigned a = 1u << RETRO_DEVICE_ID_JOYPAD_A;
+    const unsigned b = 1u << RETRO_DEVICE_ID_JOYPAD_B;
+    const unsigned x = 1u << RETRO_DEVICE_ID_JOYPAD_X;
+    const unsigned y = 1u << RETRO_DEVICE_ID_JOYPAD_Y;
+
+    /* Each row is the same input with and without its bank modifier. The
+       released columns are what that input must do unmodified: movement or
+       trigger for the D-pad and A, the keypad 1/2/3 aliases for X, Y and B. */
+    static const struct {
         unsigned buttons;
-        uint32_t keypad;
-    } frames[] = {
-        {start | up, UINT32_C(1) << 16},
-        {start | up | left, UINT32_C(1) << 22},
-        {start | up | right, UINT32_C(1) << 10},
-        {start | down | left, UINT32_C(1) << 20},
-        {start | down | right, UINT32_C(1) << 8},
-        {start | down, UINT32_C(1) << 14},
-        {start | left, UINT32_C(1) << 21},
-        {start | right, UINT32_C(1) << 9},
-        {start | (1u << RETRO_DEVICE_ID_JOYPAD_A), UINT32_C(1) << 15},
-        {start | (1u << RETRO_DEVICE_ID_JOYPAD_B), UINT32_C(1) << 17},
-        {start | (1u << RETRO_DEVICE_ID_JOYPAD_X), UINT32_C(1) << 11},
-        {start | (1u << RETRO_DEVICE_ID_JOYPAD_Y), UINT32_C(1) << 5},
-        {l3 | left, UINT32_C(1) << 21},
-        {start, 0u},
-        {start | up | left | right, 0u}
+        uint8_t keypad_bit;
+        uint8_t released_switches;
+        uint32_t released_keypad;
+    } numbers[] = {
+        {up | left, 22u, 0x05u, 0u},
+        {up | right, 10u, 0x09u, 0u},
+        {down | left, 20u, 0x06u, 0u},
+        {down | right, 8u, 0x0au, 0u},
+        {up, 16u, 0x01u, 0u},
+        {down, 14u, 0x02u, 0u},
+        {left, 21u, 0x04u, 0u},
+        {right, 9u, 0x08u, 0u},
+        {a, 15u, 0x10u, 0u},
+        {b, 17u, 0u, UINT32_C(1) << 10},
+        {x, 11u, 0u, UINT32_C(1) << 22},
+        {y, 5u, 0u, UINT32_C(1) << 16}
     };
-    for (size_t i = 0; i < sizeof(frames) / sizeof(frames[0]); i++) {
-        REQUIRE(check_input_frame(api, 0u, 0u, frames[i].buttons, frames[i].keypad, 0u));
+    static const struct {
+        unsigned buttons;
+        uint8_t keypad_bit;
+        uint8_t released_switches;
+        uint32_t released_keypad;
+    } functions[] = {
+        {up | left, 0u, 0x05u, 0u},
+        {up | right, 2u, 0x09u, 0u},
+        {down | left, 23u, 0x06u, 0u},
+        {down | right, 13u, 0x0au, 0u},
+        {up, 1u, 0x01u, 0u},
+        {down, 19u, 0x02u, 0u},
+        {left, 3u, 0x04u, 0u},
+        {right, 18u, 0x08u, 0u},
+        {a, 4u, 0x10u, 0u},
+        {b, 7u, 0u, UINT32_C(1) << 10},
+        {x, 12u, 0u, UINT32_C(1) << 22},
+        {y, 6u, 0u, UINT32_C(1) << 16}
+    };
+
+    /* Every numbers-bank key, once with Start and again with L3. */
+    for (size_t i = 0; i < sizeof(numbers) / sizeof(numbers[0]); i++) {
+        uint32_t keypad = UINT32_C(1) << numbers[i].keypad_bit;
+        const unsigned modifiers[] = {start, l3};
+        for (size_t m = 0; m < sizeof(modifiers) / sizeof(modifiers[0]); m++) {
+            REQUIRE(check_input_frame(api, 0u, 0u, modifiers[m] | numbers[i].buttons,
+                                      keypad, 0u));
+            REQUIRE(observer.state_calls == 15u && observer.keyboard_calls == 20u);
+        }
+        /* The same input without the modifier is ordinary play again. */
+        REQUIRE(check_input_frame(api, 0u, 0u, numbers[i].buttons,
+                                  numbers[i].released_keypad,
+                                  numbers[i].released_switches));
         REQUIRE(observer.state_calls == 15u && observer.keyboard_calls == 20u);
     }
-    /* Releasing the modifier restores movement and leaves no keypad bit. */
-    REQUIRE(check_input_frame(api, 0u, 0u, up, 0u, 0x01u));
-    REQUIRE(observer.state_calls == 15u && observer.keyboard_calls == 20u);
+    /* Every functions-bank key. */
+    for (size_t i = 0; i < sizeof(functions) / sizeof(functions[0]); i++) {
+        uint32_t keypad = UINT32_C(1) << functions[i].keypad_bit;
+        REQUIRE(check_input_frame(api, 0u, 0u, r3 | functions[i].buttons, keypad, 0u));
+        REQUIRE(observer.state_calls == 15u && observer.keyboard_calls == 20u);
+        REQUIRE(check_input_frame(api, 0u, 0u, functions[i].buttons,
+                                  functions[i].released_keypad,
+                                  functions[i].released_switches));
+        REQUIRE(observer.state_calls == 15u && observer.keyboard_calls == 20u);
+    }
+    /* A modifier alone presses no key and no switch. */
+    const unsigned alone[] = {start, l3, r3};
+    for (size_t i = 0; i < sizeof(alone) / sizeof(alone[0]); i++) {
+        REQUIRE(check_input_frame(api, 0u, 0u, alone[i], 0u, 0u));
+        REQUIRE(observer.state_calls == 15u && observer.keyboard_calls == 20u);
+    }
+    /* Both modifiers held give the numbers bank precedence. */
+    REQUIRE(check_input_frame(api, 0u, 0u, start | r3 | up, UINT32_C(1) << 16, 0u));
+    REQUIRE(check_input_frame(api, 0u, 0u, l3 | r3 | up, UINT32_C(1) << 16, 0u));
+    /* The bank key wins and the play trigger stays suppressed. */
+    REQUIRE(check_input_frame(api, 0u, 0u, start | a, UINT32_C(1) << 15, 0u));
+    REQUIRE(check_input_frame(api, 0u, 0u, r3 | a, UINT32_C(1) << 4, 0u));
+    /* Three directions, and the opposite pair, emit no key in either bank. */
+    static const unsigned rejected[] = {up | left | right, up | down};
+    for (size_t i = 0; i < sizeof(rejected) / sizeof(rejected[0]); i++) {
+        REQUIRE(check_input_frame(api, 0u, 0u, start | rejected[i], 0u, 0u));
+        REQUIRE(check_input_frame(api, 0u, 0u, r3 | rejected[i], 0u, 0u));
+    }
+    /* Select is never queried, so it cannot change the bank decision. */
+    REQUIRE(check_input_frame(api, 0u, 0u, select | up, 0u, 0x01u));
+    REQUIRE(observer.state_calls == 15u);
+    REQUIRE(check_input_frame(api, 0u, 0u, select | x, UINT32_C(1) << 22, 0u));
+    REQUIRE(observer.state_calls == 15u);
+    REQUIRE(check_input_frame(api, 0u, 0u, select | start | up, UINT32_C(1) << 16, 0u));
+    REQUIRE(observer.state_calls == 15u);
+    /* A key held across a bank switch changes meaning once and never latches. */
+    static const struct {
+        unsigned buttons;
+        uint32_t keypad;
+        uint8_t switches;
+    } transition[] = {
+        {up, 0u, 0x01u},
+        {up | start, UINT32_C(1) << 16, 0u},
+        {up | start | r3, UINT32_C(1) << 16, 0u},
+        {up, 0u, 0x01u},
+        {0u, 0u, 0u}
+    };
+    for (size_t i = 0; i < sizeof(transition) / sizeof(transition[0]); i++) {
+        REQUIRE(check_input_frame(api, 0u, 0u, transition[i].buttons,
+                                  transition[i].keypad, transition[i].switches));
+        REQUIRE(observer.state_calls == 15u && observer.keyboard_calls == 20u);
+    }
     return true;
 }
 
@@ -632,7 +722,7 @@ static bool test_input_mapping(const retro_api *api) {
         REQUIRE(entry->description != NULL && strcmp(entry->description, name) == 0);
         REQUIRE(entry->port == 0u && entry->device == RETRO_DEVICE_JOYPAD && entry->index == 0u);
     }
-    REQUIRE(check_numbers_bank(api));
+    REQUIRE(check_keypad_banks(api));
     REQUIRE(check_knob(api, &game));
     return true;
 }
