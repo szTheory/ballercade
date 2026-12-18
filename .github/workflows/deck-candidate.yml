@@ -52,6 +52,7 @@ jobs:
           cmake --build "$BUILD_DIR" --target ballercade_libretro_gate --parallel 2
 
           cp "$BUILD_DIR/ballercade_libretro.so" "$STAGE_DIR/core/ballercade_libretro.so"
+          cp core/ballercade_libretro.info "$STAGE_DIR/core/ballercade_libretro.info"
           cp "$BUILD_DIR/ballercade-boot.bin" "$STAGE_DIR/smoke/system/ballercade-boot.bin"
           cp "$BUILD_DIR/ballercade-cart.bin" "$STAGE_DIR/smoke/ballercade-cart.bin"
           cp "$BUILD_DIR/ballercade-graphics-cart.bin" "$STAGE_DIR/smoke/ballercade-graphics-cart.bin"
@@ -112,6 +113,7 @@ jobs:
           core = stage / "core/ballercade_libretro.so"
           files = sorted((
               "core/ballercade_libretro.so",
+              "core/ballercade_libretro.info",
               "smoke/system/ballercade-boot.bin",
               "smoke/ballercade-cart.bin",
               "smoke/ballercade-graphics-cart.bin",
@@ -150,7 +152,7 @@ jobs:
           if not image_version:
               raise SystemExit("GitHub runner image version is unavailable.")
           manifest = {
-              "schema_version": 3,
+              "schema_version": 4,
               "repository": os.environ["REPOSITORY"],
               "source_sha": os.environ["PR_HEAD_SHA"],
               "run": {

@@ -9,11 +9,13 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,6 +31,7 @@ EXCLUSIONS = "audio,retail-interrupt-timing,hardware"
 BOOT = "smoke/system/ballercade-boot.bin"
 CART = "smoke/ballercade-cart.bin"
 CORE = "core/ballercade_libretro.so"
+INFO = "core/ballercade_libretro.info"
 DOCUMENTS = (
     "THIRD-PARTY-NOTICES.md",
     "docs/stock-home.md",
@@ -495,24 +498,31 @@ class ClaimRecordCurrency(ClaimRunner):
         self.assertEqual(self.claim(self.record(sha), repo=repo).returncode, 0)
 
 
+@lru_cache(maxsize=None)
+def generated_fixtures() -> tuple[bytes, bytes, bytes]:
+    """Build the three generated fixtures once for the verifier and workflow tests."""
+    with tempfile.TemporaryDirectory() as temporary:
+        generator = Path(temporary) / "generate"
+        boot, cart = Path(temporary) / "boot.bin", Path(temporary) / "cart.bin"
+        subprocess.run(
+            [os.environ.get("CC", "cc"), "-std=c17", "-o", str(generator),
+             str(ROOT / "tests/generate_fixture.c")], check=True,
+        )
+        subprocess.run([str(generator), str(boot), str(cart)], check=True)
+        boot_bytes = boot.read_bytes()
+        cart_bytes = cart.read_bytes()
+        subprocess.run(
+            [os.environ.get("CC", "cc"), "-std=c17", "-o", str(generator),
+             str(ROOT / "tests/generate_graphics_cart.c")], check=True,
+        )
+        subprocess.run([str(generator), str(cart)], check=True)
+        return boot_bytes, cart_bytes, cart.read_bytes()
+
+
 class CandidateVerifier(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            generator = Path(temporary) / "generate"
-            boot, cart = Path(temporary) / "boot.bin", Path(temporary) / "cart.bin"
-            subprocess.run(
-                [os.environ.get("CC", "cc"), "-std=c17", "-o", str(generator),
-                 str(ROOT / "tests/generate_fixture.c")], check=True,
-            )
-            subprocess.run([str(generator), str(boot), str(cart)], check=True)
-            cls.boot, cls.cart = boot.read_bytes(), cart.read_bytes()
-            subprocess.run(
-                [os.environ.get("CC", "cc"), "-std=c17", "-o", str(generator),
-                 str(ROOT / "tests/generate_graphics_cart.c")], check=True,
-            )
-            subprocess.run([str(generator), str(cart)], check=True)
-            cls.graphics = cart.read_bytes()
+        cls.boot, cls.cart, cls.graphics = generated_fixtures()
 
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
@@ -524,8 +534,10 @@ class CandidateVerifier(unittest.TestCase):
         """A package whose manifest and checksums agree with the bytes it holds.
         The verifier does not parse the core, so synthetic bytes stand in."""
         files = {name: (ROOT / name).read_bytes() for name in DOCUMENTS}
-        if version == 3:
+        if version >= 3:
             files["LICENSE"] = (ROOT / "LICENSE").read_bytes()
+        if version >= 4:
+            files[INFO] = (ROOT / INFO).read_bytes()
         files.update({CORE: b"synthetic core", BOOT: boot or self.boot, CART: cart or self.cart})
         fixture_paths = {"boot": BOOT, "cart": CART}
         graphics_path = "smoke/ballercade-graphics-cart.bin"
@@ -579,7 +591,7 @@ class CandidateVerifier(unittest.TestCase):
         self.assertIn(reason, result.stderr)
 
     def test_generated_inputs_are_accepted_and_match_the_packaging_pins(self) -> None:
-        for version in (1, 2, 3):
+        for version in (1, 2, 3, 4):
             for archive in (False, True):
                 result = self.verify(self.candidate(version=version), archive)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -593,6 +605,71 @@ class CandidateVerifier(unittest.TestCase):
         del files["LICENSE"]
         self.update_checksums(files)
         self.assert_refused(self.verify(files), "inventory")
+
+    def set_info(self, files: dict[str, bytes], text: str) -> None:
+        files[INFO] = text.encode("utf-8")
+        self.update_checksums(files)
+
+    def test_v4_inventory_is_exactly_the_twelve_expected_paths(self) -> None:
+        files = self.candidate(version=4)
+        manifest = json.loads(files["candidate-manifest.json"])
+        expected = [
+            "LICENSE",
+            "SHA256SUMS",
+            "THIRD-PARTY-NOTICES.md",
+            "candidate-manifest.json",
+            "core/ballercade_libretro.info",
+            "core/ballercade_libretro.so",
+            "docs/libretro-harness.md",
+            "docs/steam-deck-candidate.md",
+            "docs/stock-home.md",
+            "smoke/ballercade-cart.bin",
+            "smoke/ballercade-graphics-cart.bin",
+            "smoke/system/ballercade-boot.bin",
+        ]
+        self.assertEqual(manifest["files"], sorted(expected))
+        self.assertEqual(len(manifest["files"]), 12)
+
+    def test_v4_requires_the_core_info_descriptor(self) -> None:
+        files = self.candidate(version=4)
+        del files[INFO]
+        self.update_checksums(files)
+        self.assert_refused(self.verify(files), "inventory")
+        self.assert_refused(self.verify(files, archive=True), "inventory")
+
+    def test_v4_descriptor_must_declare_no_save_states(self) -> None:
+        valid = (ROOT / INFO).read_text(encoding="utf-8")
+        cases = {
+            "absent": "".join(
+                line for line in valid.splitlines(keepends=True) if not line.startswith("save_state")
+            ),
+            "true": valid.replace('save_state = "false"', 'save_state = "true"'),
+            "nonzero": valid.replace('save_state = "false"', 'save_state = "1"'),
+        }
+        for label, text in cases.items():
+            with self.subTest(label):
+                files = self.candidate(version=4)
+                self.set_info(files, text)
+                self.assert_refused(self.verify(files), "save_state")
+
+    def test_v4_descriptor_rejects_malformed_and_duplicate_lines(self) -> None:
+        valid = (ROOT / INFO).read_text(encoding="utf-8")
+        cases = {
+            "malformed": (valid + "not a descriptor line\n", "malformed"),
+            "duplicate": (valid + 'display_name = "Again"\n', "duplicate"),
+        }
+        for label, (text, reason) in cases.items():
+            with self.subTest(label):
+                files = self.candidate(version=4)
+                self.set_info(files, text)
+                self.assert_refused(self.verify(files), reason)
+
+    def test_v1_v3_still_verify_without_the_descriptor(self) -> None:
+        for version in (1, 2, 3):
+            files = self.candidate(version=version)
+            self.assertNotIn(INFO, files)
+            result = self.verify(files)
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_v2_requires_graphics_result_in_order(self) -> None:
         for change in ("missing", "reordered", "wrong-cart"):

@@ -1,0 +1,5 @@
+display_name = "Ballercade"
+corename = "Ballercade"
+supported_extensions = "bin|rom"
+supports_no_game = "false"
+save_state = "false"
