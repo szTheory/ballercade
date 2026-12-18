@@ -66,13 +66,16 @@ documents only the synthetic route; it does not qualify historical content.
   converted to native-endian packed XRGB8888 values (`0x00RRGGBB`) with a
   640-byte pitch. The reported frame rate is derived from the stock profile's
   rational raster timing: `(14,318,181 / 8) / (59,605 / 2)` frames per second.
-- Input is polled once per loaded `retro_run`. The RetroPad D-pad maps to the
-  four player-one direction switches, and RetroPad A maps to the trigger.
-  RetroPad X, Y and B
-  press Astrocade keypad 1, 2 and 3, respectively. Both sets of keyboard
-  digits (number row and numeric pad) press keypad 0–9. In RetroArch, use Game
-  Focus if a frontend hotkey consumes a digit. An unavailable or unsupported
-  controller device is neutral. [Libretro input guide](https://docs.libretro.com/guides/input-and-controls/)
+- Input is polled once per loaded `retro_run`. With no bank modifier held, the
+  RetroPad D-pad maps to the four player-one direction switches, RetroPad A maps
+  to the trigger, and RetroPad X, Y and B press Astrocade keypad 1, 2 and 3.
+  Hold Start or L3 to select the numbers bank; hold R3 to select the functions
+  bank. If both are held, numbers wins. While either bank is held, movement and
+  the trigger are suppressed, and releasing the modifier restores them without
+  latching a key. Select is never used. Both sets of keyboard digits (number row
+  and numeric pad) press keypad 0–9 independently of the bank. In RetroArch, use
+  Game Focus if a frontend hotkey consumes a digit. An unavailable or
+  unsupported controller device is neutral. [Libretro input guide](https://docs.libretro.com/guides/input-and-controls/)
 - Native mono S16 samples at 48 kHz are duplicated to left and right. The core
   uses the stereo batch callback when registered and otherwise sends each pair
   through the scalar callback.
@@ -83,11 +86,35 @@ documents only the synthetic route; it does not qualify historical content.
 - A refused load says why, through a frontend message and an error log line.
   The text names the expected firmware file but no directory.
 
+### Keypad bank layout
+
+The RetroArch descriptors name the three modifiers `Numbers Keypad (Start)`,
+`Numbers Keypad (L3 Fallback)` and `Functions Keypad (R3)`. Each bank places
+twelve keys on the same D-pad and face-button positions:
+
+| Position | Numbers bank (Start or L3) | Functions bank (R3) |
+| --- | --- | --- |
+| D-pad up-left | 1 | % |
+| D-pad up | 2 | ÷ |
+| D-pad up-right | 3 | × |
+| D-pad left | 4 | − |
+| A (center) | 5 | + |
+| D-pad right | 6 | C |
+| D-pad down-left | 7 | CE |
+| D-pad down | 8 | MR |
+| D-pad down-right | 9 | MS |
+| B | 0 | CH |
+| X | . | ↑ |
+| Y | = | ↓ |
+
+A diagonal requires exactly its two directions, and holding three or more
+directions, or an opposite pair, emits no keypad direction.
+
 `ballercade_libretro` exercises normal frame callbacks and renders the keypad
-columns and controller switches from guest I/O. It checks both sets of
-keyboard digits, the three RetroPad keypad shortcuts, the four directions,
-the trigger, remapping labels, simultaneous input, release and disabled input.
-The separate
+columns and controller switches from guest I/O. It checks both keypad banks,
+both sets of keyboard digits, the three RetroPad keypad shortcuts, the four
+directions, the trigger, remapping labels, simultaneous input, release and
+disabled input. The separate
 `ballercade_libretro_boundaries` case checks malformed and absent content,
 firmware sizes 8,191 / 8,192 / 8,193 bytes, unavailable system-directory and
 pixel-format support, callback quiescence after unload, reset/reload replay,

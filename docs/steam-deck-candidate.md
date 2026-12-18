@@ -203,12 +203,18 @@ cp /path/to/authorized/firmware.bin "$root/system/ballercade-boot.bin"
 "$root/launch.sh" "/path/to/existing/authorized/cart.bin"
 ~~~
 
-The stock BIOS menus accept Astrocade keypad digits. For choices 1, 2 and 3,
-use RetroPad X, Y and B, respectively. These are logical RetroPad names. The
-physical buttons follow your RetroArch controller bindings. You can also use
-keyboard digits 0–9 on the number row or numeric pad. Enable RetroArch Game
-Focus if a frontend hotkey consumes a digit. The same mapping applies when
-ES-DE launches this core. [RetroArch input and controls](https://docs.libretro.com/guides/input-and-controls/)
+The stock BIOS menus accept Astrocade keypad keys. With no bank modifier held,
+RetroPad X, Y and B press keypad 1, 2 and 3. These are logical RetroPad names,
+and the physical buttons follow your RetroArch controller bindings. Hold Start
+or L3 for the numbers bank and R3 for the functions bank; if both are held, the
+numbers bank wins. Movement and the trigger are suppressed while a bank is held.
+Your launcher may take Start for its own hotkeys, so L3 is the documented
+numbers-bank fallback and R3 remains the functions bank. The RetroArch
+descriptors are `Numbers Keypad (Start)`, `Numbers Keypad (L3 Fallback)` and
+`Functions Keypad (R3)`. You can also use keyboard digits 0–9 on the number row
+or numeric pad. Enable RetroArch Game Focus if a frontend hotkey consumes a
+digit. The same mapping applies when ES-DE launches this core.
+[RetroArch input and controls](https://docs.libretro.com/guides/input-and-controls/)
 
 This early guest profile has low-resolution video, the player-one D-pad
 and RetroPad A for the trigger, and deterministic mono S16 audio projected
