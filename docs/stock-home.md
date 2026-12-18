@@ -148,26 +148,48 @@ The controller subset reads four independent active-high digital ports at
 The Libretro adapter drives port 0 only. These switch bits are normally zero.
 Four absolute rotary bytes and a separate 24-key bitmap are part of the native
 input value; reads at `0x1c..0x1f` return the rotary bytes, while keypad columns
-occupy `0x14..0x17`. Keypad bit `b` appears at port `0x14 + b/6`, bit `b%6`. The
-Libretro adapter maps keys 0 to 9 as follows:
+occupy `0x14..0x17`. Keypad bit `b` appears at port `0x14 + b/6`, bit `b%6`.
+The pinned
+[MAME Astrocade keypad model](https://github.com/mamedev/mame/blob/148ff819fe7d13dde7a208f65566f4e747b5f3c5/src/mame/bally/astrohome.cpp#L126-L160)
+lists the calculator legend and the BASIC legends for the unshifted and shifted
+keypads. The combined table below gives all 24 bits:
 
-| Key | Keypad bit | Port | Port bit |
-| --- | --- | --- | --- |
-| 0 | 17 | `0x16` | 5 |
-| 1 | 22 | `0x17` | 4 |
-| 2 | 16 | `0x16` | 4 |
-| 3 | 10 | `0x15` | 4 |
-| 4 | 21 | `0x17` | 3 |
-| 5 | 15 | `0x16` | 3 |
-| 6 | 9 | `0x15` | 3 |
-| 7 | 20 | `0x17` | 2 |
-| 8 | 14 | `0x16` | 2 |
-| 9 | 8 | `0x15` | 2 |
+| Bit | Port/bit | Calculator | BASIC no-shift | GREEN | RED | BLUE | WORDS |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | `0x14`/0 | % | ÷ | — | [ | ] | LIST |
+| 1 | `0x14`/1 | ÷ | x | J | K | L | NEXT |
+| 2 | `0x14`/2 | × | − | V | W | X | IF |
+| 3 | `0x14`/3 | − | + | & | @ | * | GOTO |
+| 4 | `0x14`/4 | + | = | # | % | : | PRINT |
+| 5 | `0x14`/5 | = | WORDS Shift | — | — | — | WORDS Shift |
+| 6 | `0x15`/0 | ↓ | HALT | — | — | — | RUN |
+| 7 | `0x15`/1 | CH | 9 | G | H | I | STEP |
+| 8 | `0x15`/2 | 9 | 6 | S | T | U | RND |
+| 9 | `0x15`/3 | 6 | 3 | ↑ | . | ↓ | BOX |
+| 10 | `0x15`/4 | 3 | ERASE | ( | ; | ) | — |
+| 11 | `0x15`/5 | . | BLUE Shift | — | — | BLUE Shift | — |
+| 12 | `0x16`/0 | ↑ | PAUSE | — | / | \ | — |
+| 13 | `0x16`/1 | MS | 8 | D | E | F | TO |
+| 14 | `0x16`/2 | 8 | 5 | P | Q | R | RETN |
+| 15 | `0x16`/3 | 5 | 2 | ← | ' | → | LINE |
+| 16 | `0x16`/4 | 2 | 0 | < | " | > | INPUT |
+| 17 | `0x16`/5 | 0 | RED Shift | — | RED Shift | — | — |
+| 18 | `0x17`/0 | C | GO | — | — | — | +10 |
+| 19 | `0x17`/1 | MR | 7 | A | B | C | FOR |
+| 20 | `0x17`/2 | 7 | 4 | M | N | O | GOSB |
+| 21 | `0x17`/3 | 4 | 1 | Y | Z | ! | CLEAR |
+| 22 | `0x17`/4 | 1 | SPACE | $ | , | ? | — |
+| 23 | `0x17`/5 | CE | GREEN Shift | GREEN Shift | — | — | — |
+
+The GREEN, RED, BLUE and WORDS columns are reference legends taken from the same
+MAME keypad lines; they are not separate adapter bindings. The adapter reaches
+all 24 bits through the two-bank hold layout described in the
+[Libretro synthetic harness](libretro-harness.md).
 
 In Libretro with the Joypad controller selected, RetroPad X, Y and B press keypad
-1, 2 and 3. With the Joypad or Keyboard controller selected, the number row and
-numeric pad press keypad 0 to 9. Other controller types give neutral keypad
-input, and other keypad bits are not mapped by the adapter.
+1, 2 and 3 when no bank modifier is held. With the Joypad or Keyboard controller
+selected, the number row and numeric pad press keypad 0 to 9. Other controller
+types give neutral keypad input.
 
 With the Joypad controller, holding L or R turns player one's knob down or up by
 2 each frame, stopping at 0 and 255. L2 and R2 do the same for player two's
