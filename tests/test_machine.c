@@ -543,7 +543,7 @@ static uint64_t modulated_period(const uint8_t registers[8], uint64_t at) {
     unsigned added = 0;
     /* Mask bit 7 takes noise bit 7, down to mask bit 0 taking noise bit 14. */
     for (unsigned bit = 0; bit < 8u; bit++)
-        if ((registers[7] & (0x80u >> bit)) != 0u && ((noise >> (7u + bit)) & 1u) != 0u)
+        if ((registers[7] & (0x80u >> bit)) != 0u && (((unsigned)noise >> (7u + bit)) & 1u) != 0u)
             added += 0x80u >> bit;
     return ((period - added - 1u) & 0xffu) + 1u;
 }
@@ -2061,7 +2061,7 @@ static bool test_keypad_columns(const fixture *f) {
             REQUIRE(ballercade_inspect(machine, (uint16_t)(0x4000u + column),
                                        &value) == BALLERCADE_OK);
             uint8_t expected =
-                column == bit / 6u ? (uint8_t)(1u << (bit % 6u)) : 0u;
+                (uint8_t)(column == bit / 6u ? (1u << (bit % 6u)) : 0u);
             REQUIRE(value == expected);
         }
     }
