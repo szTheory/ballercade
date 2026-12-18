@@ -88,7 +88,7 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(ballercade_machine_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 endif()
 
-foreach(test_name IN ITEMS magic magic_expand magic_transform intercept ports bus block_io palette_rgb sound_tones sound_noise sound_modulation sound_reset sound_volume scanline_irq irq_pulse irq_clearing irq_trace reset devices boundaries determinism port08_dump)
+foreach(test_name IN ITEMS magic magic_expand magic_transform intercept ports bus block_io palette_rgb sound_tones sound_noise sound_modulation sound_reset sound_volume scanline_irq irq_pulse irq_clearing irq_trace reset devices keypad_columns boundaries determinism port08_dump)
   add_test(NAME "ballercade_${test_name}"
     COMMAND ballercade_machine_tests --case "${test_name}"
       --boot "${BALLERCADE_BOOT_FILE}" --cart "${BALLERCADE_CART_FILE}")
