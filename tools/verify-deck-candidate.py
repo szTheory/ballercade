@@ -25,13 +25,16 @@ BASE_FILES = frozenset({
     "SHA256SUMS",
 })
 GRAPHICS_CART = "smoke/ballercade-graphics-cart.bin"
-# Version 3 added the project licence; older packages still verify.
+INFO = "core/ballercade_libretro.info"
+# Version 3 added the project licence; version 4 added the RetroArch core info
+# descriptor. Older packages still verify.
 VERSION_FILES = {
     1: BASE_FILES,
     2: BASE_FILES | {GRAPHICS_CART},
     3: BASE_FILES | {GRAPHICS_CART, "LICENSE"},
+    4: BASE_FILES | {GRAPHICS_CART, "LICENSE", INFO},
 }
-ALLOWLIST = VERSION_FILES[3]
+ALLOWLIST = VERSION_FILES[4]
 EXPECTED_DIRS = frozenset({"core", "smoke", "smoke/system", "docs"})
 EXPECTED_BOOT_SHA256 = "2f17e00fc083be6ac9988ed8f574d6b10e88724475d619b36e9e7cd580a61c56"
 EXPECTED_CART_SHA256 = "aae7b80e51a78cd887f9fc901d88516bcaa2459f8ebe9dcd8e7ffb2385725c79"
@@ -43,6 +46,7 @@ MAX_ZIP_ENTRIES = len(ALLOWLIST) + len(EXPECTED_DIRS)
 HEX_256 = re.compile(r"^[0-9a-fA-F]{64}$")
 SOURCE_SHA = re.compile(r"^[0-9a-fA-F]{40}$")
 CHECKSUM_LINE = re.compile(r"^([0-9a-fA-F]{64})  ([^\r\n]+)$")
+INFO_LINE = re.compile(r'^([A-Za-z0-9_]+) = "([^"]*)"$')
 
 
 class CandidateError(ValueError):
@@ -219,6 +223,29 @@ def _verify_checksums(files: dict[str, bytes]) -> None:
             raise CandidateError(f"{name}: SHA-256 mismatch (listed {expected}, actual {actual})")
 
 
+def _verify_info(files: dict[str, bytes], version: int) -> None:
+    """Refuse a schema-4+ descriptor that is malformed or allows save states."""
+    if version < 4:
+        return
+    try:
+        text = files[INFO].decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise CandidateError(f"{INFO} must be UTF-8") from error
+    if not text.endswith("\n"):
+        raise CandidateError(f"{INFO} must end with a newline")
+    values: dict[str, str] = {}
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        match = INFO_LINE.fullmatch(line)
+        if not match:
+            raise CandidateError(f"{INFO} line {line_number} is malformed")
+        key, value = match.groups()
+        if key in values:
+            raise CandidateError(f"{INFO} contains a duplicate key: {key}")
+        values[key] = value
+    if values.get("save_state") != "false":
+        raise CandidateError(f'{INFO} must declare save_state = "false"')
+
+
 def _verify_manifest(files: dict[str, bytes], core_sha: str) -> None:
     try:
         manifest = json.loads(files["candidate-manifest.json"].decode("utf-8"))
@@ -237,6 +264,7 @@ def _verify_manifest(files: dict[str, bytes], core_sha: str) -> None:
         raise CandidateError("manifest target must identify Linux x86_64")
     if files.keys() != VERSION_FILES[version] or manifest.get("files") != sorted(VERSION_FILES[version]):
         raise CandidateError("manifest files inventory does not match the package allowlist")
+    _verify_info(files, version)
     fixture = manifest.get("fixture")
     expected_fixture = {
         "boot": {"path": "smoke/system/ballercade-boot.bin", "size": 8192, "sha256": EXPECTED_BOOT_SHA256},

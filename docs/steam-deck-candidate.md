@@ -4,8 +4,9 @@ This guide is for the Linux x86_64 Actions candidate from the Deck candidate
 workflow. It is an experimental CI artifact, not a release. The Ubuntu build
 and staged-byte harness checks do not establish SteamOS compatibility or
 RetroArch/ES-DE behavior. The package contains Ballercade-generated smoke
-fixtures, the project's Apache 2.0 license and the third-party notices for its
-pinned build inputs.
+fixtures, the project's Apache 2.0 license, the third-party notices for its
+pinned build inputs and `core/ballercade_libretro.info`, a RetroArch core info
+descriptor that declares `save_state = "false"`.
 
 ## Get and verify one candidate
 
@@ -44,10 +45,10 @@ python3 tools/verify-deck-candidate.py candidate.zip \
   --core-sha 'PASTE_THE_JOB_SUMMARY_CORE_SHA256'
 ~~~
 
-Manifest v2 adds the generated graphics cartridge and a passing graphics
-result alongside the normal and boundary runs. The workflow runs all three
-against the same staged Release core. The verifier also accepts v1 archives
-using the original fixture inventory and two harness results.
+Manifest v4 adds the RetroArch core info descriptor to the package inventory.
+The version history is: v1 is the original inventory, v2 adds the graphics
+cartridge and its harness result, v3 adds the project licence, and v4 adds the
+core info descriptor. The verifier accepts v1 through v4.
 
 ## Run a bounded RetroArch replay
 
@@ -69,7 +70,7 @@ screenshot paths into its own profile. The Flatpak route has not been checked
 on a Flatpak install. For a headless Linux session, start RetroArch in a virtual display.
 The command defaults to two cold 180-frame launches. Each attempt stores
 its own config, saves, states, playlists, log and last-frame screenshot
-under `.local/retroarch-replays/`. The automated replay disables frontend
+under a private `retroarch-replays` directory in the checkout. The automated replay disables frontend
 audio. An attempt fails unless the log shows that RetroArch loaded the core
 and the content, using the message wording of RetroArch 1.14.0. The run also
 fails when the attempts' last frames differ. Check the screenshot for
@@ -116,6 +117,11 @@ EOF
 Place the bundled generated firmware in the private system directory with
 the filename expected by the core. Keep the smoke cartridge beside the
 private profile, outside the scanned ROM tree.
+
+The package also contains `core/ballercade_libretro.info`, a RetroArch core
+info descriptor that declares `save_state = "false"`. It is shipped for
+frontends that read core metadata; a direct `-L` launch does not require it.
+If your frontend uses an info directory, copy the descriptor there.
 
 ~~~sh
 cp /path/to/candidate/smoke/system/ballercade-boot.bin \
@@ -269,7 +275,9 @@ reviewed separately.
 
 Quit the game, then restore its previous per-game emulator selection and
 candidate command from the backup. Keep the original media and default
-RetroArch configuration in place.
+RetroArch configuration in place. If you copied `ballercade_libretro.info`
+into a frontend info directory, remove that copy and keep the original
+frontend files.
 
 References: [RetroArch CLI](https://docs.libretro.com/guides/cli-intro/),
 [ES-DE advanced configuration](https://docs.es-de.org/install/),
