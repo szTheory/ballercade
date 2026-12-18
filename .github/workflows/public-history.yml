@@ -14,9 +14,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The four gates below are independent and run in parallel. Splitting them
+  # cuts wall time from the sum of the four to the slowest one; the required
+  # rollup still refuses a skipped or failed lane.
   public-gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     permissions:
       contents: read
     env:
@@ -30,14 +33,42 @@ jobs:
         run: test "$(git rev-parse HEAD)" = "$CHECKED_SHA"
       - name: Run public host gates
         run: sh tools/test-public.sh
+
+  sanitizer-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      CHECKED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CHECKED_SHA }}
+          persist-credentials: false
+      - name: Verify the candidate checkout
+        run: test "$(git rev-parse HEAD)" = "$CHECKED_SHA"
       - name: Run public host gates with sanitizers
         run: sh tools/test-public.sh --sanitizers
+
+  provider:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      CHECKED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CHECKED_SHA }}
+          persist-credentials: false
+      - name: Verify the candidate checkout
+        run: test "$(git rev-parse HEAD)" = "$CHECKED_SHA"
       - name: Qualify the provider source and moved SDK
         env:
           BALLERCADE_PROVIDER_EVIDENCE_DIR: ${{ runner.temp }}/ballercade-provider-evidence
         run: sh tools/test-libfuturo-provider.sh
-      - name: Qualify the provider source with sanitizers
-        run: sh tools/test-libfuturo-provider.sh --sanitizers
       - name: Record checked revision
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -55,6 +86,23 @@ jobs:
           path: ${{ runner.temp }}/ballercade-provider-evidence/
           if-no-files-found: error
 
+  provider-sanitizers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      CHECKED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CHECKED_SHA }}
+          persist-credentials: false
+      - name: Verify the candidate checkout
+        run: test "$(git rev-parse HEAD)" = "$CHECKED_SHA"
+      - name: Qualify the provider source with sanitizers
+        run: sh tools/test-libfuturo-provider.sh --sanitizers
+
   private-paths:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -68,11 +116,19 @@ jobs:
   # The one check branch protection needs from this workflow.
   required:
     if: ${{ always() }}
-    needs: [public-gate, private-paths]
+    needs: [public-gate, sanitizer-gate, provider, provider-sanitizers, private-paths]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - env:
           PUBLIC_GATE: ${{ needs.public-gate.result }}
+          SANITIZER_GATE: ${{ needs.sanitizer-gate.result }}
+          PROVIDER: ${{ needs.provider.result }}
+          PROVIDER_SANITIZERS: ${{ needs.provider-sanitizers.result }}
           PRIVATE_PATHS: ${{ needs.private-paths.result }}
-        run: test "$PUBLIC_GATE" = success && test "$PRIVATE_PATHS" = success
+        run: |
+          test "$PUBLIC_GATE" = success &&
+          test "$SANITIZER_GATE" = success &&
+          test "$PROVIDER" = success &&
+          test "$PROVIDER_SANITIZERS" = success &&
+          test "$PRIVATE_PATHS" = success
