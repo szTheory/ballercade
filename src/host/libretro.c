@@ -38,6 +38,56 @@ static libretro_state core = {
 
 /* Column-major bits for the Astrocade's four columns of six keys. */
 static const uint8_t keypad_digit_bit[] = {17, 22, 16, 10, 21, 15, 9, 20, 14, 8};
+
+enum {
+    DIRECTION_UP = 1u << 0,
+    DIRECTION_DOWN = 1u << 1,
+    DIRECTION_LEFT = 1u << 2,
+    DIRECTION_RIGHT = 1u << 3,
+    KEYPAD_NONE = 0xffu
+};
+
+/* The numbers bank puts the 3x3 calculator digits on the D-pad with A at
+   the centre; B, X and Y carry 0, the decimal point and equals. Diagonals
+   match exactly, so a third direction cancels the key instead of picking
+   one. */
+static uint8_t numbers_direction_keypad(unsigned held) {
+    unsigned directions = 0u;
+    if ((held & (1u << RETRO_DEVICE_ID_JOYPAD_UP)) != 0u) directions |= DIRECTION_UP;
+    if ((held & (1u << RETRO_DEVICE_ID_JOYPAD_DOWN)) != 0u) directions |= DIRECTION_DOWN;
+    if ((held & (1u << RETRO_DEVICE_ID_JOYPAD_LEFT)) != 0u) directions |= DIRECTION_LEFT;
+    if ((held & (1u << RETRO_DEVICE_ID_JOYPAD_RIGHT)) != 0u) directions |= DIRECTION_RIGHT;
+    switch (directions) {
+        case DIRECTION_UP | DIRECTION_LEFT: return 22u;
+        case DIRECTION_UP | DIRECTION_RIGHT: return 10u;
+        case DIRECTION_DOWN | DIRECTION_LEFT: return 20u;
+        case DIRECTION_DOWN | DIRECTION_RIGHT: return 8u;
+        case DIRECTION_UP: return 16u;
+        case DIRECTION_DOWN: return 14u;
+        case DIRECTION_LEFT: return 21u;
+        case DIRECTION_RIGHT: return 9u;
+        default: return KEYPAD_NONE;
+    }
+}
+
+static const struct {
+    unsigned button;
+    uint8_t keypad_bit;
+} numbers_face_keys[] = {
+    {RETRO_DEVICE_ID_JOYPAD_A, 15u},
+    {RETRO_DEVICE_ID_JOYPAD_B, 17u},
+    {RETRO_DEVICE_ID_JOYPAD_X, 11u},
+    {RETRO_DEVICE_ID_JOYPAD_Y, 5u}
+};
+
+static const unsigned bank_modifiers[] = {
+    RETRO_DEVICE_ID_JOYPAD_START, RETRO_DEVICE_ID_JOYPAD_L3,
+    RETRO_DEVICE_ID_JOYPAD_R3
+};
+
+static const unsigned numbers_bank_modifier =
+    (1u << RETRO_DEVICE_ID_JOYPAD_START) | (1u << RETRO_DEVICE_ID_JOYPAD_L3);
+
 static const unsigned keypad_menu_button[] = {
     RETRO_DEVICE_ID_JOYPAD_X, RETRO_DEVICE_ID_JOYPAD_Y, RETRO_DEVICE_ID_JOYPAD_B
 };
@@ -242,13 +292,37 @@ RETRO_API void retro_run(void) {
 
     ballercade_input input = {{0u, 0u, 0u, 0u}, {128u, 128u, 128u, 128u}, 0u};
     if (core.controller_device == RETRO_DEVICE_JOYPAD && core.input_state != NULL) {
-        for (size_t i = 0; i < sizeof(controller_switches) / sizeof(controller_switches[0]); i++) {
-            if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, controller_switches[i].button) == 1)
-                input.ports[0] |= controller_switches[i].guest_switch;
+        unsigned modifiers = 0u;
+        for (size_t i = 0; i < sizeof(bank_modifiers) / sizeof(bank_modifiers[0]); i++) {
+            if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, bank_modifiers[i]) != 0)
+                modifiers |= 1u << bank_modifiers[i];
         }
-        for (unsigned i = 0; i < sizeof(keypad_menu_button) / sizeof(keypad_menu_button[0]); i++) {
-            if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, keypad_menu_button[i]) != 0)
-                input.keypad |= UINT32_C(1) << keypad_digit_bit[i + 1u];
+        if ((modifiers & numbers_bank_modifier) != 0u) {
+            unsigned held = 0u;
+            static const unsigned directions[] = {
+                RETRO_DEVICE_ID_JOYPAD_UP, RETRO_DEVICE_ID_JOYPAD_DOWN,
+                RETRO_DEVICE_ID_JOYPAD_LEFT, RETRO_DEVICE_ID_JOYPAD_RIGHT
+            };
+            for (size_t i = 0; i < sizeof(directions) / sizeof(directions[0]); i++) {
+                if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, directions[i]) != 0)
+                    held |= 1u << directions[i];
+            }
+            uint8_t direction = numbers_direction_keypad(held);
+            if (direction != KEYPAD_NONE) input.keypad |= UINT32_C(1) << direction;
+            for (size_t i = 0; i < sizeof(numbers_face_keys) / sizeof(numbers_face_keys[0]); i++) {
+                if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u,
+                                     numbers_face_keys[i].button) != 0)
+                    input.keypad |= UINT32_C(1) << numbers_face_keys[i].keypad_bit;
+            }
+        } else {
+            for (size_t i = 0; i < sizeof(controller_switches) / sizeof(controller_switches[0]); i++) {
+                if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, controller_switches[i].button) == 1)
+                    input.ports[0] |= controller_switches[i].guest_switch;
+            }
+            for (unsigned i = 0; i < sizeof(keypad_menu_button) / sizeof(keypad_menu_button[0]); i++) {
+                if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, keypad_menu_button[i]) != 0)
+                    input.keypad |= UINT32_C(1) << keypad_digit_bit[i + 1u];
+            }
         }
         /* The handheld frontend takes Select for hotkeys, so player two has
            the triggers rather than a modifier. */

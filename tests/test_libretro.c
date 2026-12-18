@@ -309,6 +309,10 @@ static int16_t frontend_input_state(unsigned port, unsigned device,
             case RETRO_DEVICE_ID_JOYPAD_R:
             case RETRO_DEVICE_ID_JOYPAD_L2:
             case RETRO_DEVICE_ID_JOYPAD_R2:
+            case RETRO_DEVICE_ID_JOYPAD_SELECT:
+            case RETRO_DEVICE_ID_JOYPAD_START:
+            case RETRO_DEVICE_ID_JOYPAD_L3:
+            case RETRO_DEVICE_ID_JOYPAD_R3:
                 return (observer.joypad_buttons & (1u << id)) != 0u;
         }
     } else if (device == RETRO_DEVICE_KEYBOARD) {
@@ -381,7 +385,7 @@ static bool run_and_compare_frame(const retro_api *api, ballercade_machine *base
     api->run();
 
     REQUIRE(observer.poll_calls == 1u);
-    REQUIRE(observer.state_calls == (expect_input_queries ? 12u : 0u));
+    REQUIRE(observer.state_calls == (expect_input_queries ? 15u : 0u));
     REQUIRE(observer.keyboard_calls == (expect_input_queries ? 20u : 0u));
     REQUIRE(observer.bad_input_order == 0u);
     REQUIRE(observer.bad_input_query == 0u);
@@ -506,6 +510,45 @@ static bool check_knob(const retro_api *api, const struct retro_game_info *game)
     return true;
 }
 
+/* The numbers bank: Start or L3 plus the D-pad and face buttons reaches the
+   calculator digits, suppresses play, and latches nothing on release. */
+static bool check_numbers_bank(const retro_api *api) {
+    const unsigned start = 1u << RETRO_DEVICE_ID_JOYPAD_START;
+    const unsigned l3 = 1u << RETRO_DEVICE_ID_JOYPAD_L3;
+    const unsigned up = 1u << RETRO_DEVICE_ID_JOYPAD_UP;
+    const unsigned down = 1u << RETRO_DEVICE_ID_JOYPAD_DOWN;
+    const unsigned left = 1u << RETRO_DEVICE_ID_JOYPAD_LEFT;
+    const unsigned right = 1u << RETRO_DEVICE_ID_JOYPAD_RIGHT;
+    const struct {
+        unsigned buttons;
+        uint32_t keypad;
+    } frames[] = {
+        {start | up, UINT32_C(1) << 16},
+        {start | up | left, UINT32_C(1) << 22},
+        {start | up | right, UINT32_C(1) << 10},
+        {start | down | left, UINT32_C(1) << 20},
+        {start | down | right, UINT32_C(1) << 8},
+        {start | down, UINT32_C(1) << 14},
+        {start | left, UINT32_C(1) << 21},
+        {start | right, UINT32_C(1) << 9},
+        {start | (1u << RETRO_DEVICE_ID_JOYPAD_A), UINT32_C(1) << 15},
+        {start | (1u << RETRO_DEVICE_ID_JOYPAD_B), UINT32_C(1) << 17},
+        {start | (1u << RETRO_DEVICE_ID_JOYPAD_X), UINT32_C(1) << 11},
+        {start | (1u << RETRO_DEVICE_ID_JOYPAD_Y), UINT32_C(1) << 5},
+        {l3 | left, UINT32_C(1) << 21},
+        {start, 0u},
+        {start | up | left | right, 0u}
+    };
+    for (size_t i = 0; i < sizeof(frames) / sizeof(frames[0]); i++) {
+        REQUIRE(check_input_frame(api, 0u, 0u, frames[i].buttons, frames[i].keypad, 0u));
+        REQUIRE(observer.state_calls == 15u && observer.keyboard_calls == 20u);
+    }
+    /* Releasing the modifier restores movement and leaves no keypad bit. */
+    REQUIRE(check_input_frame(api, 0u, 0u, up, 0u, 0x01u));
+    REQUIRE(observer.state_calls == 15u && observer.keyboard_calls == 20u);
+    return true;
+}
+
 static bool test_input_mapping(const retro_api *api) {
     /* Show the keypad columns and port-one switches as adjacent packed screen bytes. */
     static const uint8_t program[] = {
@@ -589,6 +632,7 @@ static bool test_input_mapping(const retro_api *api) {
         REQUIRE(entry->description != NULL && strcmp(entry->description, name) == 0);
         REQUIRE(entry->port == 0u && entry->device == RETRO_DEVICE_JOYPAD && entry->index == 0u);
     }
+    REQUIRE(check_numbers_bank(api));
     REQUIRE(check_knob(api, &game));
     return true;
 }
