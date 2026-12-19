@@ -8,8 +8,6 @@
 
 enum {
     SYSTEM_PATH_CAPACITY = 4096,
-    KNOB_REST = 128,
-    KNOB_STEP = 2, /* Per frame held: end to end in about two seconds. */
     MAX_AUDIO_SAMPLES =
         (BALLERCADE_MAX_ADVANCE_TSTATES * UINT64_C(384000)) /
             BALLERCADE_CPU_CLOCK_NUMERATOR + 1u
@@ -26,6 +24,8 @@ typedef struct libretro_state {
     unsigned controller_device;
     /* Resolved once per successful load; never recomputed on run or reset. */
     ballercade_cart_identity identity;
+    /* The active control preset. It is static data from the content module. */
+    const ballercade_preset *preset;
     /* Players one and two's dials. They stay where the player left them. */
     uint8_t knobs[2];
     bool initialized;
@@ -42,112 +42,110 @@ static libretro_state core = {
 /* Column-major bits for the Astrocade's four columns of six keys. */
 static const uint8_t keypad_digit_bit[] = {17, 22, 16, 10, 21, 15, 9, 20, 14, 8};
 
-enum {
-    DIRECTION_UP = 1u << 0,
-    DIRECTION_DOWN = 1u << 1,
-    DIRECTION_LEFT = 1u << 2,
-    DIRECTION_RIGHT = 1u << 3,
-    KEYPAD_NONE = 0xffu
+/* RetroPad ids and ballercade_pad bit positions use different orders, so the
+   held mask is translated explicitly. SELECT is deliberately absent: a
+   handheld frontend reserves it for hotkeys. */
+typedef struct pad_translation {
+    unsigned retro_button;
+    ballercade_pad pad;
+} pad_translation;
+
+static const pad_translation pad_translations[] = {
+    {RETRO_DEVICE_ID_JOYPAD_UP, BALLERCADE_PAD_UP},
+    {RETRO_DEVICE_ID_JOYPAD_DOWN, BALLERCADE_PAD_DOWN},
+    {RETRO_DEVICE_ID_JOYPAD_LEFT, BALLERCADE_PAD_LEFT},
+    {RETRO_DEVICE_ID_JOYPAD_RIGHT, BALLERCADE_PAD_RIGHT},
+    {RETRO_DEVICE_ID_JOYPAD_A, BALLERCADE_PAD_A},
+    {RETRO_DEVICE_ID_JOYPAD_B, BALLERCADE_PAD_B},
+    {RETRO_DEVICE_ID_JOYPAD_X, BALLERCADE_PAD_X},
+    {RETRO_DEVICE_ID_JOYPAD_Y, BALLERCADE_PAD_Y},
+    {RETRO_DEVICE_ID_JOYPAD_L, BALLERCADE_PAD_L},
+    {RETRO_DEVICE_ID_JOYPAD_R, BALLERCADE_PAD_R},
+    {RETRO_DEVICE_ID_JOYPAD_L2, BALLERCADE_PAD_L2},
+    {RETRO_DEVICE_ID_JOYPAD_R2, BALLERCADE_PAD_R2},
+    {RETRO_DEVICE_ID_JOYPAD_START, BALLERCADE_PAD_START},
+    {RETRO_DEVICE_ID_JOYPAD_L3, BALLERCADE_PAD_L3},
+    {RETRO_DEVICE_ID_JOYPAD_R3, BALLERCADE_PAD_R3}
 };
 
-typedef struct bank_face_key {
-    unsigned button;
-    uint8_t keypad_bit;
-} bank_face_key;
-
-static unsigned held_directions(void) {
-    static const unsigned buttons[] = {
-        RETRO_DEVICE_ID_JOYPAD_UP, RETRO_DEVICE_ID_JOYPAD_DOWN,
-        RETRO_DEVICE_ID_JOYPAD_LEFT, RETRO_DEVICE_ID_JOYPAD_RIGHT
-    };
-    unsigned held = 0u;
-    for (size_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++) {
-        if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, buttons[i]) != 0)
-            held |= 1u << buttons[i];
+static uint32_t poll_pad(unsigned port) {
+    uint32_t held = 0u;
+    for (size_t i = 0u; i < sizeof(pad_translations) / sizeof(pad_translations[0]); i++) {
+        if (core.input_state(port, RETRO_DEVICE_JOYPAD, 0u,
+                             pad_translations[i].retro_button) != 0)
+            held |= UINT32_C(1) << (unsigned)pad_translations[i].pad;
     }
     return held;
 }
 
-/* The numbers bank puts the 3x3 calculator digits on the D-pad with A at
-   the centre; B, X and Y carry 0, the decimal point and equals. Diagonals
-   match exactly, so a third direction cancels the key instead of picking
-   one. */
-static uint8_t numbers_direction_keypad(unsigned held) {
-    unsigned directions = 0u;
-    if ((held & (1u << RETRO_DEVICE_ID_JOYPAD_UP)) != 0u) directions |= DIRECTION_UP;
-    if ((held & (1u << RETRO_DEVICE_ID_JOYPAD_DOWN)) != 0u) directions |= DIRECTION_DOWN;
-    if ((held & (1u << RETRO_DEVICE_ID_JOYPAD_LEFT)) != 0u) directions |= DIRECTION_LEFT;
-    if ((held & (1u << RETRO_DEVICE_ID_JOYPAD_RIGHT)) != 0u) directions |= DIRECTION_RIGHT;
-    switch (directions) {
-        case DIRECTION_UP | DIRECTION_LEFT: return 22u;
-        case DIRECTION_UP | DIRECTION_RIGHT: return 10u;
-        case DIRECTION_DOWN | DIRECTION_LEFT: return 20u;
-        case DIRECTION_DOWN | DIRECTION_RIGHT: return 8u;
-        case DIRECTION_UP: return 16u;
-        case DIRECTION_DOWN: return 14u;
-        case DIRECTION_LEFT: return 21u;
-        case DIRECTION_RIGHT: return 9u;
-        default: return KEYPAD_NONE;
-    }
+/* One enumerated core option. Phase 18 ships only auto and default, so the
+   value list is fixed at load and never changes at runtime. */
+static const char control_option_info[] =
+    "auto uses the cartridge identity. default is the alpha.4 layout.";
+
+static struct retro_core_option_v2_definition control_option_v2_definitions[] = {
+    {
+        .key = BALLERCADE_CONTROL_OPTION_KEY,
+        .desc = "Control Preset",
+        .info = control_option_info,
+        .values = {
+            {BALLERCADE_CONTROL_OPTION_AUTO, "Auto (cartridge identity)"},
+            {BALLERCADE_PRESET_DEFAULT_ID, "Default (alpha.4 layout)"}
+        },
+        .default_value = BALLERCADE_CONTROL_OPTION_AUTO
+    },
+    {0}
+};
+
+static struct retro_core_options_v2 control_options_v2 = {
+    NULL, control_option_v2_definitions
+};
+
+static struct retro_core_option_definition control_option_v1_definitions[] = {
+    {
+        .key = BALLERCADE_CONTROL_OPTION_KEY,
+        .desc = "Control Preset",
+        .info = control_option_info,
+        .values = {
+            {BALLERCADE_CONTROL_OPTION_AUTO, "Auto (cartridge identity)"},
+            {BALLERCADE_PRESET_DEFAULT_ID, "Default (alpha.4 layout)"}
+        },
+        .default_value = BALLERCADE_CONTROL_OPTION_AUTO
+    },
+    {0}
+};
+
+static struct retro_core_options_intl control_options_intl = {
+    control_option_v1_definitions, NULL
+};
+
+static struct retro_variable control_option_v0[] = {
+    {BALLERCADE_CONTROL_OPTION_KEY, "Control Preset; auto|default"},
+    {NULL, NULL}
+};
+
+/* Register once at load. The frontend callback may not be final in
+   retro_set_environment, and a null callback makes this a no-op. The
+   SET_* return value is not a success flag, so it is ignored. */
+static void register_control_option(void) {
+    if (core.environment == NULL) return;
+    unsigned version = 0u;
+    if (!core.environment(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, &version))
+        version = 0u;
+    if (version >= 2u)
+        (void)core.environment(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2, &control_options_v2);
+    else if (version >= 1u)
+        (void)core.environment(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_INTL, &control_options_intl);
+    else
+        (void)core.environment(RETRO_ENVIRONMENT_SET_VARIABLES, control_option_v0);
 }
 
-/* The functions bank reuses the same 3x3 grid for the calculator operators,
-   with A on plus; B, X and Y carry CH, the up arrow and the down arrow. */
-static uint8_t functions_direction_keypad(unsigned held) {
-    unsigned directions = 0u;
-    if ((held & (1u << RETRO_DEVICE_ID_JOYPAD_UP)) != 0u) directions |= DIRECTION_UP;
-    if ((held & (1u << RETRO_DEVICE_ID_JOYPAD_DOWN)) != 0u) directions |= DIRECTION_DOWN;
-    if ((held & (1u << RETRO_DEVICE_ID_JOYPAD_LEFT)) != 0u) directions |= DIRECTION_LEFT;
-    if ((held & (1u << RETRO_DEVICE_ID_JOYPAD_RIGHT)) != 0u) directions |= DIRECTION_RIGHT;
-    switch (directions) {
-        case DIRECTION_UP | DIRECTION_LEFT: return 0u;
-        case DIRECTION_UP | DIRECTION_RIGHT: return 2u;
-        case DIRECTION_DOWN | DIRECTION_LEFT: return 23u;
-        case DIRECTION_DOWN | DIRECTION_RIGHT: return 13u;
-        case DIRECTION_UP: return 1u;
-        case DIRECTION_DOWN: return 19u;
-        case DIRECTION_LEFT: return 3u;
-        case DIRECTION_RIGHT: return 18u;
-        default: return KEYPAD_NONE;
-    }
+static const char *read_control_option(void) {
+    if (core.environment == NULL) return NULL;
+    struct retro_variable variable = {BALLERCADE_CONTROL_OPTION_KEY, NULL};
+    if (!core.environment(RETRO_ENVIRONMENT_GET_VARIABLE, &variable)) return NULL;
+    return variable.value;
 }
-
-static const bank_face_key numbers_face_keys[] = {
-    {RETRO_DEVICE_ID_JOYPAD_A, 15u},
-    {RETRO_DEVICE_ID_JOYPAD_B, 17u},
-    {RETRO_DEVICE_ID_JOYPAD_X, 11u},
-    {RETRO_DEVICE_ID_JOYPAD_Y, 5u}
-};
-
-static const bank_face_key functions_face_keys[] = {
-    {RETRO_DEVICE_ID_JOYPAD_A, 4u},
-    {RETRO_DEVICE_ID_JOYPAD_B, 7u},
-    {RETRO_DEVICE_ID_JOYPAD_X, 12u},
-    {RETRO_DEVICE_ID_JOYPAD_Y, 6u}
-};
-
-static const unsigned bank_modifiers[] = {
-    RETRO_DEVICE_ID_JOYPAD_START, RETRO_DEVICE_ID_JOYPAD_L3,
-    RETRO_DEVICE_ID_JOYPAD_R3
-};
-
-static const unsigned numbers_bank_modifier =
-    (1u << RETRO_DEVICE_ID_JOYPAD_START) | (1u << RETRO_DEVICE_ID_JOYPAD_L3);
-
-static const unsigned keypad_menu_button[] = {
-    RETRO_DEVICE_ID_JOYPAD_X, RETRO_DEVICE_ID_JOYPAD_Y, RETRO_DEVICE_ID_JOYPAD_B
-};
-
-static const struct {
-    unsigned button;
-    uint8_t guest_switch;
-} controller_switches[] = {
-    {RETRO_DEVICE_ID_JOYPAD_UP, BALLERCADE_PLAYER_UP},
-    {RETRO_DEVICE_ID_JOYPAD_DOWN, BALLERCADE_PLAYER_DOWN},
-    {RETRO_DEVICE_ID_JOYPAD_LEFT, BALLERCADE_PLAYER_LEFT},
-    {RETRO_DEVICE_ID_JOYPAD_RIGHT, BALLERCADE_PLAYER_RIGHT},
-    {RETRO_DEVICE_ID_JOYPAD_A, BALLERCADE_PLAYER_TRIGGER}
-};
 
 static struct retro_input_descriptor input_descriptors[] = {
     {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_UP, "Move Up"},
@@ -167,13 +165,6 @@ static struct retro_input_descriptor input_descriptors[] = {
     {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_R3, "Functions Keypad (R3)"},
     {0u, 0u, 0u, 0u, NULL}
 };
-
-static void turn_knob(uint8_t *knob, unsigned down, unsigned up) {
-    int value = *knob;
-    if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, down) != 0) value -= KNOB_STEP;
-    if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, up) != 0) value += KNOB_STEP;
-    *knob = (uint8_t)(value < 0 ? 0 : value > 255 ? 255 : value);
-}
 
 static bool select_xrgb8888(void) {
     if (core.environment == NULL) return false;
@@ -195,24 +186,31 @@ static bool refuse_load(const char *reason) {
 }
 
 /* Identity is logged exactly once per load. A resolved row names the size, the
-   40-hex identity and its preset id; an unknown cart names only the size, so
-   no digest is invented for owner content. retro_load_game has already
-   rejected the inputs compute cannot hash, so identity is always available. */
-static void log_identity(const ballercade_cart_identity *identity) {
+   40-hex identity, the active preset and why it was chosen; an unknown cart
+   names only the size, preset and reason, so no digest is invented for owner
+   content. retro_load_game has already rejected the inputs compute cannot
+   hash, so identity is always available. */
+static void log_identity(const ballercade_cart_identity *identity,
+                         const ballercade_preset *preset, const char *reason) {
     if (core.environment == NULL) return;
     struct retro_log_callback logging = {0};
     if (!core.environment(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &logging) ||
         logging.log == NULL) return;
+    const char *preset_id =
+        preset != NULL ? preset->id : BALLERCADE_PRESET_DEFAULT_ID;
+    const char *why = reason != NULL ? reason : "fallback";
     const ballercade_control_row *row = ballercade_control_lookup(identity);
     if (row == NULL) {
-        logging.log(RETRO_LOG_INFO, "Ballercade: cartridge %u bytes preset=unknown\n",
-                    (unsigned)identity->size);
+        logging.log(RETRO_LOG_INFO,
+                    "Ballercade: cartridge %u bytes preset=%s reason=%s\n",
+                    (unsigned)identity->size, preset_id, why);
         return;
     }
     char hex[BALLERCADE_SHA1_HEX_CHARS + 1];
     ballercade_identity_hex(identity, hex);
-    logging.log(RETRO_LOG_INFO, "Ballercade: cartridge %u bytes sha1=%s preset=%s\n",
-                (unsigned)identity->size, hex, row->preset_id);
+    logging.log(RETRO_LOG_INFO,
+                "Ballercade: cartridge %u bytes sha1=%s preset=%s reason=%s\n",
+                (unsigned)identity->size, hex, preset_id, why);
 }
 
 /* Returns why the firmware could not be read, or NULL when it was. */
@@ -306,6 +304,7 @@ RETRO_API void retro_set_input_state(retro_input_state_t callback) {
 
 RETRO_API void retro_init(void) {
     core.initialized = true;
+    core.preset = ballercade_preset_default();
 }
 
 RETRO_API void retro_deinit(void) {
@@ -321,6 +320,7 @@ RETRO_API void retro_deinit(void) {
     core.input_state = NULL;
     core.controller_device = RETRO_DEVICE_JOYPAD;
     memset(&core.identity, 0, sizeof(core.identity));
+    core.preset = NULL;
     core.initialized = false;
 }
 
@@ -363,42 +363,13 @@ RETRO_API void retro_run(void) {
 
     ballercade_input input = {{0u, 0u, 0u, 0u}, {128u, 128u, 128u, 128u}, 0u};
     if (core.controller_device == RETRO_DEVICE_JOYPAD && core.input_state != NULL) {
-        unsigned modifiers = 0u;
-        for (size_t i = 0; i < sizeof(bank_modifiers) / sizeof(bank_modifiers[0]); i++) {
-            if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, bank_modifiers[i]) != 0)
-                modifiers |= 1u << bank_modifiers[i];
-        }
-        if ((modifiers & numbers_bank_modifier) != 0u ||
-            (modifiers & (1u << RETRO_DEVICE_ID_JOYPAD_R3)) != 0u) {
-            /* Numbers wins when both banks are held. The bank is resolved
-               from this frame alone, so nothing latches across frames. */
-            bool numbers_bank = (modifiers & numbers_bank_modifier) != 0u;
-            unsigned held = held_directions();
-            uint8_t direction = numbers_bank ? numbers_direction_keypad(held)
-                                             : functions_direction_keypad(held);
-            if (direction != KEYPAD_NONE) input.keypad |= UINT32_C(1) << direction;
-            const bank_face_key *faces = numbers_bank ? numbers_face_keys : functions_face_keys;
-            size_t face_count = numbers_bank
-                ? sizeof(numbers_face_keys) / sizeof(numbers_face_keys[0])
-                : sizeof(functions_face_keys) / sizeof(functions_face_keys[0]);
-            for (size_t i = 0; i < face_count; i++) {
-                if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, faces[i].button) != 0)
-                    input.keypad |= UINT32_C(1) << faces[i].keypad_bit;
-            }
-        } else {
-            for (size_t i = 0; i < sizeof(controller_switches) / sizeof(controller_switches[0]); i++) {
-                if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, controller_switches[i].button) == 1)
-                    input.ports[0] |= controller_switches[i].guest_switch;
-            }
-            for (unsigned i = 0; i < sizeof(keypad_menu_button) / sizeof(keypad_menu_button[0]); i++) {
-                if (core.input_state(0u, RETRO_DEVICE_JOYPAD, 0u, keypad_menu_button[i]) != 0)
-                    input.keypad |= UINT32_C(1) << keypad_digit_bit[i + 1u];
-            }
-        }
-        /* The handheld frontend takes Select for hotkeys, so player two has
-           the triggers rather than a modifier. */
-        turn_knob(&core.knobs[0], RETRO_DEVICE_ID_JOYPAD_L, RETRO_DEVICE_ID_JOYPAD_R);
-        turn_knob(&core.knobs[1], RETRO_DEVICE_ID_JOYPAD_L2, RETRO_DEVICE_ID_JOYPAD_R2);
+        /* Seed the dials from where the player left them, let the preset apply
+           the held pad, then keep the new dial positions. */
+        input.rotary[0] = core.knobs[0];
+        input.rotary[1] = core.knobs[1];
+        ballercade_preset_apply(core.preset, poll_pad(0u), &input);
+        core.knobs[0] = input.rotary[0];
+        core.knobs[1] = input.rotary[1];
     }
     if (core.controller_device == RETRO_DEVICE_JOYPAD ||
         core.controller_device == RETRO_DEVICE_KEYBOARD) {
@@ -461,6 +432,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         game->size != BALLERCADE_CART_4K_BYTES && game->size != BALLERCADE_CART_BYTES)
         return refuse_load("cartridge must be 2048, 4096 or 8192 bytes");
     if (core.environment == NULL) return false;
+    register_control_option();
     if (!select_xrgb8888()) return refuse_load("the frontend does not support XRGB8888 video");
 
     const char *system_directory = NULL;
@@ -489,14 +461,38 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
        this call cannot fail here. */
     (void)ballercade_identity_compute(cart_span, &identity);
 
+    /* Resolve once per load: a known option id wins, otherwise the shipped
+       table's preset for this identity, otherwise the default. A malformed
+       preset falls back to the default instead of reaching the evaluator. */
+    const char *option_value = read_control_option();
+    const char *reason = "fallback";
+    const ballercade_preset *preset = NULL;
+    if (option_value != NULL &&
+        strcmp(option_value, BALLERCADE_CONTROL_OPTION_AUTO) != 0) {
+        preset = ballercade_preset_find(option_value);
+        if (preset != NULL) reason = "option";
+    }
+    if (preset == NULL) {
+        const ballercade_control_row *row = ballercade_control_lookup(&identity);
+        if (row != NULL) {
+            preset = ballercade_preset_find(row->preset_id);
+            if (preset != NULL) reason = "identity";
+        }
+    }
+    if (preset == NULL || !ballercade_preset_validate(preset)) {
+        preset = ballercade_preset_default();
+        reason = "fallback";
+    }
+
     ballercade_machine *previous = core.machine;
     core.machine = candidate;
-    core.knobs[0] = KNOB_REST;
-    core.knobs[1] = KNOB_REST;
+    core.knobs[0] = BALLERCADE_KNOB_REST;
+    core.knobs[1] = BALLERCADE_KNOB_REST;
     core.identity = identity;
+    core.preset = preset;
     if (previous != NULL) ballercade_destroy(previous);
     (void)core.environment(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, input_descriptors);
-    log_identity(&identity);
+    log_identity(&identity, preset, reason);
     return true;
 }
 
@@ -515,6 +511,7 @@ RETRO_API void retro_unload_game(void) {
         core.machine = NULL;
     }
     memset(&core.identity, 0, sizeof(core.identity));
+    core.preset = NULL;
 }
 
 RETRO_API unsigned retro_get_region(void) {

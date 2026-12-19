@@ -172,7 +172,7 @@ if(BALLERCADE_LIBRETRO)
     add_executable(ballercade_libretro_tests tests/test_libretro.c)
     add_dependencies(ballercade_libretro_tests ballercade_fixture_files)
     target_include_directories(ballercade_libretro_tests SYSTEM PRIVATE "${BALLERCADE_LIBRETRO_DIR}")
-    target_link_libraries(ballercade_libretro_tests PRIVATE ballercade_machine ${CMAKE_DL_LIBS})
+    target_link_libraries(ballercade_libretro_tests PRIVATE ballercade_machine ballercade_content ${CMAKE_DL_LIBS})
     target_compile_options(ballercade_libretro_tests PRIVATE ${BALLERCADE_WARNING_FLAGS})
 
     add_test(NAME ballercade_libretro COMMAND ballercade_libretro_tests

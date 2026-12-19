@@ -72,6 +72,8 @@ typedef enum ballercade_pad {
 
 #define BALLERCADE_PRESET_VERSION 1u
 #define BALLERCADE_PRESET_DEFAULT_ID "default"
+#define BALLERCADE_CONTROL_OPTION_KEY "ballercade_control_preset"
+#define BALLERCADE_CONTROL_OPTION_AUTO "auto"
 #define BALLERCADE_KNOB_STEP 2
 #define BALLERCADE_KNOB_REST 128
 
@@ -116,6 +118,9 @@ typedef struct ballercade_preset {
 } ballercade_preset;
 
 const ballercade_preset *ballercade_preset_default(void);
+/* The shipped preset with this exact id, or NULL for NULL, empty or unknown
+   ids. Phase 18 ships only "default", so this is one exact compare. */
+const ballercade_preset *ballercade_preset_find(const char *id);
 void ballercade_preset_apply(const ballercade_preset *preset,
                              uint32_t held_buttons,
                              ballercade_input *input);

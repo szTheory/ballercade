@@ -140,6 +140,62 @@ static void RETRO_CALLCONV frontend_log(enum retro_log_level level, const char *
 static enum retro_pixel_format negotiated_pixel_format;
 static const struct retro_input_descriptor *input_descriptors;
 
+/* Core-option fakes. The default is a V2 frontend that reads back "auto", so
+   an ordinary load resolves through the shipped table. */
+static unsigned core_options_version = 2u;
+static bool support_core_options = true;
+static unsigned option_command;
+static unsigned option_registrations;
+static char registered_option_key[64];
+static char registered_option_values[8][64];
+static unsigned registered_option_value_count;
+static char registered_option_default[64];
+static const char *control_option_value = "auto";
+static bool support_get_variable = true;
+static unsigned get_variable_calls;
+
+static void record_option_definition(const char *key,
+                                     const struct retro_core_option_value *values,
+                                     const char *default_value) {
+    option_registrations++;
+    (void)snprintf(registered_option_key, sizeof(registered_option_key), "%s",
+                   key != NULL ? key : "");
+    registered_option_value_count = 0u;
+    if (values != NULL) {
+        for (size_t i = 0u; i < 8u && values[i].value != NULL; i++) {
+            (void)snprintf(registered_option_values[i],
+                           sizeof(registered_option_values[i]), "%s", values[i].value);
+            registered_option_value_count++;
+        }
+    }
+    (void)snprintf(registered_option_default, sizeof(registered_option_default), "%s",
+                   default_value != NULL ? default_value : "");
+}
+
+static void record_variables(const struct retro_variable *variables) {
+    option_registrations++;
+    (void)snprintf(registered_option_key, sizeof(registered_option_key), "%s",
+                   variables[0].key != NULL ? variables[0].key : "");
+    registered_option_value_count = 0u;
+    const char *list = variables[0].value != NULL ? strstr(variables[0].value, "; ") : NULL;
+    if (list != NULL) {
+        const char *start = list + 2;
+        while (*start != '\0' && registered_option_value_count < 8u) {
+            const char *end = strchr(start, '|');
+            size_t length = end != NULL ? (size_t)(end - start) : strlen(start);
+            if (length >= sizeof(registered_option_values[0]))
+                length = sizeof(registered_option_values[0]) - 1u;
+            memcpy(registered_option_values[registered_option_value_count], start, length);
+            registered_option_values[registered_option_value_count][length] = '\0';
+            registered_option_value_count++;
+            if (end == NULL) break;
+            start = end + 1;
+        }
+    }
+    (void)snprintf(registered_option_default, sizeof(registered_option_default), "%s",
+                   registered_option_value_count > 0u ? registered_option_values[0] : "");
+}
+
 #define RESOLVE(member, symbol_name) do { \
     void *symbol_address = dlsym(module, symbol_name); \
     if (symbol_address == NULL) { \
@@ -246,6 +302,46 @@ static bool frontend_environment(unsigned command, void *data) {
         if (message == NULL || message->msg == NULL || message->frames == 0u) return false;
         screen_messages++;
         (void)snprintf(screen_message, sizeof(screen_message), "%s", message->msg);
+        return true;
+    }
+    if (command == RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION) {
+        if (data == NULL) return false;
+        if (!support_core_options) return false;
+        *(unsigned *)data = core_options_version;
+        return true;
+    }
+    if (command == RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2) {
+        const struct retro_core_options_v2 *options = data;
+        if (options == NULL || options->definitions == NULL ||
+            options->definitions[0].key == NULL) return false;
+        option_command = command;
+        record_option_definition(options->definitions[0].key,
+                                 options->definitions[0].values,
+                                 options->definitions[0].default_value);
+        return true;
+    }
+    if (command == RETRO_ENVIRONMENT_SET_CORE_OPTIONS_INTL) {
+        const struct retro_core_options_intl *options = data;
+        if (options == NULL || options->us == NULL || options->us[0].key == NULL)
+            return false;
+        option_command = command;
+        record_option_definition(options->us[0].key, options->us[0].values,
+                                 options->us[0].default_value);
+        return true;
+    }
+    if (command == RETRO_ENVIRONMENT_SET_VARIABLES) {
+        const struct retro_variable *variables = data;
+        if (variables == NULL || variables[0].key == NULL) return false;
+        option_command = command;
+        record_variables(variables);
+        return true;
+    }
+    if (command == RETRO_ENVIRONMENT_GET_VARIABLE) {
+        struct retro_variable *variable = data;
+        if (variable == NULL) return false;
+        get_variable_calls++;
+        if (!support_get_variable) return false;
+        variable->value = control_option_value;
         return true;
     }
     return false;
@@ -861,6 +957,7 @@ static bool test_identity_logging(const retro_api *api, const uint8_t *cart) {
     REQUIRE(info_logs == 1u);
     REQUIRE(strstr(info_message, "8192") != NULL);
     REQUIRE(strstr(info_message, "preset=default") != NULL);
+    REQUIRE(strstr(info_message, "reason=identity") != NULL);
     REQUIRE(contains_40_hex(info_message));
 
     /* Frames and reset never recompute or re-log identity. */
@@ -880,9 +977,11 @@ static bool test_identity_logging(const retro_api *api, const uint8_t *cart) {
     REQUIRE(api->load_game(&misleading));
     REQUIRE(info_logs == 1u);
     REQUIRE(strstr(info_message, "preset=default") != NULL);
+    REQUIRE(strstr(info_message, "reason=identity") != NULL);
     REQUIRE(strstr(info_message, "sha1=") != NULL);
 
-    /* An unknown cart names its size and preset=unknown, never a digest. */
+    /* An unknown cart names its size, the fallback preset and reason, never a
+       digest. */
     uint8_t unknown_cart[BALLERCADE_CART_2K_BYTES] = {[0x07ff] = 0xc0u};
     struct retro_game_info unknown = {.data = unknown_cart, .size = sizeof(unknown_cart)};
     info_logs = 0u;
@@ -890,7 +989,8 @@ static bool test_identity_logging(const retro_api *api, const uint8_t *cart) {
     REQUIRE(api->load_game(&unknown));
     REQUIRE(info_logs == 1u);
     REQUIRE(strstr(info_message, "2048") != NULL);
-    REQUIRE(strstr(info_message, "preset=unknown") != NULL);
+    REQUIRE(strstr(info_message, "preset=default") != NULL);
+    REQUIRE(strstr(info_message, "reason=fallback") != NULL);
     REQUIRE(!contains_40_hex(info_message));
 
     /* Unload clears identity; the next load logs exactly once again. */
@@ -1151,11 +1251,24 @@ static bool test_success(const char *module_path,
     };
     info_logs = 0u;
     info_message[0] = '\0';
+    option_registrations = 0u;
+    get_variable_calls = 0u;
     CHECK(api.load_game(&game));
     loaded = true;
     CHECK(info_logs == 1u);
     CHECK(strstr(info_message, "8192") != NULL);
     CHECK(strstr(info_message, "preset=default") != NULL);
+    CHECK(strstr(info_message, "reason=") != NULL);
+    /* One registration with the fixed value list and default; the option is
+       read once at load. */
+    CHECK(option_registrations == 1u);
+    CHECK(option_command == RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2);
+    CHECK(strcmp(registered_option_key, "ballercade_control_preset") == 0);
+    CHECK(registered_option_value_count == 2u);
+    CHECK(strcmp(registered_option_values[0], "auto") == 0);
+    CHECK(strcmp(registered_option_values[1], "default") == 0);
+    CHECK(strcmp(registered_option_default, "auto") == 0);
+    CHECK(get_variable_calls == 1u);
     CHECK(pixel_format_calls == 1u);
     CHECK(negotiated_pixel_format == RETRO_PIXEL_FORMAT_XRGB8888);
     CHECK(system_directory_calls == 1u);
