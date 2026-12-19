@@ -22,6 +22,7 @@ enum {
 };
 
 #define BALLERCADE_PROFILE_ID "ballercade-astrocade-home-v1"
+#define BALLERCADE_PROFILE_ID_V2 "ballercade-astrocade-home-v2"
 
 /* The v1 caller's objects as compiled against the v0.4.0 header. The provider
    must accept these sizes unchanged and must not read or write past them. */
@@ -221,6 +222,28 @@ int main(int argc, char **argv) {
           "accepted input keeps both canaries");
   }
 
+  {
+    /* A 32-byte input carrying a nonzero device tail is refused by v1. */
+    uint8_t buffer[CANARY_BYTES * 2U + sizeof(lf_input)];
+    uint32_t tail_values[1] = {0U};
+    lf_input_value tail_value = {
+        .struct_size = sizeof(tail_value),
+        .device_id = 1U,
+        .value_count = 1U,
+        .values = tail_values,
+    };
+    lf_input *tail =
+        (lf_input *)(void *)canary_place(buffer, sizeof(*tail));
+    tail->struct_size = sizeof(*tail);
+    tail->buttons = 0U;
+    tail->value_count = 1U;
+    tail->values = &tail_value;
+    check(lf_set_input(instance, tail) == LF_INVALID_ARGUMENT,
+          "reject a nonzero device tail on the v1 profile");
+    check(canary_intact(buffer, sizeof(*tail)),
+          "rejected device tail keeps both canaries");
+  }
+
   native = ballercade_create();
   check(native != NULL, "create an independent native machine");
   if (native != NULL) {
@@ -321,6 +344,176 @@ int main(int argc, char **argv) {
 
   check(lf_destroy(&instance) == LF_OK && instance == NULL,
         "destroy the v1 caller instance");
+
+  {
+    /* The same v1-sized objects drive the v2 profile. */
+    lf_instance *v2 = NULL;
+    ballercade_machine *native_v2 = NULL;
+    uint8_t input_buffer[CANARY_BYTES * 2U + sizeof(lf_input_v1)];
+    uint8_t request_buffer[CANARY_BYTES * 2U + sizeof(lf_load_request_v1)];
+    uint8_t video[VIDEO_BYTES];
+    uint8_t native_v2_video[VIDEO_BYTES];
+    int16_t audio[MAX_AUDIO_SAMPLES];
+    int16_t native_v2_audio[MAX_AUDIO_SAMPLES];
+    lf_input_v1 *v2_input =
+        (lf_input_v1 *)(void *)canary_place(input_buffer, sizeof(*v2_input));
+    lf_load_request_v1 *v2_request = (lf_load_request_v1 *)(void *)
+        canary_place(request_buffer, sizeof(*v2_request));
+    lf_load_result load = {.struct_size = sizeof(load)};
+    const uint32_t buttons = 3U;
+
+    check(lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &v2) == LF_OK &&
+              v2 != NULL,
+          "create the v2 profile with v1-sized objects");
+    if (v2 != NULL) {
+      v2_request->struct_size = sizeof(*v2_request);
+      v2_request->content_data = envelope;
+      v2_request->content_size_bytes = ENVELOPE_BYTES;
+      v2_request->configuration_id = NULL;
+      check(lf_load(v2, (const lf_load_request *)(const void *)v2_request,
+                    &load) == LF_OK &&
+                load.loaded == 1U,
+            "load BCF1 through a 32-byte request on the v2 profile");
+      check(canary_intact(request_buffer, sizeof(*v2_request)),
+            "v2 load keeps both request canaries");
+
+      v2_input->struct_size = sizeof(*v2_input);
+      v2_input->buttons = buttons;
+      check(lf_set_input(v2, (const lf_input *)(const void *)v2_input) ==
+                LF_OK,
+            "set a 16-byte input on the v2 profile");
+      check(canary_intact(input_buffer, sizeof(*v2_input)),
+            "v2 input keeps both canaries");
+
+      native_v2 = ballercade_create();
+      check(native_v2 != NULL,
+            "create an independent native machine for the v2 frame");
+      if (native_v2 != NULL) {
+        const ballercade_span firmware = {.data = boot_image,
+                                          .size = FIXTURE_BYTES};
+        const ballercade_span cart = {.data = cart_image,
+                                      .size = FIXTURE_BYTES};
+        check(ballercade_load(native_v2, BALLERCADE_PROFILE_ID, firmware,
+                              cart) == BALLERCADE_OK,
+              "load the native machine for the v2 frame");
+      }
+
+      {
+        uint8_t run_buffer[CANARY_BYTES * 2U + sizeof(lf_run_request)];
+        uint8_t result_buffer[CANARY_BYTES * 2U + sizeof(lf_run_result)];
+        lf_run_request *run =
+            (lf_run_request *)(void *)canary_place(run_buffer, sizeof(*run));
+        lf_run_result *result = (lf_run_result *)(void *)canary_place(
+            result_buffer, sizeof(*result));
+        memset(video, 0, sizeof(video));
+        memset(audio, 0, sizeof(audio));
+        run->struct_size = sizeof(*run);
+        run->work_units = 1U;
+        run->video_data = video;
+        run->video_capacity_bytes = sizeof(video);
+        run->video_stride_bytes = (size_t)VIDEO_STRIDE;
+        run->audio_data = audio;
+        run->audio_capacity_samples = MAX_AUDIO_SAMPLES;
+        result->struct_size = sizeof(*result);
+        check(lf_advance(v2, run, result) == LF_OK &&
+                  result->actual_units == 1U,
+              "advance the v2 profile through a v1-sized request");
+        check(canary_intact(run_buffer, sizeof(*run)) &&
+                  canary_intact(result_buffer, sizeof(*result)),
+              "v2 advance keeps request and result canaries");
+      }
+
+      if (native_v2 != NULL) {
+        ballercade_input native_input = {0};
+        ballercade_advance_request native_request = {0};
+        ballercade_advance_result native_result = {0};
+        for (size_t port = 0U; port < 4U; ++port) {
+          native_input.rotary[port] = 128U;
+        }
+        if ((buttons & 1U) != 0U) {
+          native_input.ports[0] |= BALLERCADE_PLAYER_RIGHT;
+        }
+        if ((buttons & 2U) != 0U) {
+          native_input.ports[0] |= BALLERCADE_PLAYER_TRIGGER;
+        }
+        memset(native_v2_video, 0, sizeof(native_v2_video));
+        memset(native_v2_audio, 0, sizeof(native_v2_audio));
+        native_request.tstates = BALLERCADE_MAX_ADVANCE_TSTATES;
+        native_request.input = &native_input;
+        native_request.rgb24 = native_v2_video;
+        native_request.rgb24_capacity = sizeof(native_v2_video);
+        native_request.mono_s16 = native_v2_audio;
+        native_request.mono_s16_capacity = MAX_AUDIO_SAMPLES;
+        native_result = ballercade_advance(native_v2, &native_request);
+        check(native_result.status == BALLERCADE_OK &&
+                  native_result.frame_complete,
+              "advance the native machine for the v2 frame");
+        check(memcmp(video, native_v2_video, sizeof(video)) == 0,
+              "match the native RGB24 frame byte for byte on the v2 profile");
+      }
+
+      {
+        lf_instance *typed = NULL;
+        uint8_t typed_video[VIDEO_BYTES];
+        int16_t typed_audio[MAX_AUDIO_SAMPLES];
+        lf_media_slot slots[2] = {
+            {.struct_size = sizeof(lf_media_slot),
+             .slot_id = "firmware",
+             .data = boot_image,
+             .size_bytes = FIXTURE_BYTES},
+            {.struct_size = sizeof(lf_media_slot),
+             .slot_id = "cart",
+             .data = cart_image,
+             .size_bytes = FIXTURE_BYTES},
+        };
+        lf_load_request typed_request = {
+            .struct_size = sizeof(typed_request),
+            .slot_count = 2U,
+            .slots = slots,
+        };
+        lf_load_result typed_load = {.struct_size = sizeof(typed_load)};
+        check(lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &typed) == LF_OK &&
+                  typed != NULL,
+              "create a typed-span instance on the v2 profile");
+        if (typed != NULL) {
+          check(lf_load(typed, &typed_request, &typed_load) == LF_OK &&
+                    typed_load.loaded == 1U,
+                "load separate typed spans on the v2 profile");
+          v2_input->struct_size = sizeof(*v2_input);
+          v2_input->buttons = buttons;
+          check(lf_set_input(typed,
+                             (const lf_input *)(const void *)v2_input) ==
+                    LF_OK,
+                "set the same v1-sized input on the typed instance");
+          memset(typed_video, 0, sizeof(typed_video));
+          memset(typed_audio, 0, sizeof(typed_audio));
+          {
+            lf_run_request typed_run = {
+                .struct_size = sizeof(typed_run),
+                .work_units = 1U,
+                .video_data = typed_video,
+                .video_capacity_bytes = sizeof(typed_video),
+                .video_stride_bytes = (size_t)VIDEO_STRIDE,
+                .audio_data = typed_audio,
+                .audio_capacity_samples = MAX_AUDIO_SAMPLES,
+            };
+            lf_run_result typed_result = {.struct_size = sizeof(typed_result)};
+            check(lf_advance(typed, &typed_run, &typed_result) == LF_OK &&
+                      typed_result.actual_units == 1U,
+                  "advance the typed-span instance");
+          }
+          check(memcmp(video, typed_video, sizeof(video)) == 0,
+                "typed 8 KiB spans match the BCF1 frame");
+        }
+        check(lf_destroy(&typed) == LF_OK && typed == NULL,
+              "destroy the typed-span instance");
+      }
+    }
+    check(lf_destroy(&v2) == LF_OK && v2 == NULL,
+          "destroy the v2 profile instance");
+    ballercade_destroy(native_v2);
+  }
+
   ballercade_destroy(native);
   (void)printf("1..%zu\n", assertion_count);
   if (failed_assertions != 0U) ok = 0;

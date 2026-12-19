@@ -363,7 +363,8 @@ if(BALLERCADE_SANITIZERS)
     nesturbator_cpu
     ballercade_libfuturo_tests
     ballercade_libfuturo_provider_consumer
-    ballercade_libfuturo_v1_caller)
+    ballercade_libfuturo_v1_caller
+    ballercade_libfuturo_v2_consumer)
   foreach(_target IN LISTS _ballercade_sanitizer_targets)
     if(TARGET "${_target}")
       target_compile_options("${_target}" PRIVATE
@@ -381,7 +382,8 @@ if(BALLERCADE_SANITIZERS)
     ballercade_libretro_tests
     ballercade_libfuturo_tests
     ballercade_libfuturo_provider_consumer
-    ballercade_libfuturo_v1_caller)
+    ballercade_libfuturo_v1_caller
+    ballercade_libfuturo_v2_consumer)
   foreach(_target IN LISTS _ballercade_sanitizer_link_targets)
     if(TARGET "${_target}")
       target_link_options("${_target}" PRIVATE -fsanitize=address,undefined)
