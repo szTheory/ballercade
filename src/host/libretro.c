@@ -23,6 +23,9 @@ typedef struct libretro_state {
     retro_input_state_t input_state;
     ballercade_machine *machine;
     unsigned controller_device;
+    /* One visible refusal per actual device change; a repeated identical set
+       must not re-arm it. */
+    bool controller_refused;
     /* Resolved once per successful load; never recomputed on run or reset. */
     ballercade_cart_identity identity;
     /* The active control preset. It is static data from the content module. */
@@ -182,9 +185,10 @@ static bool select_xrgb8888(void) {
     return core.environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format);
 }
 
-/* A frontend shows only "failed to load", so tell the player why. */
-static bool refuse_load(const char *reason) {
-    if (core.environment == NULL) return false;
+/* One visible, path-free message and one error log. A frontend shows only
+   "failed to load", so tell the player why. */
+static void refuse_message(const char *reason) {
+    if (core.environment == NULL) return;
     char text[160];
     (void)snprintf(text, sizeof(text), "Ballercade: %s", reason);
     struct retro_log_callback logging = {0};
@@ -192,6 +196,10 @@ static bool refuse_load(const char *reason) {
         logging.log(RETRO_LOG_ERROR, "%s\n", text);
     struct retro_message message = {text, 300u};
     (void)core.environment(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+}
+
+static bool refuse_load(const char *reason) {
+    refuse_message(reason);
     return false;
 }
 
@@ -390,6 +398,7 @@ RETRO_API void retro_deinit(void) {
     core.input_poll = NULL;
     core.input_state = NULL;
     core.controller_device = RETRO_DEVICE_JOYPAD;
+    core.controller_refused = false;
     memset(&core.identity, 0, sizeof(core.identity));
     core.preset = NULL;
     core.map_entry_count = 0u;
@@ -423,7 +432,11 @@ RETRO_API void retro_get_system_av_info(struct retro_system_av_info *info) {
 }
 
 RETRO_API void retro_set_controller_port_device(unsigned port, unsigned device) {
-    if (port == 0u) core.controller_device = device;
+    if (port != 0u) return;
+    /* Only an actual value change re-arms the refusal. */
+    if (device == core.controller_device) return;
+    core.controller_device = device;
+    core.controller_refused = false;
 }
 
 RETRO_API void retro_reset(void) {
@@ -432,6 +445,15 @@ RETRO_API void retro_reset(void) {
 
 RETRO_API void retro_run(void) {
     if (core.machine == NULL) return;
+    /* Refuse an unsupported device once per actual change, then keep the
+       session running on the neutral seed so the frontend is not frozen. */
+    if (core.controller_device != RETRO_DEVICE_JOYPAD &&
+        core.controller_device != RETRO_DEVICE_KEYBOARD) {
+        if (!core.controller_refused) {
+            refuse_message("unsupported controller device");
+            core.controller_refused = true;
+        }
+    }
     if (core.input_poll != NULL) core.input_poll();
 
     ballercade_input input = {{0u, 0u, 0u, 0u}, {128u, 128u, 128u, 128u}, 0u};
@@ -509,6 +531,10 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         game->size != BALLERCADE_CART_4K_BYTES && game->size != BALLERCADE_CART_BYTES)
         return refuse_load("cartridge must be 2048, 4096 or 8192 bytes");
     if (core.environment == NULL) return false;
+    core.controller_refused = false;
+    if (core.controller_device != RETRO_DEVICE_JOYPAD &&
+        core.controller_device != RETRO_DEVICE_KEYBOARD)
+        return refuse_load("unsupported controller device");
     register_control_option();
     if (!select_xrgb8888()) return refuse_load("the frontend does not support XRGB8888 video");
 
@@ -591,6 +617,7 @@ RETRO_API void retro_unload_game(void) {
     core.preset = NULL;
     core.map_entry_count = 0u;
     core.map_text[0] = '\0';
+    core.controller_refused = false;
 }
 
 RETRO_API unsigned retro_get_region(void) {

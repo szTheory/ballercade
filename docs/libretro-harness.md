@@ -94,8 +94,13 @@ documents only the synthetic route; it does not qualify historical content.
   the trigger are suppressed, and releasing the modifier restores them without
   latching a key. Select is never used. Both sets of keyboard digits (number row
   and numeric pad) press keypad 0–9 independently of the bank. In RetroArch, use
-  Game Focus if a frontend hotkey consumes a digit. An unavailable or
-  unsupported controller device is neutral. [Libretro input guide](https://docs.libretro.com/guides/input-and-controls/)
+  Game Focus if a frontend hotkey consumes a digit. An unsupported controller
+  device is refused visibly instead of silently accepted: the core shows one
+  `Ballercade: unsupported controller device` message and logs one error on the
+  first run after the change, then continues the frame on neutral input so the
+  session is not frozen. A repeated identical device set does not re-arm the
+  refusal. A load requested while port 0 is neither Joypad nor Keyboard is
+  refused with the same message. [Libretro input guide](https://docs.libretro.com/guides/input-and-controls/)
 - Player two on port 1 plays under the same active preset. Its D-pad
   directions and trigger reach guest ports 1, 2 and 3 and leave player one's
   port 0 alone. Its X, Y and B aliases and its bank modifiers OR into the
@@ -145,7 +150,8 @@ disabled input. The separate
 `ballercade_libretro_boundaries` case checks malformed and absent content,
 firmware sizes 8,191 / 8,192 / 8,193 bytes, unavailable system-directory and
 pixel-format support, callback quiescence after unload, reset/reload replay,
-unsupported input neutrality, and scalar audio delivery. The
+the unsupported-device refusal with neutral continuation, and scalar audio
+delivery. The
 `ballercade_libretro_options` case checks the V2, V1 and V0 registration paths;
 the `auto`/`default` value list and `auto` default; the `option`,
 `option-unknown`, `map`, `identity` and `fallback` reasons; one INFO line and

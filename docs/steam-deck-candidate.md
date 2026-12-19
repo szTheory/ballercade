@@ -239,7 +239,9 @@ The active preset is shown once at load in the core log and in a brief
 `Ballercade: control preset` message. Change it in RetroArch's core options;
 `auto` is the default and always selectable, and `default` is the safe
 fallback. If the frontend offers an unsupported controller device, the core
-shows a visible refusal instead of silently accepting neutral input.
+shows a visible refusal instead of silently accepting neutral input. If the
+launcher reports an unsupported device, set port 0's controller device to
+Joypad or Keyboard in RetroArch's input settings.
 
 This early guest profile has low-resolution video, the player-one D-pad
 and RetroPad A for the trigger, and deterministic mono S16 audio projected

@@ -659,6 +659,31 @@ static bool players_frame(const retro_api *api, unsigned joypad1, unsigned joypa
     return true;
 }
 
+/* Runs one frame under an unsupported device: neutral guest input, one
+   delivered video and audio frame, and the expected refusal counts. */
+static bool refusal_frame(const retro_api *api, unsigned joypad1, unsigned joypad2,
+                          unsigned expected_messages, unsigned expected_errors) {
+    memset(&observer, 0, sizeof(observer));
+    observer.joypad_buttons = joypad1;
+    observer.joypad_buttons2 = joypad2;
+    api->run();
+    REQUIRE(observer.poll_calls == 1u);
+    REQUIRE(observer.state_calls == 0u && observer.keyboard_calls == 0u);
+    REQUIRE(observer.bad_input_query == 0u);
+    REQUIRE(observer.video_calls == 1u && observer.bad_video == 0u);
+    REQUIRE(observer.batch_calls == 1u && observer.scalar_calls == 0u);
+    REQUIRE(observer.bad_audio == 0u && observer.audio_frames > 0u);
+    REQUIRE(screen_messages == expected_messages);
+    REQUIRE(log_errors == expected_errors);
+    for (unsigned column = 0; column < 4u; column++)
+        REQUIRE(observed_screen_byte(column) == 0u);
+    for (unsigned port = 0; port < 4u; port++)
+        REQUIRE(observed_screen_byte(4u + port) == 0u);
+    REQUIRE(observed_screen_byte(8u) == 128u);
+    REQUIRE(observed_screen_byte(9u) == 128u);
+    return true;
+}
+
 /* Runs one frame holding `joypad` and reads back both knobs, which the input
    program copies to the ninth and tenth screen bytes. */
 static bool knobs_read(const retro_api *api, unsigned joypad, unsigned expected,
@@ -705,10 +730,21 @@ static bool check_knob(const retro_api *api, const struct retro_game_info *game)
     for (unsigned n = 0; n < 70u; n++) REQUIRE(knobs_read(api, down2, 255u, n < 63u ? 126u - 2u * n : 0u));
     api->set_controller_port_device(0u, RETRO_DEVICE_KEYBOARD);
     REQUIRE(knobs_read(api, up2, 255u, 0u));
+    /* An unsupported device refuses once and continues on neutral input. */
+    screen_messages = 0u;
+    log_errors = 0u;
+    screen_message[0] = '\0';
+    log_message[0] = '\0';
     api->set_controller_port_device(0u, RETRO_DEVICE_NONE);
     REQUIRE(knobs_read(api, down, 128u, 128u));
+    REQUIRE(screen_messages == 1u && log_errors == 1u);
+    REQUIRE(strstr(screen_message, "unsupported controller device") != NULL);
+    REQUIRE(strstr(log_message, "unsupported controller device") != NULL);
     api->set_controller_port_device(0u, RETRO_DEVICE_JOYPAD);
+    screen_messages = 0u;
+    log_errors = 0u;
     REQUIRE(knobs_read(api, 0u, 255u, 0u));
+    REQUIRE(screen_messages == 0u && log_errors == 0u);
     REQUIRE(api->load_game(game));
     REQUIRE(knobs_read(api, 0u, 128u, 128u));
     static const struct { unsigned button; const char *label; } turns[] = {
@@ -900,10 +936,20 @@ static bool test_input_mapping(const retro_api *api) {
     REQUIRE(check_input_frame(api, 0u, 0u, 0u, 0u, 0u));
     api->set_controller_port_device(0u, RETRO_DEVICE_KEYBOARD);
     REQUIRE(check_input_frame(api, 1u << 1, 0u, combined, UINT32_C(1) << 22, 0u));
+    screen_messages = 0u;
+    log_errors = 0u;
+    screen_message[0] = '\0';
+    log_message[0] = '\0';
     api->set_controller_port_device(0u, RETRO_DEVICE_NONE);
     REQUIRE(check_input_frame(api, 1u << 1, 1u << 3, combined, 0u, 0u));
     REQUIRE(observer.keyboard_calls == 0u && observer.state_calls == 0u);
+    REQUIRE(screen_messages == 1u && log_errors == 1u);
+    REQUIRE(strstr(screen_message, "unsupported controller device") != NULL);
     api->set_controller_port_device(0u, RETRO_DEVICE_JOYPAD);
+    screen_messages = 0u;
+    log_errors = 0u;
+    REQUIRE(check_input_frame(api, 0u, 0u, 0u, 0u, 0u));
+    REQUIRE(screen_messages == 0u && log_errors == 0u);
     api->set_controller_port_device(1u, RETRO_DEVICE_NONE); /* Other ports are ignored. */
     REQUIRE(check_input_frame(api, 1u << 1, 1u << 3, combined,
                               (UINT32_C(1) << 22) | (UINT32_C(1) << 16) |
@@ -1216,6 +1262,11 @@ static bool test_boundaries(const char *module_path,
     CHECK(refused_load_says(&api, &game, "XRGB8888"));
     CHECK(negotiated_pixel_format == RETRO_PIXEL_FORMAT_XRGB8888);
     accept_pixel_format = true;
+
+    /* An unsupported controller device refuses the load visibly. */
+    api.set_controller_port_device(0u, RETRO_DEVICE_NONE);
+    CHECK(refused_load_says(&api, &game, "unsupported controller device"));
+    api.set_controller_port_device(0u, RETRO_DEVICE_JOYPAD);
 
     uint32_t witness = UINT32_MAX;
     CHECK(run_and_compare_frame(&api, baseline, false, false, false, false,
@@ -1827,6 +1878,27 @@ static bool test_players(const char *module_path, const char *boot_path,
     CHECK(players_frame(&api, 1u << RETRO_DEVICE_ID_JOYPAD_RIGHT,
                         1u << RETRO_DEVICE_ID_JOYPAD_UP, 0u, 0u,
                         0u, both, 128u, 128u));
+
+    /* A run-time device change refuses once, visibly, and keeps the frame
+       advancing on neutral input. */
+    screen_messages = 0u;
+    log_errors = 0u;
+    screen_message[0] = '\0';
+    log_message[0] = '\0';
+    api.set_controller_port_device(0u, RETRO_DEVICE_NONE);
+    CHECK(refusal_frame(&api, 1u << RETRO_DEVICE_ID_JOYPAD_RIGHT,
+                        1u << RETRO_DEVICE_ID_JOYPAD_UP, 1u, 1u));
+    CHECK(strstr(screen_message, "unsupported controller device") != NULL);
+    CHECK(strstr(log_message, "unsupported controller device") != NULL);
+    /* A second frame repeats neither the message nor the error log. */
+    CHECK(refusal_frame(&api, 0u, 0u, 1u, 1u));
+    /* A repeated identical set does not re-arm the refusal. */
+    api.set_controller_port_device(0u, RETRO_DEVICE_NONE);
+    CHECK(refusal_frame(&api, 0u, 0u, 1u, 1u));
+    /* Restoring Joypad ends the refusal. */
+    api.set_controller_port_device(0u, RETRO_DEVICE_JOYPAD);
+    CHECK(players_frame(&api, 0u, 0u, 0u, 0u, 0u, none, 128u, 128u));
+    CHECK(screen_messages == 1u && log_errors == 1u);
 
     /* Port 1 carries player-two descriptors. */
     REQUIRE(input_descriptors != NULL);
