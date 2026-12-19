@@ -2,8 +2,8 @@ cmake_minimum_required(VERSION 3.25)
 project(ballercade_installed_libfuturo_consumer LANGUAGES C)
 
 foreach(_required IN ITEMS
-    LF_PACKAGE_CONFIG_DIR LF_INSTALL_PREFIX LF_BOOT_FIXTURE LF_CART_FIXTURE
-    LF_REPORT LF_TARGET_REPORT LF_SDK_COMMIT)
+    LF_PACKAGE_CONFIG_DIR LF_PACKAGE_VERSION LF_INSTALL_PREFIX LF_BOOT_FIXTURE
+    LF_CART_FIXTURE LF_REPORT LF_TARGET_REPORT LF_SDK_COMMIT)
   if(NOT DEFINED ${_required} OR "${${_required}}" STREQUAL "")
     message(FATAL_ERROR "${_required} is required")
   endif()
@@ -13,7 +13,7 @@ if(NOT EXISTS "${LF_BOOT_FIXTURE}" OR NOT EXISTS "${LF_CART_FIXTURE}")
   message(FATAL_ERROR "The generated provider fixtures are required")
 endif()
 
-find_package(libfuturo 0.4.0 EXACT CONFIG REQUIRED NO_DEFAULT_PATH
+find_package(libfuturo ${LF_PACKAGE_VERSION} EXACT CONFIG REQUIRED NO_DEFAULT_PATH
   PATHS "${LF_PACKAGE_CONFIG_DIR}")
 
 if(NOT TARGET libfuturo::libfuturo OR NOT TARGET nesturbator::nesturbator)

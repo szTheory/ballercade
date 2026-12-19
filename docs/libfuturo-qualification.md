@@ -88,7 +88,7 @@ The test configures the normal SDK with `CMAKE_INSTALL_LIBDIR=lib` and
 `<moved-prefix>/lib/cmake/libfuturo`. CMake runs:
 
 ```cmake
-find_package(libfuturo 0.4.0 EXACT CONFIG REQUIRED NO_DEFAULT_PATH
+find_package(libfuturo 0.4.1 EXACT CONFIG REQUIRED NO_DEFAULT_PATH
   PATHS "${LF_PACKAGE_CONFIG_DIR}")
 ```
 
@@ -126,6 +126,71 @@ configuration, runtime profile identity, API and behavior revisions,
 manifest. It contains no local source path or owner data. The build ID comes
 from the SDK built for that run; use the receipt for the checked revision
 rather than copying an ID from another build.
+
+### Package identity and manifest
+
+The installed package is `libfuturo` version `0.4.1`, not the stock `0.4.0` of
+the pinned source and not upstream's real `0.5.0` tag. The version is an
+install-time overlay: the pinned SDK writes a `0.4.0`
+`libfuturoConfigVersion.cmake`, and the Ballercade install rule runs after the
+upstream install and replaces that file with a Ballercade-generated
+`libfuturoConfigVersion.cmake` advertising `0.4.1` with `ExactVersion`
+compatibility. The SDK source, the provider patch and every build-fingerprint
+input are untouched, so `LF_BUILD_ID` and the v1 source report stay
+byte-identical.
+
+Two identity files ship beside the package metadata:
+
+| Path | Purpose |
+| --- | --- |
+| `share/libfuturo/ballercade-provider.marker` | Two sorted lines: `package_version=0.4.1` and `provider=ballercade` |
+| `share/libfuturo/provider-manifest.txt` | Sorted provenance record described below |
+
+A consumer asks for the package by name and exact version:
+
+```cmake
+find_package(libfuturo 0.4.1 EXACT CONFIG REQUIRED NO_DEFAULT_PATH
+  PATHS "${LF_PACKAGE_CONFIG_DIR}")
+```
+
+An exact `0.4.0` request against the same prefix is refused. That refusal is
+what distinguishes this package from a stock LibFuturo `0.4.0` install, and the
+qualification script proves it with its own absent build directory.
+
+The manifest is key-value text with one `key=value` per line in sorted order.
+Every value is a commit id, a digest, a relative installed path or a constant;
+no producer, build, staging or checkout path may appear. The eleven keys are:
+
+| Key | Value |
+| --- | --- |
+| `archive_sha256` | SHA-256 of the installed `lib/liblibfuturo.a`, re-hashed at install time after `ranlib` |
+| `behavior_revision_v1` | `5`, the v1 profile's behavior revision |
+| `behavior_revision_v2` | `6`, the v2 profile's behavior revision |
+| `libfuturo_commit` | `3fa087b6faada31427d9fd0e1e80ccf378391a80`, the pinned SDK commit |
+| `nesturbator_commit` | `2338608ab184f040620a30d17756f5e06a42d4e3`, the pinned Nesturbator commit |
+| `notices` | Comma-separated, sorted installed notice paths (the prefix-root `LICENSE` plus the five datadir license and notice files) |
+| `package_version` | `0.4.1` |
+| `patch_sha256` | SHA-256 of `cmake/LibfuturoBallercadeProvider.patch` |
+| `profile_ids` | `ballercade-astrocade-home-v1,ballercade-astrocade-home-v2` |
+| `provider` | `ballercade` |
+| `z80_sha256` | SHA-256 of the vendored chips `z80.h` |
+
+The manifest is written by an install-time script, so `archive_sha256` covers
+the archive that actually landed in the prefix rather than the build-tree copy.
+The qualification script cross-checks every identity key against an independent
+pin or digest and requires every comma-separated notice path to exist. It also
+runs the notices check in the other direction: every installed file whose
+basename is `LICENSE` or matches `THIRD-PARTY-NOTICES*` must be named in the
+manifest, so a newly installed notice cannot ship unlisted.
+
+Two provenance gates protect the installed bytes. `nm` reads the staged
+archive, strips archive member headers and the platform underscore, and fails
+when any defined `ballercade_*` symbol repeats or when the symbol set is empty,
+so the check cannot pass vacuously. At the current pin the archive defines 12
+unique `ballercade_*` symbols and no duplicates. A second gate scans every file
+under the moved prefix for the staged prefix, the producer build directory and
+the Ballercade checkout path, and fails when the scan finds no files. The
+package carries only commits, digests, relative paths and constants.
 
 ### Report delta at the v0.4.0 pin
 

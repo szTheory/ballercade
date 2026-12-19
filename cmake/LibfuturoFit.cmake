@@ -151,6 +151,17 @@ if(BALLERCADE_LIBFUTURO_PROVIDER)
     message(FATAL_ERROR "Ballercade provider overlay input has an unexpected z80.h digest")
   endif()
 
+  # Provenance inputs for the installed package manifest. These are exported so
+  # the install-time writer records the same pins the source route verified.
+  set(BALLERCADE_PROVIDER_PATCH_SHA256 "${_ballercade_patch_sha256}")
+  set(BALLERCADE_PROVIDER_PACKAGE_VERSION "0.4.1")
+  set(BALLERCADE_NESTURBATOR_COMMIT
+    "2338608ab184f040620a30d17756f5e06a42d4e3")
+  set(BALLERCADE_PROVIDER_PROFILE_IDS
+    "ballercade-astrocade-home-v1,ballercade-astrocade-home-v2")
+  set(BALLERCADE_PROVIDER_BEHAVIOR_V1 "5")
+  set(BALLERCADE_PROVIDER_BEHAVIOR_V2 "6")
+
   function(_ballercade_verify_provider_overlay overlay_path)
     if(NOT IS_DIRECTORY "${overlay_path}" OR IS_SYMLINK "${overlay_path}")
       message(FATAL_ERROR "Ballercade provider overlay is not a managed directory: ${overlay_path}")

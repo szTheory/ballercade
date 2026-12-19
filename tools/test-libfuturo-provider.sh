@@ -34,6 +34,7 @@ moved_prefix="$tmp_root/moved SDK with space"
 consumer_project="$tmp_root/consumer project"
 consumer_build="$tmp_root/consumer build"
 negative_build="$tmp_root/negative consumer build"
+wrong_version_build="$tmp_root/wrong-version consumer build"
 parallelism=${CMAKE_BUILD_PARALLEL_LEVEL:-2}
 libfuturo_pin=3fa087b6faada31427d9fd0e1e80ccf378391a80
 nesturbator_pin=2338608ab184f040620a30d17756f5e06a42d4e3
@@ -50,6 +51,21 @@ sha256_file() {
     else
         shasum -a 256 "$1" | awk '{print $1}'
     fi
+}
+
+manifest_value() {
+    _manifest_file=$1
+    _manifest_key=$2
+    sed -n "s/^${_manifest_key}=//p" "$_manifest_file" | sed -n '1p'
+}
+
+require_manifest_value() {
+    _manifest_file=$1
+    _manifest_key=$2
+    _expected=$3
+    _actual=$(manifest_value "$_manifest_file" "$_manifest_key")
+    [ "$_actual" = "$_expected" ] ||
+        fail "the provider manifest ${_manifest_key} is '${_actual}', expected '${_expected}'"
 }
 
 compare_archive_members() {
@@ -154,6 +170,7 @@ source_archive_link=_deps/ballercade_libfuturo_source-build/liblibfuturo.a
 grep -F -- "$source_archive_link" "$tmp_root/source-build.log" >/dev/null ||
     fail "the source consumer build did not link the identified LibFuturo archive"
 source_archive_sha=$(sha256_file "$source_archive")
+patch_sha=$(sha256_file cmake/LibfuturoBallercadeProvider.patch)
 cp "$source_report" "$tmp_root/source.report"
 
 mkdir -p "$consumer_project/tests"
@@ -173,10 +190,69 @@ grep -F 'chips Z80 header' \
     fail "the installed SDK is missing the upstream LibFuturo license"
 [ -f "$stage_prefix/share/licenses/nesturbator/LICENSE" ] ||
     fail "the installed SDK is missing the upstream Nesturbator license"
+[ -f "$stage_prefix/LICENSE" ] ||
+    fail "the installed SDK is missing the prefix-root Nesturbator license"
+[ -f "$stage_prefix/share/licenses/ballercade/LICENSE" ] ||
+    fail "the installed SDK is missing Ballercade's license"
+
+marker="$stage_prefix/share/libfuturo/ballercade-provider.marker"
+[ -f "$marker" ] || fail "the installed SDK is missing the Ballercade provider marker"
+grep -Fx 'package_version=0.4.1' "$marker" >/dev/null ||
+    fail "the provider marker does not advertise package version 0.4.1"
+grep -Fx 'provider=ballercade' "$marker" >/dev/null ||
+    fail "the provider marker does not identify Ballercade"
+marker_lines=$(grep -c '^[a-z_]*=' "$marker")
+[ "$marker_lines" -eq 2 ] ||
+    fail "the provider marker must contain exactly two key=value lines"
+
+provider_manifest="$stage_prefix/share/libfuturo/provider-manifest.txt"
+[ -f "$provider_manifest" ] || fail "the installed SDK is missing the provider manifest"
+manifest_keys=$(sed -n 's/^\([a-z0-9_]*\)=.*/\1/p' "$provider_manifest")
+[ "$(printf '%s\n' "$manifest_keys" | wc -l | tr -d ' ')" -eq 11 ] ||
+    fail "the provider manifest must contain exactly eleven key=value lines"
+[ "$(printf '%s\n' "$manifest_keys" | LC_ALL=C sort -u | wc -l | tr -d ' ')" -eq 11 ] ||
+    fail "the provider manifest has a duplicate key"
+[ "$manifest_keys" = "$(printf '%s\n' "$manifest_keys" | LC_ALL=C sort)" ] ||
+    fail "the provider manifest keys are not sorted"
+require_manifest_value "$provider_manifest" package_version 0.4.1
+require_manifest_value "$provider_manifest" provider ballercade
+require_manifest_value "$provider_manifest" libfuturo_commit "$libfuturo_pin"
+require_manifest_value "$provider_manifest" patch_sha256 "$patch_sha"
+require_manifest_value "$provider_manifest" profile_ids \
+    'ballercade-astrocade-home-v1,ballercade-astrocade-home-v2'
+require_manifest_value "$provider_manifest" behavior_revision_v1 "$report_behavior"
+require_manifest_value "$provider_manifest" behavior_revision_v2 6
+manifest_notices=$(manifest_value "$provider_manifest" notices)
+[ -n "$manifest_notices" ] || fail "the provider manifest has no notices"
+printf '%s\n' "$manifest_notices" | tr ',' '\n' > "$tmp_root/manifest-notices"
+while IFS= read -r notice; do
+    [ -n "$notice" ] || fail "the provider manifest has an empty notice path"
+    [ -f "$stage_prefix/$notice" ] ||
+        fail "the provider manifest names a missing notice: $notice"
+done < "$tmp_root/manifest-notices"
 
 staged_archive="$stage_prefix/lib/liblibfuturo.a"
 [ -f "$staged_archive" ] || fail "the normal install did not contain lib/liblibfuturo.a"
 staged_archive_sha=$(sha256_file "$staged_archive")
+require_manifest_value "$provider_manifest" archive_sha256 "$staged_archive_sha"
+
+if nm -g --defined-only "$staged_archive" > "$tmp_root/nm-defined" 2>/dev/null; then
+    nm_mode='nm -g --defined-only'
+elif nm -gU "$staged_archive" > "$tmp_root/nm-defined" 2>/dev/null; then
+    nm_mode='nm -gU'
+else
+    fail "nm could not read the staged LibFuturo archive"
+fi
+# Drop archive member header lines and blank lines, strip the leading
+# underscore some platforms add, and keep only the provider's symbols.
+sed -n 's/^[0-9a-fA-F][0-9a-fA-F]* [A-Za-z] _\{0,1\}\(ballercade_[A-Za-z0-9_]*\)$/\1/p' \
+    "$tmp_root/nm-defined" | LC_ALL=C sort > "$tmp_root/ballercade-symbols"
+symbol_count=$(wc -l < "$tmp_root/ballercade-symbols" | tr -d ' ')
+[ "$symbol_count" -ge 1 ] ||
+    fail "the staged LibFuturo archive defines no ballercade_* symbols (vacuous duplicate check)"
+symbol_duplicates=$(uniq -d "$tmp_root/ballercade-symbols")
+[ -z "$symbol_duplicates" ] ||
+    fail "the staged LibFuturo archive defines duplicate ballercade_* symbols: $symbol_duplicates"
 archive_members_identical=no
 if [ "$source_archive_sha" != "$staged_archive_sha" ]; then
     if [ "$(uname -s)" = Darwin ]; then
@@ -210,7 +286,6 @@ configuration=$(cache_value CMAKE_BUILD_TYPE)
 source_revision=$(git rev-parse HEAD)
 source_status=clean
 [ -z "$(git status --porcelain)" ] || source_status=dirty
-patch_sha=$(sha256_file cmake/LibfuturoBallercadeProvider.patch)
 adapter_sha=$(sha256_file src/host/libfuturo.c)
 cadence_header_sha=$(sha256_file src/host/ballercade_cadence.h)
 machine_sha=$(sha256_file src/machine/machine.c)
@@ -244,6 +319,7 @@ if cmake -S "$consumer_project" -B "$negative_build" \
     -DCMAKE_PREFIX_PATH= \
     -DCMAKE_FIND_ROOT_PATH= \
     "-DLF_PACKAGE_CONFIG_DIR=$missing_prefix/lib/cmake/libfuturo" \
+    "-DLF_PACKAGE_VERSION=0.4.1" \
     "-DLF_INSTALL_PREFIX=$missing_prefix" \
     "-DLF_BOOT_FIXTURE=$consumer_project/boot.bin" \
     "-DLF_CART_FIXTURE=$consumer_project/cart.bin" \
@@ -255,6 +331,35 @@ fi
 grep -F 'libfuturoConfig.cmake' "$tmp_root/absent-prefix.log" >/dev/null || {
     cat "$tmp_root/absent-prefix.log" >&2
     fail "the absent-prefix configure did not fail because libfuturoConfig.cmake was missing"
+}
+
+if cmake -S "$consumer_project" -B "$wrong_version_build" \
+    -G "$generator" \
+    -DCMAKE_C_COMPILER="$compiler" \
+    -DCMAKE_MAKE_PROGRAM="$make_program" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF \
+    -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF \
+    -DCMAKE_FIND_USE_PACKAGE_ROOT_PATH=OFF \
+    -DCMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH=OFF \
+    -DCMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH=OFF \
+    -DCMAKE_FIND_USE_CMAKE_SYSTEM_PATH=OFF \
+    -DCMAKE_FIND_USE_INSTALL_PREFIX=OFF \
+    -DCMAKE_PREFIX_PATH= \
+    -DCMAKE_FIND_ROOT_PATH= \
+    "-DLF_PACKAGE_CONFIG_DIR=$moved_prefix/lib/cmake/libfuturo" \
+    "-DLF_PACKAGE_VERSION=0.4.0" \
+    "-DLF_INSTALL_PREFIX=$moved_prefix" \
+    "-DLF_BOOT_FIXTURE=$consumer_project/boot.bin" \
+    "-DLF_CART_FIXTURE=$consumer_project/cart.bin" \
+    "-DLF_REPORT=$tmp_root/wrong-version.report" \
+    "-DLF_TARGET_REPORT=$tmp_root/wrong-version-targets.report" \
+    "-DLF_SDK_COMMIT=$libfuturo_pin" > "$tmp_root/wrong-version.log" 2>&1; then
+    fail "configure unexpectedly succeeded for an exact 0.4.0 request against the 0.4.1 package"
+fi
+grep -F '0.4.0' "$tmp_root/wrong-version.log" >/dev/null || {
+    cat "$tmp_root/wrong-version.log" >&2
+    fail "the version-confusion configure did not name the requested 0.4.0"
 }
 
 target_report="$tmp_root/moved-targets.report"
@@ -276,6 +381,7 @@ env -u CMAKE_PREFIX_PATH -u CMAKE_FRAMEWORK_PATH -u CMAKE_APPBUNDLE_PATH \
     -DCMAKE_PREFIX_PATH= \
     -DCMAKE_FIND_ROOT_PATH= \
     "-DLF_PACKAGE_CONFIG_DIR=$moved_prefix/lib/cmake/libfuturo" \
+    "-DLF_PACKAGE_VERSION=0.4.1" \
     "-DLF_INSTALL_PREFIX=$moved_prefix" \
     "-DLF_BOOT_FIXTURE=$consumer_project/boot.bin" \
     "-DLF_CART_FIXTURE=$consumer_project/cart.bin" \
@@ -310,14 +416,51 @@ cmp "$tmp_root/source.report" "$tmp_root/moved.report" >/dev/null ||
 grep -Fx 'behavior_revision=5' "$tmp_root/moved.report" >/dev/null ||
     fail "the moved report is missing behavior revision 5"
 
-find "$moved_prefix/lib/cmake" -type f -name '*.cmake' -print > "$tmp_root/package-configs"
-while IFS= read -r config_file; do
+find "$moved_prefix" -type f -print > "$tmp_root/installed-files"
+installed_file_count=$(wc -l < "$tmp_root/installed-files" | tr -d ' ')
+[ "$installed_file_count" -ge 1 ] ||
+    fail "the moved prefix contains no installed files (vacuous path scan)"
+while IFS= read -r installed_file; do
     for forbidden in "$stage_prefix" "$build_dir" "$root"; do
-        if grep -F -- "$forbidden" "$config_file" >/dev/null; then
-            fail "an installed package config refers to a removed producer path"
+        if grep -F -- "$forbidden" "$installed_file" >/dev/null 2>&1; then
+            fail "an installed file refers to a removed producer path: ${installed_file#"$moved_prefix"/}"
         fi
     done
-done < "$tmp_root/package-configs"
+done < "$tmp_root/installed-files"
+
+moved_manifest="$moved_prefix/share/libfuturo/provider-manifest.txt"
+[ -f "$moved_manifest" ] || fail "the moved SDK is missing the provider manifest"
+require_manifest_value "$moved_manifest" libfuturo_commit "$libfuturo_pin"
+require_manifest_value "$moved_manifest" nesturbator_commit "$nesturbator_revision"
+require_manifest_value "$moved_manifest" patch_sha256 "$patch_sha"
+require_manifest_value "$moved_manifest" z80_sha256 "$z80_actual_sha"
+require_manifest_value "$moved_manifest" profile_ids \
+    'ballercade-astrocade-home-v1,ballercade-astrocade-home-v2'
+require_manifest_value "$moved_manifest" behavior_revision_v1 "$report_behavior"
+require_manifest_value "$moved_manifest" behavior_revision_v2 6
+moved_notices=$(manifest_value "$moved_manifest" notices)
+[ -n "$moved_notices" ] || fail "the moved provider manifest has no notices"
+printf '%s\n' "$moved_notices" | tr ',' '\n' > "$tmp_root/moved-manifest-notices"
+while IFS= read -r notice; do
+    [ -n "$notice" ] || fail "the moved provider manifest has an empty notice path"
+    [ -f "$moved_prefix/$notice" ] ||
+        fail "the moved provider manifest names a missing notice: $notice"
+done < "$tmp_root/moved-manifest-notices"
+
+# Two-way notices gate: every installed license or notice file must be named in
+# the manifest, so a newly installed notice cannot ship unlisted.
+find "$moved_prefix" -type f \( -name LICENSE -o -name 'THIRD-PARTY-NOTICES*' \) \
+    -print > "$tmp_root/installed-notices"
+installed_notice_count=$(wc -l < "$tmp_root/installed-notices" | tr -d ' ')
+[ "$installed_notice_count" -ge 1 ] ||
+    fail "the moved prefix contains no installed notice files (vacuous notices check)"
+while IFS= read -r notice_file; do
+    notice_relative=${notice_file#"$moved_prefix"/}
+    case ",$moved_notices," in
+        *",$notice_relative,"*) ;;
+        *) fail "an installed notice is absent from the manifest notices: $notice_relative" ;;
+    esac
+done < "$tmp_root/installed-notices"
 
 trace_sha=$(sha256_file "$tmp_root/moved.report")
 installed_libfuturo_sha=$(sha256_file "$libfuturo_archive")
