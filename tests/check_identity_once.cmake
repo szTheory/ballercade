@@ -2,13 +2,17 @@
 # load-time identity call. String and character literals, block comments and
 # line comments are neutralized in one pass so header prose cannot satisfy or
 # break a count, and a "//" or "/*" inside a string cannot hide a real call.
+# The block-comment alternative ends with \*+/ (not \*/) so a comment terminated
+# by extra stars (e.g. "**/") is still stripped; otherwise an apostrophe inside
+# such a comment pairs with a later apostrophe and the character-literal
+# alternative swallows a real call between them.
 if(NOT DEFINED SOURCE)
   message(FATAL_ERROR "SOURCE was not configured")
 endif()
 
 file(READ "${SOURCE}" text)
 string(REGEX REPLACE
-  "\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'|/\\*([^*]|\\*+[^*/])*\\*/|//[^\n]*"
+  "\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'|/\\*([^*]|\\*+[^*/])*\\*+/|//[^\n]*"
   "" text "${text}")
 
 string(REGEX MATCHALL "ballercade_identity_compute\\(" identity_calls "${text}")

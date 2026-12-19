@@ -208,6 +208,13 @@ if(BUILD_TESTING)
       "-DFIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/identity_once_bypass.c"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_identity_once_negative.cmake")
   set_tests_properties(ballercade_identity_once_bypass PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_identity_once_star_comment_bypass
+    COMMAND "${CMAKE_COMMAND}"
+      "-DGUARD=${CMAKE_CURRENT_SOURCE_DIR}/tests/check_identity_once.cmake"
+      "-DFIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/identity_once_star_comment_bypass.c"
+      "-DEXPECT_COUNT=2"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_identity_once_negative.cmake")
+  set_tests_properties(ballercade_identity_once_star_comment_bypass PROPERTIES LABELS ballercade TIMEOUT 60)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   add_test(NAME ballercade_control_table
     COMMAND "${Python3_EXECUTABLE}" -I
