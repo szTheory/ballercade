@@ -341,19 +341,37 @@ if(BALLERCADE_LIBFUTURO_PROVIDER)
 
   # Install-time exact-version overlay: the pinned SDK installs a 0.4.0
   # ConfigVersion file, so this rule runs after it and replaces it with a
-  # Ballercade 0.4.1 one. The SDK source and its build fingerprint are
-  # untouched, so the v1 report stays byte-identical.
+  # Ballercade one. The SDK source and its build fingerprint are untouched, so
+  # the v1 report stays byte-identical.
   include(CMakePackageConfigHelpers)
   write_basic_package_version_file(
-    "${CMAKE_CURRENT_BINARY_DIR}/libfuturoConfigVersion-0.4.1.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/libfuturoConfigVersion-${BALLERCADE_PROVIDER_PACKAGE_VERSION}.cmake"
     VERSION "${BALLERCADE_PROVIDER_PACKAGE_VERSION}"
     COMPATIBILITY ExactVersion)
+  # GNUInstallDirs permits absolute LIBDIR/DATADIR values. Join the prefix only
+  # when the value is relative, so the removal and the manifest writer target
+  # the paths the install rules actually use.
+  cmake_path(IS_ABSOLUTE CMAKE_INSTALL_LIBDIR _lf_libdir_absolute)
+  if(_lf_libdir_absolute)
+    set(_lf_install_libdir "${CMAKE_INSTALL_LIBDIR}")
+  else()
+    set(_lf_install_libdir "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}")
+  endif()
+  cmake_path(IS_ABSOLUTE CMAKE_INSTALL_DATADIR _lf_datadir_absolute)
+  if(_lf_datadir_absolute)
+    set(_lf_install_datadir "${CMAKE_INSTALL_DATADIR}")
+  else()
+    set(_lf_install_datadir "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_DATADIR}")
+  endif()
+  set(BALLERCADE_PROVIDER_ARCHIVE_DIR "${_lf_install_libdir}")
+  set(BALLERCADE_PROVIDER_MANIFEST_DIR "${_lf_install_datadir}")
+  set(BALLERCADE_PROVIDER_NOTICE_DIR "${CMAKE_INSTALL_DATADIR}")
   # file(INSTALL) skips a destination it considers up to date, and the upstream
   # 0.4.0 file was just installed with a newer timestamp. Remove it first so the
   # overlay is copied unconditionally.
-  install(CODE "file(REMOVE \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/cmake/libfuturo/libfuturoConfigVersion.cmake\")")
+  install(CODE "file(REMOVE \"\$ENV{DESTDIR}${_lf_install_libdir}/cmake/libfuturo/libfuturoConfigVersion.cmake\")")
   install(FILES
-      "${CMAKE_CURRENT_BINARY_DIR}/libfuturoConfigVersion-0.4.1.cmake"
+      "${CMAKE_CURRENT_BINARY_DIR}/libfuturoConfigVersion-${BALLERCADE_PROVIDER_PACKAGE_VERSION}.cmake"
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/libfuturo"
     RENAME libfuturoConfigVersion.cmake)
 
