@@ -54,17 +54,29 @@ hex_allowed() {
 }
 hex_leak=0
 
+# git grep exits 1 for both "no match" and "could not read an object" (it
+# prints the error on stderr). Capture stderr so only a silent exit 1 is read
+# as a clean scan; an unreadable tracked blob must fail closed.
+hex_err=$(mktemp) || scan_failed
+trap 'rm -f "$hex_err"' 0
+
 if [ "$mode" = --index ]; then
-    hex_files=$(git grep --cached -I -l -E -e "$hex_pattern" -- src tests data) || {
+    if hex_files=$(git grep --cached -I -l -E -e "$hex_pattern" -- src tests data 2>"$hex_err"); then
+        :
+    else
         status=$?
-        [ "$status" -eq 1 ] || scan_failed
-    }
+        if [ "$status" -ne 1 ] || [ -s "$hex_err" ]; then scan_failed; fi
+    fi
     for file in $hex_files; do
         hex_allowed "$file" || hex_leak=1
     done
 else
-    hex_patch=$(git log --full-history -m -p --no-ext-diff --no-textconv --format= \
-        "$revision" -- src tests data) || scan_failed
+    if hex_patch=$(git log --full-history -m -p --no-ext-diff --no-textconv --format= \
+        "$revision" -- src tests data 2>"$hex_err"); then
+        if [ -s "$hex_err" ]; then scan_failed; fi
+    else
+        scan_failed
+    fi
     # The path parse assumes no spaces in tracked paths, matching the evidence
     # scan below; only added content lines inside a hunk are tested.
     hex_added=$(printf '%s\n' "$hex_patch" | awk '

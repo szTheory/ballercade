@@ -198,9 +198,9 @@ class PublicTreeGuard(GitCase):
         self.assertTrue(self.accepts("--index"))
         self.assertFalse(self.accepts("--history", "HEAD"))
 
-    def drop_blob(self, relative: str) -> None:
-        blob = self.git("rev-parse", f"HEAD:{relative}")
-        loose = self.repo / ".git/objects" / blob[:2] / blob[2:]
+    def drop_blob(self, relative: str, repo: Path | None = None) -> None:
+        blob = self.git("rev-parse", f"HEAD:{relative}", repo=repo)
+        loose = (repo or self.repo) / ".git/objects" / blob[:2] / blob[2:]
         loose.chmod(0o600)
         loose.unlink()
 
@@ -215,6 +215,20 @@ class PublicTreeGuard(GitCase):
         self.git("commit", "-q", "-m", "leak")
         self.drop_blob("docs/reference-evidence/generated-example-abababa.claim")
         self.assertFalse(self.accepts("--index"))
+
+    def test_unreadable_source_object_is_not_a_clean_index_scan(self) -> None:
+        # git grep exits 1 for both "no match" and "could not read an object".
+        # Deleting a src/, tests/ or data/ blob must not read as a clean scan.
+        for number, relative in enumerate(("src/host/example.c", "tests/example.c",
+                                           "data/example.tsv")):
+            with self.subTest(relative):
+                repo = self.new_repo(f"unreadable-{number}")
+                self.add_text(relative, "int main(void) { return 0; }\n", repo)
+                self.git("commit", "-q", "-m", "source", repo=repo)
+                self.drop_blob(relative, repo)
+                result = self.run_guard("--index", repo=repo)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("could not read Git objects", result.stderr)
 
     def test_unreadable_source_object_in_history_reports_the_scan_failure(self) -> None:
         # scan_failed must be defined before the hex scan uses it, so the
