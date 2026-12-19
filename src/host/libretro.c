@@ -432,8 +432,9 @@ RETRO_API void retro_cheat_set(unsigned index, bool enabled, const char *code) {
 RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     if (!core.initialized) return false;
     if (game == NULL || game->data == NULL) return refuse_load("no cartridge data");
-    if (game->size != BALLERCADE_CART_4K_BYTES && game->size != BALLERCADE_CART_BYTES)
-        return refuse_load("cartridge must be 4096 or 8192 bytes");
+    if (game->size != BALLERCADE_CART_2K_BYTES &&
+        game->size != BALLERCADE_CART_4K_BYTES && game->size != BALLERCADE_CART_BYTES)
+        return refuse_load("cartridge must be 2048, 4096 or 8192 bytes");
     if (core.environment == NULL) return false;
     if (!select_xrgb8888()) return refuse_load("the frontend does not support XRGB8888 video");
 

@@ -807,15 +807,26 @@ static bool test_cartridge_extents(const retro_api *api) {
         0x3a, 0x00, 0x30, 0x32, 0x01, 0x40, /* Show byte at 0x3000. */
         0x76                          /* HALT. */
     };
+    static const uint8_t program_2k[] = {
+        0x3e, 0x07, 0xd3, 0x03,       /* Make palette index 3 white. */
+        0x3a, 0xff, 0x27, 0x32, 0x00, 0x40, /* Show byte at 0x27ff. */
+        0x3a, 0x00, 0x28, 0x32, 0x01, 0x40, /* Show byte at 0x2800. */
+        0x76                          /* HALT. */
+    };
+    uint8_t two_k_cart[BALLERCADE_CART_2K_BYTES] = {[0x07ff] = 0xc0u};
     uint8_t short_cart[BALLERCADE_CART_4K_BYTES] = {[0x0fff] = 0xc0u};
     uint8_t full_cart[BALLERCADE_CART_BYTES] = {[0x0fff] = 0xc0u};
+    memcpy(two_k_cart, program_2k, sizeof(program_2k));
     memcpy(short_cart, program, sizeof(program));
     memcpy(full_cart, program, sizeof(program));
     struct retro_game_info full_game = {.data = full_cart, .size = sizeof(full_cart)};
     struct retro_game_info short_game = {.data = short_cart, .size = sizeof(short_cart)};
+    struct retro_game_info two_k_game = {.data = two_k_cart, .size = sizeof(two_k_cart)};
     REQUIRE(api->load_game(&full_game));
     REQUIRE(check_cartridge_frame(api, UINT32_C(0x00000000)));
     REQUIRE(api->load_game(&short_game));
+    REQUIRE(check_cartridge_frame(api, UINT32_C(0x00ffffff)));
+    REQUIRE(api->load_game(&two_k_game));
     REQUIRE(check_cartridge_frame(api, UINT32_C(0x00ffffff)));
     REQUIRE(api->load_game(&full_game));
     REQUIRE(check_cartridge_frame(api, UINT32_C(0x00000000)));
@@ -886,6 +897,12 @@ static bool test_boundaries(const char *module_path,
         .size = sizeof(cart) - 1u,
         .meta = NULL
     };
+    struct retro_game_info short_2k_cart = {
+        .path = NULL,
+        .data = cart,
+        .size = BALLERCADE_CART_2K_BYTES - 1u,
+        .meta = NULL
+    };
     struct retro_game_info long_cart = {
         .path = NULL,
         .data = oversized_cart,
@@ -905,8 +922,9 @@ static bool test_boundaries(const char *module_path,
 
     CHECK(refused_load_says(&api, NULL, "no cartridge data"));
     CHECK(refused_load_says(&api, &null_cart, "no cartridge data"));
-    CHECK(refused_load_says(&api, &short_cart, "4096 or 8192 bytes"));
-    CHECK(refused_load_says(&api, &long_cart, "4096 or 8192 bytes"));
+    CHECK(refused_load_says(&api, &short_2k_cart, "2048, 4096 or 8192 bytes"));
+    CHECK(refused_load_says(&api, &short_cart, "2048, 4096 or 8192 bytes"));
+    CHECK(refused_load_says(&api, &long_cart, "2048, 4096 or 8192 bytes"));
 
     CHECK(unlink(firmware_path) == 0);
     CHECK(refused_load_says(&api, &game, "ballercade-boot.bin not found"));
