@@ -66,7 +66,8 @@ target_compile_options(ballercade_machine_debug PRIVATE ${BALLERCADE_WARNING_FLA
 add_library(ballercade_content STATIC
   src/content/sha1.c
   src/content/identity.c
-  src/content/control_table.c)
+  src/content/control_table.c
+  src/content/presets.c)
 set_target_properties(ballercade_content PROPERTIES
   POSITION_INDEPENDENT_CODE ON
   C_VISIBILITY_PRESET hidden)
@@ -223,6 +224,12 @@ if(BUILD_TESTING)
   add_test(NAME ballercade_content_table_provenance
     COMMAND ballercade_content_tests --case table_provenance --cart "${BALLERCADE_CART_FILE}")
   set_tests_properties(ballercade_content_table_provenance PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_preset_default
+    COMMAND ballercade_content_tests --case preset_default --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_preset_default PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_preset_validate
+    COMMAND ballercade_content_tests --case preset_validate --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_preset_validate PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_public_boundary
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_public_boundary.py")
   set_tests_properties(ballercade_public_boundary PROPERTIES LABELS ballercade TIMEOUT 60)
