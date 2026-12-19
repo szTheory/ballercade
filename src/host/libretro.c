@@ -314,6 +314,9 @@ static void read_control_map(const char *system_directory) {
     }
     if (length > BALLERCADE_CONTROL_MAP_BYTES) {
         length = BALLERCADE_CONTROL_MAP_BYTES;
+        /* Drop a partial trailing line so truncation emits exactly one warning:
+           a mid-line prefix is not a malformed map line. */
+        while (length > 0u && core.map_text[length - 1u] != '\n') length--;
         log_warning("Ballercade: the control map exceeds 65536 bytes; reading the prefix");
     }
     core.map_text[length] = '\0';

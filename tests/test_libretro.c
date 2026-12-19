@@ -317,6 +317,25 @@ static bool write_truncated_map(const char *path, const char *line, size_t line_
     return ok;
 }
 
+/* 255 complete lines followed by a malformed line long enough that the 64 KiB
+   boundary falls inside it, so the prefix ends mid-line. */
+static bool write_midline_truncated_map(const char *path, const char *line) {
+    FILE *file = fopen(path, "wb");
+    if (file == NULL) return false;
+    bool ok = true;
+    for (unsigned i = 0u; i < BALLERCADE_CONTROL_MAP_LINES - 1u; i++)
+        if (fwrite(line, 1u, BALLERCADE_CONTROL_MAP_LINE_BYTES, file) !=
+            BALLERCADE_CONTROL_MAP_LINE_BYTES)
+            ok = false;
+    static const char partial[] = "not a map line";
+    if (fwrite(partial, 1u, sizeof(partial) - 1u, file) != sizeof(partial) - 1u) ok = false;
+    for (unsigned i = 0u; i < BALLERCADE_CONTROL_MAP_LINE_BYTES; i++)
+        if (fputc(' ', file) == EOF) ok = false;
+    if (fputc('\n', file) == EOF) ok = false;
+    if (fclose(file) != 0) ok = false;
+    return ok;
+}
+
 static bool frontend_environment(unsigned command, void *data) {
     if (command == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT) {
         if (data == NULL) return false;
@@ -1754,6 +1773,11 @@ static bool test_options(const char *module_path, const char *boot_path,
     line[BALLERCADE_CONTROL_MAP_LINE_BYTES] = '\0';
     CHECK(control_map_path(system_directory, map_path));
     CHECK(write_truncated_map(map_path, line, BALLERCADE_CONTROL_MAP_LINE_BYTES));
+    CHECK(load_with_option(&api, &game, "auto", BALLERCADE_PRESET_REASON_MAP, 1u));
+
+    /* A prefix that ends mid-line drops the partial line, so truncation is
+       still the only warning. */
+    CHECK(write_midline_truncated_map(map_path, line));
     CHECK(load_with_option(&api, &game, "auto", BALLERCADE_PRESET_REASON_MAP, 1u));
 
     /* More than 256 lines drops the excess and warns once. */

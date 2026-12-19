@@ -150,7 +150,7 @@ back to the shipped table.
 | --- | --- |
 | Map absent | One warning; shipped table and default |
 | Map unreadable | One warning; shipped table and default |
-| Map over 64 KiB | One warning; parse the 64 KiB prefix |
+| Map over 64 KiB | One warning; parse the prefix up to the last complete line |
 | Map over 256 entries | One warning; keep the first 256 valid entries |
 | Malformed or unknown-id line | One warning; skip the offending lines |
 
