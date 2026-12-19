@@ -124,6 +124,12 @@ const ballercade_preset *ballercade_preset_find(const char *id);
 void ballercade_preset_apply(const ballercade_preset *preset,
                              uint32_t held_buttons,
                              ballercade_input *input);
+/* Applies the held pad to one guest port. Rotary bindings apply only for port
+   0; a direct binding writes guest port 0 for port 0 and the requested guest
+   port for ports 1..3. Ports of 4 or more are a no-op. */
+void ballercade_preset_apply_for_port(const ballercade_preset *preset,
+                                      uint32_t held_buttons, unsigned port,
+                                      ballercade_input *input);
 bool ballercade_preset_validate(const ballercade_preset *preset);
 
 /* Local override map. The file is owner-authored, opt-in by presence and read

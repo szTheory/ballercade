@@ -96,6 +96,13 @@ documents only the synthetic route; it does not qualify historical content.
   and numeric pad) press keypad 0–9 independently of the bank. In RetroArch, use
   Game Focus if a frontend hotkey consumes a digit. An unavailable or
   unsupported controller device is neutral. [Libretro input guide](https://docs.libretro.com/guides/input-and-controls/)
+- Player two on port 1 plays under the same active preset. Its D-pad
+  directions and trigger reach guest ports 1, 2 and 3 and leave player one's
+  port 0 alone. Its X, Y and B aliases and its bank modifiers OR into the
+  shared keypad. The knobs stay on player one's L, R, L2 and R2, so a second
+  pad cannot move the dials. Port 1 carries the descriptors `Player 2 Move Up`,
+  `Player 2 Move Down`, `Player 2 Move Left`, `Player 2 Move Right` and
+  `Player 2 Trigger`.
 - Native mono S16 samples at 48 kHz are duplicated to left and right. The core
   uses the stereo batch callback when registered and otherwise sends each pair
   through the scalar callback.

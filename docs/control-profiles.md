@@ -64,6 +64,17 @@ latching a key. Select is never polled; a handheld frontend reserves it for
 hotkeys. Keyboard digits 0–9 on the number row and numeric pad stay direct and
 unchanged in every preset.
 
+### Player two
+
+A second RetroPad on port 1 plays under the same active preset. Its D-pad
+directions and trigger drive guest ports 1, 2 and 3, so player one's port 0 is
+never touched by player two. The keypad is shared: player two's X, Y and B
+aliases and its bank modifiers OR into the same 24-bit keypad field. The
+rotary knobs stay on player one's pad: L, R, L2 and R2 are the only knob
+controls, so a second pad cannot double-step the shared dial. Port 1 carries
+its own descriptors (`Player 2 Move Up`, `Move Down`, `Move Left`, `Move Right`
+and `Player 2 Trigger`).
+
 ## Selection precedence
 
 Selection happens once per successful load. The first matching step wins:

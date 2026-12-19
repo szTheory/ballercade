@@ -379,6 +379,89 @@ static bool preset_default_case(void) {
     return true;
 }
 
+static ballercade_input neutral_input(void) {
+    ballercade_input input = {{0u, 0u, 0u, 0u}, {128u, 128u, 128u, 128u}, 0u};
+    return input;
+}
+
+/* Player two drives guest ports 1..3 under the same preset, never player one's
+   port or the shared rotary, and an out-of-range port is a no-op. */
+static bool preset_port_case(void) {
+    const ballercade_preset *preset = ballercade_preset_default();
+    REQUIRE(preset != NULL);
+
+    /* Player one keeps port 0 and the dials. */
+    ballercade_input input = neutral_input();
+    ballercade_preset_apply_for_port(preset, pad_bit(BALLERCADE_PAD_UP), 0u, &input);
+    REQUIRE(input.ports[0] == 0x01u);
+    for (unsigned port = 1u; port < 4u; port++) REQUIRE(input.ports[port] == 0u);
+    input = neutral_input();
+    ballercade_preset_apply_for_port(preset, pad_bit(BALLERCADE_PAD_L), 0u, &input);
+    REQUIRE(input.rotary[0] == 126u);
+
+    /* Each player-two direction and the trigger reach only the requested
+       guest port and leave player one's port alone. */
+    static const struct {
+        ballercade_pad pad;
+        uint8_t guest_bits;
+    } direct[] = {
+        {BALLERCADE_PAD_UP, 0x01u},
+        {BALLERCADE_PAD_DOWN, 0x02u},
+        {BALLERCADE_PAD_LEFT, 0x04u},
+        {BALLERCADE_PAD_RIGHT, 0x08u},
+        {BALLERCADE_PAD_A, 0x10u}
+    };
+    for (unsigned port = 1u; port <= 3u; port++) {
+        for (size_t i = 0; i < sizeof(direct) / sizeof(direct[0]); i++) {
+            input = neutral_input();
+            ballercade_preset_apply_for_port(preset, pad_bit(direct[i].pad), port,
+                                             &input);
+            REQUIRE(input.ports[0] == 0u);
+            REQUIRE(input.ports[port] == direct[i].guest_bits);
+            for (unsigned other = 1u; other < 4u; other++)
+                if (other != port) REQUIRE(input.ports[other] == 0u);
+        }
+    }
+
+    /* A player-two pad cannot move the shared dials. */
+    for (unsigned port = 1u; port <= 3u; port++) {
+        input = neutral_input();
+        ballercade_preset_apply_for_port(preset, pad_bit(BALLERCADE_PAD_L), port,
+                                         &input);
+        REQUIRE(input.rotary[0] == 128u && input.rotary[1] == 128u);
+        input = neutral_input();
+        ballercade_preset_apply_for_port(preset, pad_bit(BALLERCADE_PAD_R2), port,
+                                         &input);
+        REQUIRE(input.rotary[0] == 128u && input.rotary[1] == 128u);
+    }
+
+    /* The shared keypad and bank aliases work from any pad and never write a
+       guest port while a bank is held. */
+    input = neutral_input();
+    ballercade_preset_apply_for_port(preset, pad_bit(BALLERCADE_PAD_X), 2u, &input);
+    REQUIRE(input.keypad == (UINT32_C(1) << 22));
+    REQUIRE(input.ports[0] == 0u && input.ports[2] == 0u);
+    input = neutral_input();
+    ballercade_preset_apply_for_port(preset,
+                                     pad_bit(BALLERCADE_PAD_START) |
+                                         pad_bit(BALLERCADE_PAD_UP),
+                                     1u, &input);
+    REQUIRE(input.keypad == (UINT32_C(1) << 16));
+    REQUIRE(input.ports[0] == 0u && input.ports[1] == 0u);
+
+    /* A port of 4 or more, and a null preset or input, change nothing. */
+    input = neutral_input();
+    ballercade_preset_apply_for_port(preset, pad_bit(BALLERCADE_PAD_UP), 4u, &input);
+    REQUIRE(memcmp(&input, &(ballercade_input){{0u, 0u, 0u, 0u},
+                                               {128u, 128u, 128u, 128u}, 0u},
+                   sizeof(input)) == 0);
+    input = neutral_input();
+    ballercade_preset_apply_for_port(NULL, pad_bit(BALLERCADE_PAD_UP), 1u, &input);
+    REQUIRE(input.ports[1] == 0u);
+    ballercade_preset_apply_for_port(preset, pad_bit(BALLERCADE_PAD_UP), 1u, NULL);
+    return true;
+}
+
 static const ballercade_binding full_coverage[] = {
     {BALLERCADE_PAD_UP, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_UP, 0u, 0, NULL},
     {BALLERCADE_PAD_DOWN, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_DOWN, 0u, 0, NULL},
@@ -752,6 +835,7 @@ int main(int argc, char **argv) {
     else if (strcmp(case_name, "table_provenance") == 0) ok = table_provenance();
     else if (strcmp(case_name, "preset_default") == 0) ok = preset_default_case();
     else if (strcmp(case_name, "preset_validate") == 0) ok = preset_validate_case();
+    else if (strcmp(case_name, "preset_port") == 0) ok = preset_port_case();
     else if (strcmp(case_name, "control_map_parse") == 0) ok = control_map_parse_case();
     else if (strcmp(case_name, "control_map_reject") == 0) ok = control_map_reject_case();
     else if (strcmp(case_name, "control_resolve") == 0) ok = control_resolve_case(cart_path);

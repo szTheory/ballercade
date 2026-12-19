@@ -116,19 +116,23 @@ static bool face_entry_valid(const ballercade_bank_entry *entry) {
     return entry->keypad_bit < PRESET_KEYPAD_BITS && entry->direction_mask != 0u;
 }
 
-void ballercade_preset_apply(const ballercade_preset *preset,
-                             uint32_t held_buttons,
-                             ballercade_input *input) {
+void ballercade_preset_apply_for_port(const ballercade_preset *preset,
+                                      uint32_t held_buttons, unsigned port,
+                                      ballercade_input *input) {
     if (preset == NULL || input == NULL) return;
+    if (port >= PRESET_INPUT_PORTS) return;
 
-    /* Rotary first: it applies in both banked and unbanked frames. */
-    for (size_t i = 0; i < preset->binding_count; i++) {
-        const ballercade_binding *binding = &preset->bindings[i];
-        if (binding->kind != BALLERCADE_BINDING_ROTARY) continue;
-        if (!pad_held(held_buttons, binding->pad)) continue;
-        if (binding->index >= PRESET_INPUT_PORTS) continue;
-        int value = (int)input->rotary[binding->index] + (int)binding->rotary_delta;
-        input->rotary[binding->index] = clamp_rotary(value);
+    /* Rotary first: it applies in both banked and unbanked frames. Only player
+       one owns the shared dials, so a second pad cannot double-step them. */
+    if (port == 0u) {
+        for (size_t i = 0; i < preset->binding_count; i++) {
+            const ballercade_binding *binding = &preset->bindings[i];
+            if (binding->kind != BALLERCADE_BINDING_ROTARY) continue;
+            if (!pad_held(held_buttons, binding->pad)) continue;
+            if (binding->index >= PRESET_INPUT_PORTS) continue;
+            int value = (int)input->rotary[binding->index] + (int)binding->rotary_delta;
+            input->rotary[binding->index] = clamp_rotary(value);
+        }
     }
 
     bool numbers = (held_buttons & preset->numbers_modifiers) != 0u;
@@ -163,13 +167,22 @@ void ballercade_preset_apply(const ballercade_preset *preset,
         if (!pad_held(held_buttons, binding->pad)) continue;
         if (binding->kind == BALLERCADE_BINDING_DIRECT) {
             if (binding->index >= PRESET_INPUT_PORTS) continue;
-            input->ports[binding->index] =
-                (uint8_t)(input->ports[binding->index] | binding->guest_bits);
+            /* Player one keeps the binding's own port; player two's pad drives
+               the requested guest port. */
+            unsigned destination = port == 0u ? (unsigned)binding->index : port;
+            input->ports[destination] =
+                (uint8_t)(input->ports[destination] | binding->guest_bits);
         } else if (binding->kind == BALLERCADE_BINDING_KEYPAD_ALIAS) {
             if (binding->keypad_bit >= PRESET_KEYPAD_BITS) continue;
             input->keypad |= UINT32_C(1) << binding->keypad_bit;
         }
     }
+}
+
+void ballercade_preset_apply(const ballercade_preset *preset,
+                             uint32_t held_buttons,
+                             ballercade_input *input) {
+    ballercade_preset_apply_for_port(preset, held_buttons, 0u, input);
 }
 
 bool ballercade_preset_validate(const ballercade_preset *preset) {

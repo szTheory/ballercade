@@ -188,6 +188,9 @@ if(BALLERCADE_LIBRETRO)
     add_test(NAME ballercade_libretro_options COMMAND ballercade_libretro_tests
       "$<TARGET_FILE:ballercade_libretro>" "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}" --options)
     set_tests_properties(ballercade_libretro_options PROPERTIES LABELS ballercade TIMEOUT 60)
+    add_test(NAME ballercade_libretro_players COMMAND ballercade_libretro_tests
+      "$<TARGET_FILE:ballercade_libretro>" "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}" --players)
+    set_tests_properties(ballercade_libretro_players PROPERTIES LABELS ballercade TIMEOUT 60)
     add_custom_target(ballercade_libretro_gate
       DEPENDS ballercade_libretro ballercade_libretro_tests ballercade_fixture_files ballercade_graphics_cart_file)
   endif()
@@ -251,6 +254,9 @@ if(BUILD_TESTING)
   add_test(NAME ballercade_content_preset_validate
     COMMAND ballercade_content_tests --case preset_validate --cart "${BALLERCADE_CART_FILE}")
   set_tests_properties(ballercade_content_preset_validate PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_preset_port
+    COMMAND ballercade_content_tests --case preset_port --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_preset_port PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_content_control_map
     COMMAND ballercade_content_tests --case control_map_parse --cart "${BALLERCADE_CART_FILE}")
   set_tests_properties(ballercade_content_control_map PROPERTIES LABELS ballercade TIMEOUT 60)

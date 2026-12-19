@@ -168,6 +168,11 @@ static struct retro_input_descriptor input_descriptors[] = {
     {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_START, "Numbers Keypad (Start)"},
     {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_L3, "Numbers Keypad (L3 Fallback)"},
     {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_R3, "Functions Keypad (R3)"},
+    {1u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_UP, "Player 2 Move Up"},
+    {1u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_DOWN, "Player 2 Move Down"},
+    {1u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_LEFT, "Player 2 Move Left"},
+    {1u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_RIGHT, "Player 2 Move Right"},
+    {1u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_A, "Player 2 Trigger"},
     {0u, 0u, 0u, 0u, NULL}
 };
 
@@ -432,10 +437,14 @@ RETRO_API void retro_run(void) {
     ballercade_input input = {{0u, 0u, 0u, 0u}, {128u, 128u, 128u, 128u}, 0u};
     if (core.controller_device == RETRO_DEVICE_JOYPAD && core.input_state != NULL) {
         /* Seed the dials from where the player left them, let the preset apply
-           the held pad, then keep the new dial positions. */
+           each pad, then keep the new dial positions once. Player two drives
+           guest ports 1..3 under the same preset and never touches the dials. */
         input.rotary[0] = core.knobs[0];
         input.rotary[1] = core.knobs[1];
-        ballercade_preset_apply(core.preset, poll_pad(0u), &input);
+        ballercade_preset_apply_for_port(core.preset, poll_pad(0u), 0u, &input);
+        uint32_t held2 = poll_pad(1u);
+        for (unsigned port = 1u; port < 4u; port++)
+            ballercade_preset_apply_for_port(core.preset, held2, port, &input);
         core.knobs[0] = input.rotary[0];
         core.knobs[1] = input.rotary[1];
     }
