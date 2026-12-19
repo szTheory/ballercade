@@ -235,7 +235,8 @@ if(BUILD_TESTING)
       --pin "${CMAKE_CURRENT_SOURCE_DIR}/data/mame/PIN.txt"
       --assignments "${CMAKE_CURRENT_SOURCE_DIR}/data/controls/assignments.tsv"
       --generated "${CMAKE_CURRENT_SOURCE_DIR}/data/controls/generated_fixtures.tsv"
-      --check "${CMAKE_CURRENT_SOURCE_DIR}/src/content/control_table.inc")
+      --check "${CMAKE_CURRENT_SOURCE_DIR}/src/content/control_table.inc"
+      --check-doc "${CMAKE_CURRENT_SOURCE_DIR}/docs/control-profiles.md")
   set_tests_properties(ballercade_control_table PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_control_table_generator
     COMMAND "${Python3_EXECUTABLE}" -I

@@ -7,6 +7,7 @@ Run: python3 -I tests/test_control_table_generator.py
 """
 
 import hashlib
+import importlib.util
 import subprocess
 import sys
 import tempfile
@@ -55,8 +56,8 @@ class GeneratorCase(unittest.TestCase):
         path.write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
         return path
 
-    def run_generator(self, *, license: str = "CC0-1.0", xml: bytes | None = None,
-                      source: str = "https://example.invalid/source") -> tuple[subprocess.CompletedProcess, Path]:
+    def inputs(self, *, license: str = "CC0-1.0", xml: bytes | None = None,
+               source: str = "https://example.invalid/source") -> tuple[Path, Path, Path, Path]:
         mame = mame_xml() if xml is None else xml
         pin = self.write(
             "PIN.txt",
@@ -69,15 +70,88 @@ class GeneratorCase(unittest.TestCase):
         mame_path = self.write("astrocde.xml", mame)
         assignments = self.write("assignments.tsv", "")
         generated = self.write("generated_fixtures.tsv", "")
-        output = self.directory / "out.inc"
-        result = subprocess.run(
+        return mame_path, pin, assignments, generated
+
+    def run_with(self, actions: list[str], *, license: str = "CC0-1.0",
+                 xml: bytes | None = None,
+                 source: str = "https://example.invalid/source") -> subprocess.CompletedProcess:
+        mame_path, pin, assignments, generated = self.inputs(
+            license=license, xml=xml, source=source)
+        return subprocess.run(
             [sys.executable, "-I", str(GENERATOR),
              "--mame", str(mame_path), "--pin", str(pin),
              "--assignments", str(assignments), "--generated", str(generated),
-             "--output", str(output)],
+             *actions],
             capture_output=True, text=True,
         )
+
+    def run_generator(self, *, license: str = "CC0-1.0", xml: bytes | None = None,
+                      source: str = "https://example.invalid/source") -> tuple[subprocess.CompletedProcess, Path]:
+        output = self.directory / "out.inc"
+        result = self.run_with(["--output", str(output)], license=license, xml=xml,
+                               source=source)
         return result, output
+
+    def doc(self, body: str | None = None) -> Path:
+        begin = "<!-- BEGIN GENERATED CONTROL TABLE: tools/generate-control-table.py -->"
+        end = "<!-- END GENERATED CONTROL TABLE -->"
+        inner = begin + "\n" + end if body is None else body
+        return self.write("control-profiles.md",
+                          "# Control profiles\n\nIntro.\n\n" + inner + "\n\nTail.\n")
+
+    def test_doc_action_requires_one_action(self) -> None:
+        result = self.run_with([])
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("required", result.stderr)
+
+    def test_empty_doc_block_says_no_title_is_qualified(self) -> None:
+        path = self.doc()
+        result = self.run_with(["--doc", str(path)])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("No title is qualified in this release.", text)
+        self.assertIn("unverified", text)
+        self.assertIn("safe `default` preset", text)
+        self.assertIn("| Title | Preset | Verification source |", text)
+        self.assertEqual(text.count("<!-- BEGIN GENERATED CONTROL TABLE"), 1)
+        self.assertEqual(text.count("<!-- END GENERATED CONTROL TABLE"), 1)
+        # The generated block is idempotent and checks clean.
+        self.assertEqual(self.run_with(["--check-doc", str(path)]).returncode, 0)
+
+    def test_qualified_row_renders_through_render_doc(self) -> None:
+        spec = importlib.util.spec_from_file_location("generate_control_table", GENERATOR)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        rows = [{
+            "name": "qualified-game",
+            "description": "Qualified | Game",
+            "size": 2048,
+            "sha1": SHA1,
+            "cloneof": None,
+            "preset": "title-preset",
+            "provenance": "mame:bbbbbbbb:qualified-game;assign:title-preset",
+        }]
+        text = module.render_doc(rows)
+        self.assertIn("Qualified titles only.", text)
+        self.assertNotIn("No title is qualified", text)
+        self.assertIn(
+            "| Qualified \\| Game | title-preset "
+            "| mame:bbbbbbbb:qualified-game;assign:title-preset |", text)
+
+    def test_stale_doc_block_is_refused(self) -> None:
+        begin = "<!-- BEGIN GENERATED CONTROL TABLE: tools/generate-control-table.py -->"
+        end = "<!-- END GENERATED CONTROL TABLE -->"
+        stale = begin + "\n\nA hand edit that no longer matches the inputs.\n\n" + end
+        path = self.doc(body=stale)
+        result = self.run_with(["--check-doc", str(path)])
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("stale", result.stderr)
+
+    def test_missing_doc_sentinels_are_refused(self) -> None:
+        path = self.write("control-profiles.md", "# Control profiles\n\nNo sentinels.\n")
+        result = self.run_with(["--check-doc", str(path)])
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("sentinels", result.stderr)
 
     def test_valid_pin_renders_the_row(self) -> None:
         result, output = self.run_generator()
