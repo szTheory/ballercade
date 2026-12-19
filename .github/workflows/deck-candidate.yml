@@ -61,6 +61,7 @@ jobs:
           cp docs/stock-home.md "$STAGE_DIR/docs/stock-home.md"
           cp docs/libretro-harness.md "$STAGE_DIR/docs/libretro-harness.md"
           cp docs/steam-deck-candidate.md "$STAGE_DIR/docs/steam-deck-candidate.md"
+          cp docs/control-profiles.md "$STAGE_DIR/docs/control-profiles.md"
 
           core="$STAGE_DIR/core/ballercade_libretro.so"
           file_identity="$(file --brief -- "$core")"
@@ -111,6 +112,7 @@ jobs:
               "docs/stock-home.md",
               "docs/libretro-harness.md",
               "docs/steam-deck-candidate.md",
+              "docs/control-profiles.md",
               "candidate-manifest.json",
               "SHA256SUMS",
           ))
@@ -141,7 +143,7 @@ jobs:
           if not image_version:
               raise SystemExit("GitHub runner image version is unavailable.")
           manifest = {
-              "schema_version": 4,
+              "schema_version": 5,
               "repository": os.environ["REPOSITORY"],
               "source_sha": os.environ["PR_HEAD_SHA"],
               "run": {

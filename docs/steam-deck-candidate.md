@@ -8,6 +8,18 @@ fixtures, the project's Apache 2.0 license, the third-party notices for its
 pinned build inputs and `core/ballercade_libretro.info`, a RetroArch core info
 descriptor that declares `save_state = "false"`.
 
+## Control preset
+
+The core registers one RetroArch core option, `ballercade_control_preset`, with
+the values `auto` and `default` and the default `auto`. `auto` uses the
+cartridge identity; `default` forces the alpha.4-safe layout. No per-title
+preset ships yet, so every cartridge resolves to `default`. An owner can place
+an optional `ballercade-controls.txt` override map in the frontend system
+directory; it is opt-in and non-fatal on any error. See
+[control profiles](control-profiles.md) for the full preset table, precedence,
+map grammar and bounds. The core never writes `.opt`, remap or configuration
+files.
+
 ## Get and verify one candidate
 
 Download the ZIP from the successful Deck candidate run for the source SHA you
@@ -45,10 +57,11 @@ python3 tools/verify-deck-candidate.py candidate.zip \
   --core-sha 'PASTE_THE_JOB_SUMMARY_CORE_SHA256'
 ~~~
 
-Manifest v4 adds the RetroArch core info descriptor to the package inventory.
+Manifest v5 adds the control profiles document to the package inventory.
 The version history is: v1 is the original inventory, v2 adds the graphics
-cartridge and its harness result, v3 adds the project licence, and v4 adds the
-core info descriptor. The verifier accepts v1 through v4.
+cartridge and its harness result, v3 adds the project licence, v4 adds the
+core info descriptor, and v5 adds the control profiles document. The verifier
+accepts v1 through v5.
 
 ## Run a bounded RetroArch replay
 
@@ -189,9 +202,9 @@ measurement.
 
 For a separate owner-content attempt, select only a pair you are authorized to
 use. The frontend adapter accepts exactly 8,192 bytes of firmware and a
-raw cartridge of exactly 4,096 or 8,192 bytes. Install the firmware locally
-as `ballercade-boot.bin` and use a `.bin` cartridge. Check the source files
-before copying:
+raw cartridge of exactly 2,048, 4,096 or 8,192 bytes. Install the firmware
+locally as `ballercade-boot.bin` and use a `.bin` cartridge. Check the source
+files before copying:
 
 ~~~sh
 wc -c -- /path/to/authorized/firmware.bin /path/to/authorized/cart.bin
@@ -221,6 +234,12 @@ descriptors are `Numbers Keypad (Start)`, `Numbers Keypad (L3 Fallback)` and
 or numeric pad. Enable RetroArch Game Focus if a frontend hotkey consumes a
 digit. The same mapping applies when ES-DE launches this core.
 [RetroArch input and controls](https://docs.libretro.com/guides/input-and-controls/)
+
+The active preset is shown once at load in the core log and in a brief
+`Ballercade: control preset` message. Change it in RetroArch's core options;
+`auto` is the default and always selectable, and `default` is the safe
+fallback. If the frontend offers an unsupported controller device, the core
+shows a visible refusal instead of silently accepting neutral input.
 
 This early guest profile has low-resolution video, the player-one D-pad
 and RetroPad A for the trigger, and deterministic mono S16 audio projected
@@ -281,5 +300,6 @@ frontend files.
 
 References: [RetroArch CLI](https://docs.libretro.com/guides/cli-intro/),
 [ES-DE advanced configuration](https://docs.es-de.org/install/),
-[Libretro synthetic harness](libretro-harness.md), and
+[Libretro synthetic harness](libretro-harness.md),
+[control profiles](control-profiles.md), and
 [stock home profile](stock-home.md).
