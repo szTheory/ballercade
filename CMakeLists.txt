@@ -63,6 +63,16 @@ target_include_directories(ballercade_machine_debug PUBLIC include src/machine)
 target_include_directories(ballercade_machine_debug SYSTEM PRIVATE "${BALLERCADE_Z80_DIR}")
 target_compile_options(ballercade_machine_debug PRIVATE ${BALLERCADE_WARNING_FLAGS})
 
+add_library(ballercade_content STATIC
+  src/content/sha1.c
+  src/content/identity.c
+  src/content/control_table.c)
+set_target_properties(ballercade_content PROPERTIES
+  POSITION_INDEPENDENT_CODE ON
+  C_VISIBILITY_PRESET hidden)
+target_include_directories(ballercade_content PUBLIC include src/content)
+target_compile_options(ballercade_content PRIVATE ${BALLERCADE_WARNING_FLAGS})
+
 add_executable(ballercade_fixture_generator tests/generate_fixture.c)
 target_compile_options(ballercade_fixture_generator PRIVATE ${BALLERCADE_WARNING_FLAGS})
 set(BALLERCADE_BOOT_FILE "${CMAKE_CURRENT_BINARY_DIR}/ballercade-boot.bin")
@@ -101,6 +111,12 @@ foreach(test_name IN ITEMS magic magic_expand magic_transform intercept ports bu
       --boot "${BALLERCADE_BOOT_FILE}" --cart "${BALLERCADE_CART_FILE}")
   set_tests_properties("ballercade_${test_name}" PROPERTIES LABELS ballercade TIMEOUT 60)
 endforeach()
+
+add_executable(ballercade_content_tests tests/test_content.c)
+add_dependencies(ballercade_content_tests ballercade_fixture_files)
+target_link_libraries(ballercade_content_tests PRIVATE ballercade_content
+                          $<$<NOT:$<BOOL:${MSVC}>>:m>)
+target_compile_options(ballercade_content_tests PRIVATE ${BALLERCADE_WARNING_FLAGS})
 
 add_executable(ballercade-run tools/ballercade-run.c)
 target_link_libraries(ballercade-run PRIVATE ballercade_machine_debug)
@@ -181,6 +197,27 @@ if(BUILD_TESTING)
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_runner.cmake")
   set_tests_properties(ballercade_runner PROPERTIES LABELS ballercade TIMEOUT 60)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  add_test(NAME ballercade_control_table
+    COMMAND "${Python3_EXECUTABLE}" -I
+      "${CMAKE_CURRENT_SOURCE_DIR}/tools/generate-control-table.py"
+      --mame "${CMAKE_CURRENT_SOURCE_DIR}/data/mame/astrocde.xml"
+      --pin "${CMAKE_CURRENT_SOURCE_DIR}/data/mame/PIN.txt"
+      --assignments "${CMAKE_CURRENT_SOURCE_DIR}/data/controls/assignments.tsv"
+      --generated "${CMAKE_CURRENT_SOURCE_DIR}/data/controls/generated_fixtures.tsv"
+      --check "${CMAKE_CURRENT_SOURCE_DIR}/src/content/control_table.inc")
+  set_tests_properties(ballercade_control_table PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_identity_fixtures
+    COMMAND ballercade_content_tests --case identity_fixtures --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_identity_fixtures PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_sha1
+    COMMAND ballercade_content_tests --case sha1 --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_sha1 PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_identity
+    COMMAND ballercade_content_tests --case identity --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_identity PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_table_provenance
+    COMMAND ballercade_content_tests --case table_provenance --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_table_provenance PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_public_boundary
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_public_boundary.py")
   set_tests_properties(ballercade_public_boundary PROPERTIES LABELS ballercade TIMEOUT 60)
@@ -227,7 +264,7 @@ if(BUILD_TESTING)
   else()
     message(WARNING "CMAKE_NM not found; the debug accessor symbol check is not registered")
   endif()
-  add_custom_target(ballercade_native_gate DEPENDS ballercade-run ballercade_machine_tests ballercade_fixture_files
+  add_custom_target(ballercade_native_gate DEPENDS ballercade-run ballercade_machine_tests ballercade_content_tests ballercade_fixture_files
     ballercade_graphics_cart_file ballercade_polled_cart_file ${BALLERCADE_DEBUG_SYMBOL_DEPENDS})
 endif()
 
@@ -260,9 +297,11 @@ if(BALLERCADE_SANITIZERS)
   set(_ballercade_sanitizer_targets
     ballercade_machine
     ballercade_machine_debug
+    ballercade_content
     ballercade_fixture_generator
     ballercade_graphics_cart_generator
     ballercade_machine_tests
+    ballercade_content_tests
     ballercade-run
     ballercade_libretro
     ballercade_libretro_tests
@@ -282,6 +321,7 @@ if(BALLERCADE_SANITIZERS)
     ballercade_fixture_generator
     ballercade_graphics_cart_generator
     ballercade_machine_tests
+    ballercade_content_tests
     ballercade-run
     ballercade_libretro
     ballercade_libretro_tests

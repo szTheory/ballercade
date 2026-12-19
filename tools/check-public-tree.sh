@@ -32,6 +32,50 @@ if [ -n "$blocked" ]; then
     exit 1
 fi
 
+# Identity literals: a 40-hex SHA-1 or 64-hex SHA-256 in a shipped source, test
+# or data file must be provenance-checked. The pinned CC0 list, its pin, the
+# generated fixture identities, the generated table and the FIPS vectors are
+# the only allow-listed files.
+hex_pattern='(^|[^0-9a-fA-F])[0-9a-fA-F]{40}([0-9a-fA-F]{24})?([^0-9a-fA-F]|$)'
+hex_allowed() {
+    case "$1" in
+        data/mame/astrocde.xml|data/mame/PIN.txt|data/controls/generated_fixtures.tsv|src/content/control_table.inc|tests/sha1_vectors.inc)
+            return 0 ;;
+        *) return 1 ;;
+    esac
+}
+hex_leak=0
+
+if [ "$mode" = --index ]; then
+    hex_files=$(git grep --cached -I -l -E -e "$hex_pattern" -- src tests data) || {
+        status=$?
+        [ "$status" -eq 1 ] || scan_failed
+    }
+    for file in $hex_files; do
+        hex_allowed "$file" || hex_leak=1
+    done
+else
+    hex_patch=$(git log --full-history -m -p --no-ext-diff --no-textconv --format= \
+        "$revision" -- src tests data) || scan_failed
+    # The path parse assumes no spaces in tracked paths, matching the evidence
+    # scan below; only added content lines inside a hunk are tested.
+    hex_added=$(printf '%s\n' "$hex_patch" | awk '
+        /^diff --git / { file=$4; sub(/^b\//,"",file);
+            skip=(file=="data/mame/astrocde.xml"||file=="data/mame/PIN.txt"||
+                  file=="data/controls/generated_fixtures.tsv"||
+                  file=="src/content/control_table.inc"||
+                  file=="tests/sha1_vectors.inc"); h=0; next }
+        /^@@/ { h=1; next }
+        h && /^\+/ && !skip { print }
+    ')
+    if printf '%s\n' "$hex_added" | grep -Eq -- "$hex_pattern"; then hex_leak=1; fi
+fi
+
+if [ "$hex_leak" -ne 0 ]; then
+    printf '%s\n' 'Public Git contains an unprovenanced 40/64-hex identity literal.' >&2
+    exit 1
+fi
+
 # Evidence records: only README.md and *.claim, and no filesystem path or
 # retail-style name in a record or in a file name.
 evidence=docs/reference-evidence

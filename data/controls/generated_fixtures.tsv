@@ -1,0 +1,6 @@
+# Ballercade generated fixture identities v1 (rights-cleared; Ballercade-generated)
+# name<TAB>size<TAB>sha1<TAB>preset<TAB>provenance
+generated-cart-v1	8192	0dddd11c52c20a7e35962884368c622762d50498	default	generated:tests/generate_fixture.c:v1
+generated-cart-2k	2048	f10ccfde60c17db26e7d85d35665c7661dbbeb2c	default	generated:tests/test_content.c:pattern:v1
+generated-cart-4k	4096	e9dded8c84614e894501965af60c2525794a8c7d	default	generated:tests/test_content.c:pattern:v1
+generated-cart-4k-prefix-8k	8192	7da8f2ec27cbe77e683cbbdd34e05d43973377f9	default	generated:tests/test_content.c:pattern-zero-tail:v1
