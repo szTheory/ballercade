@@ -228,6 +228,26 @@ static void log_identity(const ballercade_cart_identity *identity,
                 (unsigned)identity->size, hex, preset_id, why);
 }
 
+/* Joins a system directory and a filename into one bounded path. Returns false
+   when the result would not fit; the caller owns the failure message. */
+static bool join_system_path(char path[SYSTEM_PATH_CAPACITY],
+                             const char *directory, const char *filename) {
+    size_t directory_length = strlen(directory);
+    size_t separator =
+        directory_length == 0u || directory[directory_length - 1u] != '/' ? 1u : 0u;
+    size_t filename_length = strlen(filename);
+    if (directory_length > SYSTEM_PATH_CAPACITY ||
+        separator > SYSTEM_PATH_CAPACITY - directory_length ||
+        filename_length >= SYSTEM_PATH_CAPACITY - directory_length - separator)
+        return false;
+
+    memcpy(path, directory, directory_length);
+    size_t offset = directory_length;
+    if (separator != 0u) path[offset++] = '/';
+    memcpy(path + offset, filename, filename_length + 1u);
+    return true;
+}
+
 /* Returns why the firmware could not be read, or NULL when it was. */
 static const char *read_firmware(const char *system_directory,
                                  uint8_t firmware[BALLERCADE_FIRMWARE_BYTES]) {
@@ -235,17 +255,7 @@ static const char *read_firmware(const char *system_directory,
     static const char filename[] = "ballercade-boot.bin";
     char path[SYSTEM_PATH_CAPACITY];
 
-    size_t directory_length = strlen(system_directory);
-    size_t separator = system_directory[directory_length - 1u] == '/' ? 0u : 1u;
-    size_t filename_length = sizeof(filename) - 1u;
-    if (directory_length > sizeof(path) ||
-        separator > sizeof(path) - directory_length ||
-        filename_length >= sizeof(path) - directory_length - separator) return missing;
-
-    memcpy(path, system_directory, directory_length);
-    size_t offset = directory_length;
-    if (separator != 0u) path[offset++] = '/';
-    memcpy(path + offset, filename, filename_length + 1u);
+    if (!join_system_path(path, system_directory, filename)) return missing;
 
     FILE *file = fopen(path, "rb");
     if (file == NULL) return missing;
@@ -278,19 +288,10 @@ static void read_control_map(const char *system_directory) {
     core.map_entry_count = 0u;
     core.map_text[0] = '\0';
 
-    size_t directory_length = strlen(system_directory);
-    size_t separator = system_directory[directory_length - 1u] == '/' ? 0u : 1u;
-    size_t filename_length = sizeof(filename) - 1u;
-    if (directory_length > sizeof(path) ||
-        separator > sizeof(path) - directory_length ||
-        filename_length >= sizeof(path) - directory_length - separator) {
+    if (!join_system_path(path, system_directory, filename)) {
         log_warning("Ballercade: the control map path is too long; using the shipped table");
         return;
     }
-    memcpy(path, system_directory, directory_length);
-    size_t offset = directory_length;
-    if (separator != 0u) path[offset++] = '/';
-    memcpy(path + offset, filename, filename_length + 1u);
 
     errno = 0;
     FILE *file = fopen(path, "rb");
