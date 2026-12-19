@@ -27,6 +27,9 @@ file(REAL_PATH "${LF_INSTALL_PREFIX}" _lf_prefix_real)
 
 function(_check_not_forbidden value)
   foreach(_forbidden IN LISTS LF_FORBIDDEN_PATHS)
+    if(_forbidden STREQUAL "")
+      continue()
+    endif()
     string(FIND "${value}" "${_forbidden}" _forbidden_position)
     if(NOT _forbidden_position EQUAL -1)
       message(FATAL_ERROR
@@ -152,6 +155,7 @@ add_test(NAME ballercade_libfuturo_installed_package
   COMMAND ${CMAKE_COMMAND}
     "-DLF_INSTALL_PREFIX=${LF_INSTALL_PREFIX}"
     "-DLF_PACKAGE_CONFIG_DIR=${LF_PACKAGE_CONFIG_DIR}"
+    "-DLF_PACKAGE_VERSION=${LF_PACKAGE_VERSION}"
     "-DLF_MANIFEST=${LF_MANIFEST}"
     "-DLF_MARKER=${LF_MARKER}"
     "-DLF_LIBFUTURO_ARCHIVE=${_libfuturo_archive}"
