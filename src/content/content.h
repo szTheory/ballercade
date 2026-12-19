@@ -90,7 +90,6 @@ typedef struct ballercade_binding {
     uint8_t guest_bits;  /* Player-switch bits written to the port. */
     uint8_t keypad_bit;  /* Keypad bit for an alias or bank entry. */
     int8_t rotary_delta; /* Per-frame rotary step. */
-    const char *label;
 } ballercade_binding;
 
 /* A held-button mask over the low pad bits: the four directions for a bank
