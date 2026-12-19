@@ -298,6 +298,11 @@ CI identity is not Deck acceptance. The host results and any release
 publication remain pending until both installed routes have been reported and
 reviewed separately.
 
+The tracked acceptance and publication record for this release is
+`docs/release-evidence-v1.5.md` in the repository. It is not part of the
+candidate package. Raw logs and owner content stay local; the record holds only
+the public candidate digests, host versions and outcomes.
+
 ## Roll back
 
 Quit the game, then restore its previous per-game emulator selection and

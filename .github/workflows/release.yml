@@ -71,5 +71,7 @@ jobs:
           built="$(unzip -p "$RUNNER_TEMP/release/$package" candidate-manifest.json |
               python3 -I -c 'import json, sys; print(json.load(sys.stdin)["source_sha"])')"
           test "$built" = "$GITHUB_SHA"
+      - name: Require the tracked release notes
+        run: test -s docs/release-notes-v1.5.md
       - name: Publish the draft
-        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --notes-file docs/release-notes-v1.5.md

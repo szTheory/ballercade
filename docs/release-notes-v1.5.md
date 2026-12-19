@@ -1,7 +1,7 @@
 # Ballercade v1.5 (controls prerelease) — release notes draft
 
-This is the tracked draft of the release body. The release workflow publishes
-text derived from this file and the evidence below.
+This is the tracked release body. The release workflow publishes this file as
+the release body after the host acceptance is recorded.
 
 ## Qualified titles
 
@@ -22,9 +22,10 @@ A cartridge with no shipped table row and no local map entry logs
 
 ## Tested candidate
 
-The release is built once and checked on the exact bytes. Evidence records live
-in [reference evidence](reference-evidence/README.md), and the Deck acceptance
-receipt is described in [the Steam Deck candidate
+The release is built once and checked on the exact bytes. The tracked
+acceptance and publication record is `docs/release-evidence-v1.5.md`. Evidence
+records live in [reference evidence](reference-evidence/README.md), and the Deck
+acceptance receipt is described in [the Steam Deck candidate
 guide](steam-deck-candidate.md). The public controls gate kills the five control
 mutants and proves the unknown-cart fallback before a candidate is accepted.
 
