@@ -13,7 +13,7 @@ if(NOT EXISTS "${LF_BOOT_FIXTURE}" OR NOT EXISTS "${LF_CART_FIXTURE}")
   message(FATAL_ERROR "The generated provider fixtures are required")
 endif()
 
-find_package(libfuturo 0.4.0 EXACT CONFIG REQUIRED NO_DEFAULT_PATH
+find_package(libfuturo 0.4.1 EXACT CONFIG REQUIRED NO_DEFAULT_PATH
   PATHS "${LF_PACKAGE_CONFIG_DIR}")
 
 if(NOT TARGET libfuturo::libfuturo OR NOT TARGET nesturbator::nesturbator)

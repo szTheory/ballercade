@@ -52,6 +52,21 @@ sha256_file() {
     fi
 }
 
+manifest_value() {
+    _manifest_file=$1
+    _manifest_key=$2
+    sed -n "s/^${_manifest_key}=//p" "$_manifest_file" | sed -n '1p'
+}
+
+require_manifest_value() {
+    _manifest_file=$1
+    _manifest_key=$2
+    _expected=$3
+    _actual=$(manifest_value "$_manifest_file" "$_manifest_key")
+    [ "$_actual" = "$_expected" ] ||
+        fail "the provider manifest ${_manifest_key} is '${_actual}', expected '${_expected}'"
+}
+
 compare_archive_members() {
     _archive_source=$1
     _archive_installed=$2
@@ -154,6 +169,7 @@ source_archive_link=_deps/ballercade_libfuturo_source-build/liblibfuturo.a
 grep -F -- "$source_archive_link" "$tmp_root/source-build.log" >/dev/null ||
     fail "the source consumer build did not link the identified LibFuturo archive"
 source_archive_sha=$(sha256_file "$source_archive")
+patch_sha=$(sha256_file cmake/LibfuturoBallercadeProvider.patch)
 cp "$source_report" "$tmp_root/source.report"
 
 mkdir -p "$consumer_project/tests"
@@ -173,10 +189,51 @@ grep -F 'chips Z80 header' \
     fail "the installed SDK is missing the upstream LibFuturo license"
 [ -f "$stage_prefix/share/licenses/nesturbator/LICENSE" ] ||
     fail "the installed SDK is missing the upstream Nesturbator license"
+[ -f "$stage_prefix/LICENSE" ] ||
+    fail "the installed SDK is missing the prefix-root Nesturbator license"
+[ -f "$stage_prefix/share/licenses/ballercade/LICENSE" ] ||
+    fail "the installed SDK is missing Ballercade's license"
+
+marker="$stage_prefix/share/libfuturo/ballercade-provider.marker"
+[ -f "$marker" ] || fail "the installed SDK is missing the Ballercade provider marker"
+grep -Fx 'package_version=0.4.1' "$marker" >/dev/null ||
+    fail "the provider marker does not advertise package version 0.4.1"
+grep -Fx 'provider=ballercade' "$marker" >/dev/null ||
+    fail "the provider marker does not identify Ballercade"
+marker_lines=$(grep -c '^[a-z_]*=' "$marker")
+[ "$marker_lines" -eq 2 ] ||
+    fail "the provider marker must contain exactly two key=value lines"
+
+provider_manifest="$stage_prefix/share/libfuturo/provider-manifest.txt"
+[ -f "$provider_manifest" ] || fail "the installed SDK is missing the provider manifest"
+manifest_keys=$(sed -n 's/^\([a-z0-9_]*\)=.*/\1/p' "$provider_manifest")
+[ "$(printf '%s\n' "$manifest_keys" | wc -l | tr -d ' ')" -eq 11 ] ||
+    fail "the provider manifest must contain exactly eleven key=value lines"
+[ "$(printf '%s\n' "$manifest_keys" | LC_ALL=C sort -u | wc -l | tr -d ' ')" -eq 11 ] ||
+    fail "the provider manifest has a duplicate key"
+[ "$manifest_keys" = "$(printf '%s\n' "$manifest_keys" | LC_ALL=C sort)" ] ||
+    fail "the provider manifest keys are not sorted"
+require_manifest_value "$provider_manifest" package_version 0.4.1
+require_manifest_value "$provider_manifest" provider ballercade
+require_manifest_value "$provider_manifest" libfuturo_commit "$libfuturo_pin"
+require_manifest_value "$provider_manifest" patch_sha256 "$patch_sha"
+require_manifest_value "$provider_manifest" profile_ids \
+    'ballercade-astrocade-home-v1,ballercade-astrocade-home-v2'
+require_manifest_value "$provider_manifest" behavior_revision_v1 "$report_behavior"
+require_manifest_value "$provider_manifest" behavior_revision_v2 6
+manifest_notices=$(manifest_value "$provider_manifest" notices)
+[ -n "$manifest_notices" ] || fail "the provider manifest has no notices"
+printf '%s\n' "$manifest_notices" | tr ',' '\n' > "$tmp_root/manifest-notices"
+while IFS= read -r notice; do
+    [ -n "$notice" ] || fail "the provider manifest has an empty notice path"
+    [ -f "$stage_prefix/$notice" ] ||
+        fail "the provider manifest names a missing notice: $notice"
+done < "$tmp_root/manifest-notices"
 
 staged_archive="$stage_prefix/lib/liblibfuturo.a"
 [ -f "$staged_archive" ] || fail "the normal install did not contain lib/liblibfuturo.a"
 staged_archive_sha=$(sha256_file "$staged_archive")
+require_manifest_value "$provider_manifest" archive_sha256 "$staged_archive_sha"
 archive_members_identical=no
 if [ "$source_archive_sha" != "$staged_archive_sha" ]; then
     if [ "$(uname -s)" = Darwin ]; then
@@ -210,7 +267,6 @@ configuration=$(cache_value CMAKE_BUILD_TYPE)
 source_revision=$(git rev-parse HEAD)
 source_status=clean
 [ -z "$(git status --porcelain)" ] || source_status=dirty
-patch_sha=$(sha256_file cmake/LibfuturoBallercadeProvider.patch)
 adapter_sha=$(sha256_file src/host/libfuturo.c)
 cadence_header_sha=$(sha256_file src/host/ballercade_cadence.h)
 machine_sha=$(sha256_file src/machine/machine.c)

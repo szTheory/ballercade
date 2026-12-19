@@ -338,6 +338,34 @@ if(BALLERCADE_LIBFUTURO_PROVIDER)
   install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
       "${CMAKE_CURRENT_SOURCE_DIR}/THIRD-PARTY-NOTICES.md"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/ballercade")
+
+  # Install-time exact-version overlay: the pinned SDK installs a 0.4.0
+  # ConfigVersion file, so this rule runs after it and replaces it with a
+  # Ballercade 0.4.1 one. The SDK source and its build fingerprint are
+  # untouched, so the v1 report stays byte-identical.
+  include(CMakePackageConfigHelpers)
+  write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/libfuturoConfigVersion-0.4.1.cmake"
+    VERSION "${BALLERCADE_PROVIDER_PACKAGE_VERSION}"
+    COMPATIBILITY ExactVersion)
+  install(FILES
+      "${CMAKE_CURRENT_BINARY_DIR}/libfuturoConfigVersion-0.4.1.cmake"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/libfuturo"
+    RENAME libfuturoConfigVersion.cmake)
+
+  # The marker is the cheap identity a consumer can inspect without CMake.
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ballercade-provider.marker"
+    "package_version=${BALLERCADE_PROVIDER_PACKAGE_VERSION}\nprovider=ballercade\n")
+  install(FILES "${CMAKE_CURRENT_BINARY_DIR}/ballercade-provider.marker"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/libfuturo")
+
+  # The manifest writer runs after the upstream archive install so it hashes
+  # the archive that actually landed in the prefix.
+  configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/BallercadeProviderManifest.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/BallercadeProviderManifest.cmake"
+    @ONLY)
+  install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/BallercadeProviderManifest.cmake")
 endif()
 
 option(BALLERCADE_SANITIZERS
