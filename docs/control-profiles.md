@@ -12,6 +12,12 @@ in this release because no playtest or rights-cleared fixture verifies a
 per-title binding yet. Every cartridge, including a table row that names
 `default`, resolves to the same safe layout.
 
+Two pads play under the active preset. Player two reaches guest ports 1–3 with
+its own port-1 descriptors, while the keypad is shared and the knobs stay on
+player one's pad. An unsupported controller device is refused visibly once per
+actual device change and then continues on neutral input; it is never silently
+neutral.
+
 Title coverage has two parts:
 
 - **PRESET-05 is vacuous while the qualified list is empty.** It constrains the
@@ -147,6 +153,12 @@ back to the shipped table.
 | Map over 64 KiB | One warning; parse the 64 KiB prefix |
 | Map over 256 entries | One warning; keep the first 256 valid entries |
 | Malformed or unknown-id line | One warning; skip the offending lines |
+
+An unsupported controller device is not a map failure. It produces one visible
+`Ballercade: unsupported controller device` message and one error log on the
+first run after an actual device change (or refuses the load if the device is
+already unsupported), then continues on neutral input so the session is not
+frozen. A repeated identical device set does not re-arm the refusal.
 
 ## Provenance and privacy
 

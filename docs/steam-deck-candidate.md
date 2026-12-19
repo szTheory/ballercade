@@ -235,6 +235,12 @@ or numeric pad. Enable RetroArch Game Focus if a frontend hotkey consumes a
 digit. The same mapping applies when ES-DE launches this core.
 [RetroArch input and controls](https://docs.libretro.com/guides/input-and-controls/)
 
+A second RetroPad on port 1 plays under the same active preset. Its D-pad and
+trigger reach guest ports 1–3, its keypad aliases and banks share the keypad,
+and the knobs stay on player one's L, R, L2 and R2. The port-1 descriptors are
+`Player 2 Move Up`, `Player 2 Move Down`, `Player 2 Move Left`,
+`Player 2 Move Right` and `Player 2 Trigger`.
+
 The active preset is shown once at load in the core log and in a brief
 `Ballercade: control preset` message. Change it in RetroArch's core options;
 `auto` is the default and always selectable, and `default` is the safe

@@ -145,6 +145,9 @@ static bool table_provenance(void) {
             REQUIRE(strstr(row->provenance, ";assign:") != NULL);
             if (row->cloneof != NULL) {
                 REQUIRE(row->cloneof[0] != '\0');
+                /* A clone alias resolves to the same shipped preset as its
+                   parent, so alias coverage is the default preset. */
+                REQUIRE(strcmp(row->preset_id, BALLERCADE_PRESET_DEFAULT_ID) == 0);
                 clone_rows++;
             }
         } else if (strncmp(row->provenance, "generated:", 10) == 0) {

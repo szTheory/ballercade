@@ -648,7 +648,11 @@ static bool players_frame(const retro_api *api, unsigned joypad1, unsigned joypa
     REQUIRE(observer.poll_calls == 1u && observer.bad_input_order == 0u &&
             observer.bad_input_query == 0u && observer.bad_video == 0u &&
             observer.video_calls == 1u);
-    REQUIRE(observer.state_calls == 30u && observer.keyboard_calls == 20u);
+    /* One poll and thirty joypad state calls per two-pad frame. The keyboard
+       loop short-circuits the numeric-pad query when a number-row digit is
+       already held, so its call count is not fixed. */
+    REQUIRE(observer.state_calls == 30u);
+    REQUIRE(observer.keyboard_calls >= 19u && observer.keyboard_calls <= 20u);
     for (unsigned column = 0; column < 4u; column++)
         REQUIRE(observed_screen_byte(column) ==
                 (uint8_t)((expected_keypad >> (6u * column)) & 0x3fu));
@@ -1879,6 +1883,22 @@ static bool test_players(const char *module_path, const char *boot_path,
                         1u << RETRO_DEVICE_ID_JOYPAD_UP, 0u, 0u,
                         0u, both, 128u, 128u));
 
+    /* Keyboard digits on both the number row and the numeric pad press the
+       same keypad bits with no modifier and while a bank is held; the
+       keyboard path is not gated by the active preset. */
+    static const unsigned digit_bits[] = {17, 22, 16, 10, 21, 15, 9, 20, 14, 8};
+    for (unsigned digit = 0; digit < 10u; digit++) {
+        uint32_t expected = UINT32_C(1) << digit_bits[digit];
+        CHECK(players_frame(&api, 0u, 0u, 1u << digit, 0u, expected, none,
+                            128u, 128u));
+        CHECK(players_frame(&api, 0u, 0u, 0u, 1u << digit, expected, none,
+                            128u, 128u));
+        CHECK(players_frame(&api, 1u << RETRO_DEVICE_ID_JOYPAD_START, 0u,
+                            1u << digit, 0u, expected, none, 128u, 128u));
+        CHECK(players_frame(&api, 1u << RETRO_DEVICE_ID_JOYPAD_R3, 0u,
+                            0u, 1u << digit, expected, none, 128u, 128u));
+    }
+
     /* A run-time device change refuses once, visibly, and keeps the frame
        advancing on neutral input. */
     screen_messages = 0u;
@@ -1921,6 +1941,13 @@ static bool test_players(const char *module_path, const char *boot_path,
                 strcmp(entry->description, player2[i].label) == 0);
         REQUIRE(entry->device == RETRO_DEVICE_JOYPAD && entry->index == 0u);
     }
+
+    /* No input is polled or queried after unload. */
+    api.unload_game();
+    loaded = false;
+    memset(&observer, 0, sizeof(observer));
+    api.run();
+    CHECK(no_frontend_delivery());
     success = true;
 
 cleanup:

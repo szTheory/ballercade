@@ -15,7 +15,7 @@ trap 'rm -rf "$build_dir"' EXIT
 cmake -S . -B "$build_dir" -DBALLERCADE_LIBRETRO=ON
 cmake --build "$build_dir" --target ballercade_libretro_gate
 ctest --test-dir "$build_dir" --output-on-failure \
-  -R '^ballercade_libretro(_boundaries|_graphics|_options)?$'
+  -R '^ballercade_libretro(_boundaries|_graphics|_options|_players)?$'
 ```
 
 The CMake module target is `ballercade_libretro`; it produces
@@ -86,9 +86,12 @@ documents only the synthetic route; it does not qualify historical content.
   converted to native-endian packed XRGB8888 values (`0x00RRGGBB`) with a
   640-byte pitch. The reported frame rate is derived from the stock profile's
   rational raster timing: `(14,318,181 / 8) / (59,605 / 2)` frames per second.
-- Input is polled once per loaded `retro_run`. With no bank modifier held, the
-  RetroPad D-pad maps to the four player-one direction switches, RetroPad A maps
-  to the trigger, and RetroPad X, Y and B press Astrocade keypad 1, 2 and 3.
+- Input is polled once per loaded `retro_run` and applied through the active
+  preset, which is resolved once at load from the core option, local map,
+  shipped table or `default`. Under the shipped `default` preset, with no bank
+  modifier held, the RetroPad D-pad maps to the four player-one direction
+  switches, RetroPad A maps to the trigger, and RetroPad X, Y and B press
+  Astrocade keypad 1, 2 and 3.
   Hold Start or L3 to select the numbers bank; hold R3 to select the functions
   bank. If both are held, numbers wins. While either bank is held, movement and
   the trigger are suppressed, and releasing the modifier restores them without
@@ -157,8 +160,12 @@ the `auto`/`default` value list and `auto` default; the `option`,
 `option-unknown`, `map`, `identity` and `fallback` reasons; one INFO line and
 one success message per load, none repeated by a frame; and the absent, CRLF,
 comment-only, malformed, unknown-id, duplicate, truncated and over-256-line map
-conditions with their warning counts. All cases compare callback video and
-audio with the same generated pair on the native API.
+conditions with their warning counts. The `ballercade_libretro_players` case
+drives ports 0 and 1 together, reads guest ports 0–3 from the witness program,
+and checks the port-1 descriptors, the shared keypad, the keyboard-digit
+invariant, the one-shot unsupported-device refusal and the absence of input
+queries after unload. All cases compare callback video and audio with the same
+generated pair on the native API.
 
 The `ballercade_libretro_graphics` case uses a generated cartridge. The
 cartridge, its named addresses and the literal per-frame expectations live in
