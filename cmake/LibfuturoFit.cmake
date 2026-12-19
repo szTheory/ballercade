@@ -11,6 +11,9 @@ FetchContent_Declare(ballercade_libfuturo_source
   GIT_TAG "${BALLERCADE_LIBFUTURO_COMMIT}"
   GIT_SHALLOW FALSE
   GIT_PROGRESS TRUE
+  # LibFuturo keeps its planning in a private submodule. The public tree must
+  # build without private data or credentials, so fetch no submodules.
+  GIT_SUBMODULES ""
   GIT_CONFIG
     http.connectTimeout=15
     http.lowSpeedLimit=1024
