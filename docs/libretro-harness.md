@@ -34,16 +34,22 @@ upstream MIT notice remains at its top in the acquired build-tree copy.
 
 The harness uses the original generated pair from `tests/generate_fixture.c`:
 
-| Role | Size | SHA-256 |
-| --- | ---: | --- |
-| Firmware (`ballercade-boot.bin`) | 8,192 bytes | `2f17e00fc083be6ac9988ed8f574d6b10e88724475d619b36e9e7cd580a61c56` |
-| Cartridge (`ballercade-cart.bin`) | 8,192 bytes | `aae7b80e51a78cd887f9fc901d88516bcaa2459f8ebe9dcd8e7ffb2385725c79` |
+| Role | Size | SHA-256 | SHA-1 |
+| --- | ---: | --- | --- |
+| Firmware (`ballercade-boot.bin`) | 8,192 bytes | `2f17e00fc083be6ac9988ed8f574d6b10e88724475d619b36e9e7cd580a61c56` | — |
+| Cartridge (`ballercade-cart.bin`) | 8,192 bytes | `aae7b80e51a78cd887f9fc901d88516bcaa2459f8ebe9dcd8e7ffb2385725c79` | `0dddd11c52c20a7e35962884368c622762d50498` |
 
 For each test, the harness creates a private temporary system directory and
 writes the generated firmware there as `ballercade-boot.bin`. It passes the
 generated cartridge through `retro_game_info.data` and `.size` with a null
 `.path`, as allowed when `need_fullpath` is false. It removes the temporary
 firmware and directory when the test exits.
+
+The adapter computes the cart identity once per successful load and logs it
+once at `RETRO_LOG_INFO`: the cart size, the 40-hex SHA-1 and the resolved
+preset id (`default`), or just the size and `preset=unknown` when no table row
+matches. Frames, resets and unloads never recompute it, and a filename or path
+never selects a row.
 
 A local frontend uses the same roles: put the selected 8 KiB firmware in its
 system directory under `ballercade-boot.bin`, then load cartridge content
@@ -58,8 +64,8 @@ documents only the synthetic route; it does not qualify historical content.
   from `RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY`, and passes the borrowed cart
   span directly to `ballercade_load`. Only this host adapter opens the firmware
   file; the native machine stays path-agnostic.
-- Each load requires a non-null raw cart of exactly 4 KiB or 8 KiB, a readable
-  firmware file of exactly 8 KiB, a system directory, and successful
+- Each load requires a non-null raw cart of exactly 2 KiB, 4 KiB or 8 KiB, a
+  readable firmware file of exactly 8 KiB, a system directory, and successful
   `RETRO_PIXEL_FORMAT_XRGB8888` negotiation. Refused loads leave an existing
   machine active and emit no video or audio callback.
 - The reported active image is 160 × 102 pixels. Native RGB24 pixels are

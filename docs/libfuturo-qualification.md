@@ -239,3 +239,18 @@ playback and the versioned ES-DE Deck launch remain separate acceptance work.
 The public Libretro synthetic harness and its independent output checks remain
 documented in [the Libretro harness guide](libretro-harness.md); the native
 machine boundaries remain in [the stock home profile](stock-home.md).
+
+## Owner-local SHA-1 byte-equality check
+
+The public control table publishes a SHA-1 for each rights-cleared identity, but
+that value is only meaningful if the MAME-published digest equals the hash of
+the exact bytes Ballercade accepts. An owner with one authorized cartridge can
+confirm that equality locally without publishing any content:
+
+```sh
+python3 -I -c 'import hashlib,sys; print(hashlib.sha1(open(sys.argv[1],"rb").read()).hexdigest())' <authorized-cart>
+```
+
+Compare the printed value with the MAME-published row for that cart's public
+shortname. Record only the public shortname (or `one authorized cart`) and
+`equal` or `not equal`; never record a filename, a path or a digest inventory.

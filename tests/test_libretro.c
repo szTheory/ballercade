@@ -121,8 +121,10 @@ static unsigned pixel_format_calls;
 static unsigned system_directory_calls;
 static unsigned screen_messages;
 static unsigned log_errors;
+static unsigned info_logs;
 static char screen_message[256];
 static char log_message[256];
+static char info_message[256];
 
 static void RETRO_CALLCONV frontend_log(enum retro_log_level level, const char *format, ...) {
     va_list arguments;
@@ -130,6 +132,10 @@ static void RETRO_CALLCONV frontend_log(enum retro_log_level level, const char *
     (void)vsnprintf(log_message, sizeof(log_message), format, arguments);
     va_end(arguments);
     if (level == RETRO_LOG_ERROR) log_errors++;
+    if (level == RETRO_LOG_INFO) {
+        info_logs++;
+        (void)snprintf(info_message, sizeof(info_message), "%s", log_message);
+    }
 }
 static enum retro_pixel_format negotiated_pixel_format;
 static const struct retro_input_descriptor *input_descriptors;
@@ -833,6 +839,70 @@ static bool test_cartridge_extents(const retro_api *api) {
     return true;
 }
 
+static bool contains_40_hex(const char *text) {
+    size_t run = 0u;
+    for (const char *p = text; *p != '\0'; p++) {
+        bool hex = (*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f');
+        run = hex ? run + 1u : 0u;
+        if (run >= 40u) return true;
+    }
+    return false;
+}
+
+/* Identity is computed once per load and logged once: a resolved row names the
+   size, the 40-hex identity and its preset id; an unknown cart names only the
+   size. Frames, reset and a misleading path never re-hash or re-resolve. */
+static bool test_identity_logging(const retro_api *api, const uint8_t *cart) {
+    struct retro_game_info game = {.data = cart, .size = BALLERCADE_CART_BYTES};
+
+    info_logs = 0u;
+    info_message[0] = '\0';
+    REQUIRE(api->load_game(&game));
+    REQUIRE(info_logs == 1u);
+    REQUIRE(strstr(info_message, "8192") != NULL);
+    REQUIRE(strstr(info_message, "preset=default") != NULL);
+    REQUIRE(contains_40_hex(info_message));
+
+    /* Frames and reset never recompute or re-log identity. */
+    memset(&observer, 0, sizeof(observer));
+    api->run();
+    api->reset();
+    REQUIRE(info_logs == 1u);
+
+    /* The bytes, not the path, resolve the row. */
+    struct retro_game_info misleading = {
+        .path = "wizard-of-wor.bin",
+        .data = cart,
+        .size = BALLERCADE_CART_BYTES
+    };
+    info_logs = 0u;
+    info_message[0] = '\0';
+    REQUIRE(api->load_game(&misleading));
+    REQUIRE(info_logs == 1u);
+    REQUIRE(strstr(info_message, "preset=default") != NULL);
+    REQUIRE(strstr(info_message, "sha1=") != NULL);
+
+    /* An unknown cart names its size and preset=unknown, never a digest. */
+    uint8_t unknown_cart[BALLERCADE_CART_2K_BYTES] = {[0x07ff] = 0xc0u};
+    struct retro_game_info unknown = {.data = unknown_cart, .size = sizeof(unknown_cart)};
+    info_logs = 0u;
+    info_message[0] = '\0';
+    REQUIRE(api->load_game(&unknown));
+    REQUIRE(info_logs == 1u);
+    REQUIRE(strstr(info_message, "2048") != NULL);
+    REQUIRE(strstr(info_message, "preset=unknown") != NULL);
+    REQUIRE(!contains_40_hex(info_message));
+
+    /* Unload clears identity; the next load logs exactly once again. */
+    api->unload_game();
+    info_logs = 0u;
+    info_message[0] = '\0';
+    REQUIRE(api->load_game(&game));
+    REQUIRE(info_logs == 1u);
+    REQUIRE(strstr(info_message, "preset=default") != NULL);
+    return true;
+}
+
 static bool test_boundaries(const char *module_path,
                             const char *boot_path,
                             const char *cart_path) {
@@ -1079,8 +1149,13 @@ static bool test_success(const char *module_path,
         .size = sizeof(cart),
         .meta = NULL
     };
+    info_logs = 0u;
+    info_message[0] = '\0';
     CHECK(api.load_game(&game));
     loaded = true;
+    CHECK(info_logs == 1u);
+    CHECK(strstr(info_message, "8192") != NULL);
+    CHECK(strstr(info_message, "preset=default") != NULL);
     CHECK(pixel_format_calls == 1u);
     CHECK(negotiated_pixel_format == RETRO_PIXEL_FORMAT_XRGB8888);
     CHECK(system_directory_calls == 1u);
@@ -1115,6 +1190,7 @@ static bool test_success(const char *module_path,
     CHECK(active_witness == UINT32_C(0x00ffffff));
     CHECK(active_witness != neutral_witness);
     CHECK(test_input_mapping(&api));
+    CHECK(test_identity_logging(&api, cart));
     success = true;
 
 cleanup:
