@@ -1,7 +1,7 @@
 # Experimental LibFuturo provider qualification
 
 This document describes Ballercade's experimental `ballercade-astrocade-home-v1`
-provider built into the pinned LibFuturo v0.1.0 source tree. The qualification
+provider built into the pinned LibFuturo v0.4.0 source tree. The qualification
 uses generated firmware and cartridge fixtures. It does not qualify owner
 content, an installed frontend, a stable SDK distribution, or a release
 artifact. The staged SDK is disposable test evidence and is never published.
@@ -61,13 +61,15 @@ the provider patch to a disposable SDK checkout:
 
 | Input | Identity |
 | --- | --- |
-| LibFuturo | `https://github.com/szTheory/libfuturo.git`, `5b290d6c5a6df08a27b491e7e94346aad6a6250a` |
+| LibFuturo | `https://github.com/szTheory/libfuturo.git`, `3fa087b6faada31427d9fd0e1e80ccf378391a80` (tag `v0.4.0`) |
 | Nesturbator | `https://github.com/szTheory/nesturbator.git`, `2338608ab184f040620a30d17756f5e06a42d4e3` |
 | chips `z80.h` | `https://github.com/floooh/chips`, commit `7ef8776f637a6424ac615da64de6b968b06de791`, SHA-256 `6ca70ffd91b1bdbaf00f7a41e7092b326145fd1c95dcdd7bb01183370de734f3` |
 
-On 2026-12-17 the LibFuturo history was rewritten and the earlier pin,
-`784e6295`, left every branch and tag. Tag `v0.1.0` now names `5b290d6c`, which
-differs from the earlier pin only by removed planning files.
+The following paragraph records history. On 2026-12-17 the LibFuturo history
+was rewritten and the earlier pin, `784e6295`, left every branch and tag. Tag
+`v0.1.0` then named `5b290d6c`, which differs from that earlier pin only by
+removed planning files. The current pin is v0.4.0 at `3fa087b6`; `5b290d6c` is
+not used by any current build.
 
 The provider patch and the copied adapter, machine, private machine header,
 public header, and Z80 header are hashed inputs to the run. The overlay check
@@ -80,7 +82,7 @@ The test configures the normal SDK with `CMAKE_INSTALL_LIBDIR=lib` and
 `<moved-prefix>/lib/cmake/libfuturo`. CMake runs:
 
 ```cmake
-find_package(libfuturo 0.1.0 EXACT CONFIG REQUIRED NO_DEFAULT_PATH
+find_package(libfuturo 0.4.0 EXACT CONFIG REQUIRED NO_DEFAULT_PATH
   PATHS "${LF_PACKAGE_CONFIG_DIR}")
 ```
 
@@ -118,6 +120,15 @@ configuration, runtime profile identity, API and behavior revisions,
 manifest. It contains no local source path or owner data. The build ID comes
 from the SDK built for that run; use the receipt for the checked revision
 rather than copying an ID from another build.
+
+### Report delta at the v0.4.0 pin
+
+Re-pinning the SDK changes exactly two lines of the source report:
+`source_commit` names the new commit and `build_id` comes from the new SDK
+build. The frame bytes, statuses, canonical trace and the profile's
+`behavior_revision` line do not change. A comparison across two pins must
+therefore exclude those two identity lines; a source-versus-moved comparison
+within one pin stays byte-identical.
 
 ## Qualified profile contract
 
@@ -215,7 +226,7 @@ trailing-byte envelopes, unsupported input, one-short video and audio spans,
 
 ## Remaining fit limits
 
-The proof uses a narrow compiled-in overlay because the pinned v0.1.0 source
+The proof uses a narrow compiled-in overlay because the pinned v0.4.0 source
 does not expose an upstream provider registration API. Reproduce the unpatched
 control with `sh tools/test-public.sh`; its expected result is that the
 Ballercade profile is absent. The provider route therefore proves this pinned
@@ -233,6 +244,11 @@ query must not be read as support for those operations.
 To extend the host fit, add an upstream contract for typed media identities,
 profile input topology, and provider-defined guest ticks, then qualify those
 behaviors with new generated fixtures and exact status/postcondition checks.
+The [v2 contract proposal](libfuturo-contract-v2-proposal.md) specifies that
+additive contract: generic input devices, typed media slots and a guest-tick
+unit, with an explicit promise that v1 callers stay accepted. It closes the
+typed-media, controller-topology and guest-tick gaps below and leaves this v1
+qualification as the compatibility baseline.
 Until then, keep this package proof separate from the owner-content route: the
 synthetic fixture is rights-cleared test material, while RetroArch/Libretro
 playback and the versioned ES-DE Deck launch remain separate acceptance work.
