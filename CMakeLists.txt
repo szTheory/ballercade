@@ -363,6 +363,7 @@ if(BALLERCADE_SANITIZERS)
     nesturbator_cpu
     ballercade_libfuturo_tests
     ballercade_libfuturo_provider_consumer
+    ballercade_libfuturo_cadence
     ballercade_libfuturo_v1_caller
     ballercade_libfuturo_v2_consumer
     ballercade_libfuturo_long_session)
@@ -383,6 +384,7 @@ if(BALLERCADE_SANITIZERS)
     ballercade_libretro_tests
     ballercade_libfuturo_tests
     ballercade_libfuturo_provider_consumer
+    ballercade_libfuturo_cadence
     ballercade_libfuturo_v1_caller
     ballercade_libfuturo_v2_consumer
     ballercade_libfuturo_long_session)

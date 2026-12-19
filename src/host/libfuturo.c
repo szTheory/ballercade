@@ -1,5 +1,6 @@
 #include <libfuturo/libfuturo.h>
 
+#include "ballercade_cadence.h"
 #include "libfuturo_internal.h"
 #include "machine/machine_internal.h"
 
@@ -19,7 +20,6 @@ enum {
   LF_BALLERCADE_AUDIO_RATE_NUMERATOR = 48000U,
   LF_BALLERCADE_FRAME_RATE_DENOMINATOR = 238420U,
   LF_BALLERCADE_INPUT_MASK = 3U,
-  LF_BALLERCADE_SAMPLE_RATE_NUMERATOR = 384000U,
   LF_BALLERCADE_MAX_AUDIO_SAMPLES = 800U,
   LF_BALLERCADE_DEVICE_DIGITAL_MASK = 1U,
   LF_BALLERCADE_DEVICE_ABSOLUTE = 2U,
@@ -84,22 +84,6 @@ static size_t lf_prefix_size(size_t struct_size, size_t capacity) {
 static uint32_t read_u32_le(const uint8_t *bytes) {
   return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8U) |
          ((uint32_t)bytes[2] << 16U) | ((uint32_t)bytes[3] << 24U);
-}
-
-static uint64_t frame_ticks(uint64_t frames) {
-  return (frames * UINT64_C(59605) + 1U) / 2U;
-}
-
-static size_t frame_audio_samples(uint64_t frame) {
-  const uint64_t ticks_before = frame_ticks(frame);
-  const uint64_t ticks_after = frame_ticks(frame + 1U);
-  const uint64_t samples_before =
-      (ticks_before * LF_BALLERCADE_SAMPLE_RATE_NUMERATOR) /
-      BALLERCADE_CPU_CLOCK_NUMERATOR;
-  const uint64_t samples_after =
-      (ticks_after * LF_BALLERCADE_SAMPLE_RATE_NUMERATOR) /
-      BALLERCADE_CPU_CLOCK_NUMERATOR;
-  return (size_t)(samples_after - samples_before);
 }
 
 static lf_status map_machine_status(ballercade_status status) {
@@ -761,7 +745,7 @@ lf_status lf_ballercade_advance(lf_ballercade_state *state,
   }
   video_extent = rows_before_last * request->video_stride_bytes +
                  BALLERCADE_VIDEO_STRIDE;
-  audio_samples = frame_audio_samples(state->frames);
+  audio_samples = lf_ballercade_frame_audio_samples(state->frames);
   if (request->video_data == NULL || request->audio_data == NULL ||
       request->video_capacity_bytes < video_extent ||
       request->audio_capacity_samples < audio_samples) {

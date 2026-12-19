@@ -75,10 +75,10 @@ was rewritten and the earlier pin, `784e6295`, left every branch and tag. Tag
 removed planning files. The current pin is v0.4.0 at `3fa087b6`; `5b290d6c` is
 not used by any current build.
 
-The provider patch and the copied adapter, machine, private machine header,
-public header, and Z80 header are hashed inputs to the run. The overlay check
-requires those exact input bytes, the expected SDK revision and origin, and no
-other tracked or untracked changes. The patch is applied only inside the
+The provider patch and the copied adapter, cadence header, machine, private
+machine header, public header, and Z80 header are hashed inputs to the run. The
+overlay check requires those exact input bytes, the expected SDK revision and
+origin, and no other tracked or untracked changes. The patch is applied only inside the
 task-owned build tree; no upstream source or repository is modified.
 
 The test configures the normal SDK with `CMAKE_INSTALL_LIBDIR=lib` and

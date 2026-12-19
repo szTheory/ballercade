@@ -216,6 +216,7 @@ source_status=clean
 [ -z "$(git status --porcelain)" ] || source_status=dirty
 patch_sha=$(sha256_file cmake/LibfuturoBallercadeProvider.patch)
 adapter_sha=$(sha256_file src/host/libfuturo.c)
+cadence_header_sha=$(sha256_file src/host/ballercade_cadence.h)
 machine_sha=$(sha256_file src/machine/machine.c)
 machine_header_sha=$(sha256_file src/machine/machine_internal.h)
 public_header_sha=$(sha256_file include/ballercade.h)
@@ -334,8 +335,8 @@ receipt="$tmp_root/receipt.md"
     printf 'LibFuturo: `%s`\n' "$sdk_revision"
     printf 'Nesturbator: `%s`\n' "$nesturbator_revision"
     printf 'Provider patch SHA-256: `%s`\n' "$patch_sha"
-    printf 'Provider input SHA-256: adapter `%s`, machine `%s`, private header `%s`, public header `%s`\n' \
-        "$adapter_sha" "$machine_sha" "$machine_header_sha" "$public_header_sha"
+    printf 'Provider input SHA-256: adapter `%s`, cadence header `%s`, machine `%s`, private header `%s`, public header `%s`\n' \
+        "$adapter_sha" "$cadence_header_sha" "$machine_sha" "$machine_header_sha" "$public_header_sha"
     printf 'Z80 header: `7ef8776f637a6424ac615da64de6b968b06de791` SHA-256 `%s`\n' "$z80_actual_sha"
     printf 'Fixtures SHA-256: boot `%s`, cart `%s`\n' "$boot_sha" "$cart_sha"
     printf 'Toolchain: %s; %s %s; %s; %s; %s\n' \
