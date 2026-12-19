@@ -65,6 +65,9 @@ the provider patch to a disposable SDK checkout:
 | LibFuturo | `https://github.com/szTheory/libfuturo.git`, `3fa087b6faada31427d9fd0e1e80ccf378391a80` (tag `v0.4.0`) |
 | Nesturbator | `https://github.com/szTheory/nesturbator.git`, `2338608ab184f040620a30d17756f5e06a42d4e3` |
 | chips `z80.h` | `https://github.com/floooh/chips`, commit `7ef8776f637a6424ac615da64de6b968b06de791`, SHA-256 `6ca70ffd91b1bdbaf00f7a41e7092b326145fd1c95dcdd7bb01183370de734f3` |
+| Built LibFuturo archive | SHA-256 `76df09646888f3839717c1de738ba09e55657252e718feabe191ddd1fe0972bb` in the recorded Darwin arm64 Release run; the qualification receipt records the exact per-run value |
+| Built Nesturbator archive | SHA-256 `594f89995d2f2077c977cfddb966f5648d27c791a071e1bcdc2a41c3696058ed` in the same run |
+| v1 behavior identity | `ballercade-astrocade-home-v1`, API/behavior revision `1/5`; the receipt records the same revision and the SDK build ID |
 
 The following paragraph records history. On 2026-12-17 the LibFuturo history
 was rewritten and the earlier pin, `784e6295`, left every branch and tag. Tag
@@ -272,6 +275,18 @@ frame progress, caller output bytes and the previous tick validity. The tests
 cover malformed and trailing-byte envelopes, unsupported input, one-short video
 and audio spans, `SIZE_MAX` stride, the ninth frame, the query refusals above,
 and valid calls after refusals.
+
+### v2 scenario coverage
+
+The `ballercade_libfuturo_v2_consumer` CTest case exercises the LIBF-09 matrix:
+keypad, rotary and digital-mask devices decoded from the RGB24 frame, typed
+firmware/cart spans at 2, 4 and 8 KiB, the 2 KiB and 8 KiB first frames matching
+each other, separate spans matching the BCF1 load of the same pair, and the
+device, typed-slot and query boundary refusals with their postconditions. The
+`ballercade_libfuturo_long_session` CTest case runs 3,603 v2 frames with exact
+cumulative ticks and then proves the v1 ninth-frame refusal leaves outputs and
+progress unchanged. The installed moved-prefix consumer still runs the v1 report
+route; the long session is a source-route test only.
 
 ## Remaining fit limits
 

@@ -688,6 +688,146 @@ static int check_bcf1_and_typed(const uint8_t *boot, const uint8_t *witness8) {
   return 0;
 }
 
+static int set_invalid_device(lf_instance *instance) {
+  static const uint32_t bad_ports[4] = {0x20U, 0U, 0U, 0U};
+  lf_input_value value = {
+      .struct_size = sizeof(lf_input_value),
+      .device_id = 1U,
+      .value_count = 4U,
+      .values = bad_ports,
+  };
+  lf_input input = {
+      .struct_size = sizeof(input),
+      .buttons = 0U,
+      .value_count = 1U,
+      .values = &value,
+  };
+  return (int)lf_set_input(instance, &input);
+}
+
+static int check_libf09_matrix(const uint8_t *boot, const uint8_t *witness8) {
+  static uint8_t witness2k[INPUT_WITNESS_CART_BYTES];
+  static uint8_t envelope[ENVELOPE_BYTES];
+  static uint8_t video2k[VIDEO_BYTES];
+  static uint8_t video8k[VIDEO_BYTES];
+  static uint8_t videobcf1[VIDEO_BYTES];
+  static uint8_t videocontrol[VIDEO_BYTES];
+  static uint8_t videorefused[VIDEO_BYTES];
+  static int16_t audio[MAX_AUDIO_SAMPLES];
+  lf_instance *two_k = NULL;
+  lf_instance *eight_k = NULL;
+  lf_instance *bcf1 = NULL;
+  lf_instance *control = NULL;
+  lf_instance *refused = NULL;
+  lf_load_result load = {.struct_size = sizeof(load)};
+  lf_status status = LF_OK;
+
+  check(input_witness_cart_build(witness2k, INPUT_WITNESS_CART_MIN_BYTES) == 1,
+        "LIBF-09 build the 2 KiB witness cart");
+  status = lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &two_k);
+  check(status == LF_OK && two_k != NULL, "LIBF-09 create the 2 KiB instance");
+  status = lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &eight_k);
+  check(status == LF_OK && eight_k != NULL, "LIBF-09 create the 8 KiB instance");
+  if (two_k == NULL || eight_k == NULL) {
+    (void)lf_destroy(&two_k);
+    (void)lf_destroy(&eight_k);
+    return 0;
+  }
+  check(load_typed(two_k, boot, FIXTURE_BYTES, witness2k,
+                   INPUT_WITNESS_CART_MIN_BYTES, &load) == LF_OK &&
+            load.loaded == 1U,
+        "LIBF-09 load the 2 KiB typed pair");
+  check(load_typed(eight_k, boot, FIXTURE_BYTES, witness8, FIXTURE_BYTES,
+                   &load) == LF_OK &&
+            load.loaded == 1U,
+        "LIBF-09 load the 8 KiB typed pair");
+  check(set_all_devices(two_k) == LF_OK && set_all_devices(eight_k) == LF_OK,
+        "LIBF-09 set keypad, rotary and digital devices on both sizes");
+
+  memset(video2k, 0, sizeof(video2k));
+  memset(video8k, 0, sizeof(video8k));
+  memset(audio, 0, sizeof(audio));
+  {
+    lf_run_result result = {.struct_size = sizeof(result)};
+    status = advance_one(two_k, video2k, audio, &result);
+    check(status == LF_OK && result.actual_units == 1U,
+          "LIBF-09 advance the 2 KiB instance");
+    memset(audio, 0, sizeof(audio));
+    result.struct_size = sizeof(result);
+    status = advance_one(eight_k, video8k, audio, &result);
+    check(status == LF_OK && result.actual_units == 1U,
+          "LIBF-09 advance the 8 KiB instance");
+  }
+  check_device_bytes(video2k, "LIBF-09 2 KiB");
+  check_device_bytes(video8k, "LIBF-09 8 KiB");
+  check(memcmp(video2k, video8k, sizeof(video2k)) == 0,
+        "LIBF-09 the 2 KiB and 8 KiB first frames match");
+
+  make_envelope(envelope, boot, witness8, FIXTURE_BYTES);
+  status = lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &bcf1);
+  check(status == LF_OK && bcf1 != NULL, "LIBF-09 create the BCF1 instance");
+  if (bcf1 != NULL) {
+    check(load_bcf1(bcf1, envelope, &load) == LF_OK && load.loaded == 1U,
+          "LIBF-09 load the BCF1 pair");
+    check(set_all_devices(bcf1) == LF_OK,
+          "LIBF-09 set devices on the BCF1 instance");
+    memset(videobcf1, 0, sizeof(videobcf1));
+    memset(audio, 0, sizeof(audio));
+    {
+      lf_run_result result = {.struct_size = sizeof(result)};
+      status = advance_one(bcf1, videobcf1, audio, &result);
+      check(status == LF_OK && result.actual_units == 1U,
+            "LIBF-09 advance the BCF1 instance");
+    }
+    check(memcmp(videobcf1, video8k, sizeof(videobcf1)) == 0,
+          "LIBF-09 separate spans equal the BCF1 load of the same pair");
+  }
+  (void)lf_destroy(&bcf1);
+
+  status = lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &control);
+  check(status == LF_OK && control != NULL,
+        "LIBF-09 create the device-refusal control instance");
+  status = lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &refused);
+  check(status == LF_OK && refused != NULL,
+        "LIBF-09 create the device-refusal instance");
+  if (control != NULL && refused != NULL) {
+    check(load_typed(control, boot, FIXTURE_BYTES, witness8, FIXTURE_BYTES,
+                     &load) == LF_OK &&
+              load.loaded == 1U,
+          "LIBF-09 load the control pair");
+    check(load_typed(refused, boot, FIXTURE_BYTES, witness8, FIXTURE_BYTES,
+                     &load) == LF_OK &&
+              load.loaded == 1U,
+          "LIBF-09 load the refusal pair");
+    check(set_all_devices(control) == LF_OK &&
+              set_all_devices(refused) == LF_OK,
+          "LIBF-09 set the same valid devices on both instances");
+    check(set_invalid_device(refused) == LF_INVALID_ARGUMENT,
+          "LIBF-09 refuse an out-of-range device value");
+    memset(videocontrol, 0, sizeof(videocontrol));
+    memset(videorefused, 0, sizeof(videorefused));
+    memset(audio, 0, sizeof(audio));
+    {
+      lf_run_result result = {.struct_size = sizeof(result)};
+      status = advance_one(control, videocontrol, audio, &result);
+      check(status == LF_OK && result.actual_units == 1U,
+            "LIBF-09 advance the control instance");
+      memset(audio, 0, sizeof(audio));
+      result.struct_size = sizeof(result);
+      status = advance_one(refused, videorefused, audio, &result);
+      check(status == LF_OK && result.actual_units == 1U,
+            "LIBF-09 advance the refusal instance");
+    }
+    check(memcmp(videocontrol, videorefused, sizeof(videocontrol)) == 0,
+          "LIBF-09 a refused device set leaves pending input unchanged");
+  }
+  (void)lf_destroy(&control);
+  (void)lf_destroy(&refused);
+  (void)lf_destroy(&two_k);
+  (void)lf_destroy(&eight_k);
+  return 0;
+}
+
 static void check_typed_refusal(const char *name, lf_status expected,
                                 lf_media_slot *slots, size_t slot_count,
                                 const void *content, size_t content_bytes) {
@@ -900,6 +1040,7 @@ int main(int argc, char **argv) {
   check_media_slots();
   check_time_info(boot_image, witness);
   check_bcf1_and_typed(boot_image, witness);
+  check_libf09_matrix(boot_image, witness);
   check_typed_refusals(boot_image, witness);
   check_bcf1_refusals(boot_image, witness);
   (void)printf("1..%zu\n", assertion_count);
