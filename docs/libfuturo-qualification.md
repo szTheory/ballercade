@@ -192,6 +192,49 @@ under the moved prefix for the staged prefix, the producer build directory and
 the Ballercade checkout path, and fails when the scan finds no files. The
 package carries only commits, digests, relative paths and constants.
 
+### Relocated package proof
+
+The consumer proof builds against a relocated prefix, never the source tree.
+The script installs the SDK into a fresh path, moves the complete prefix to a
+different path that contains a space, and requires the original staged path to
+be gone. It then configures a new consumer build directory whose path also
+contains a space, and requires that the build directory and its `CMakeCache.txt`
+do not exist before the configure. Package registries, inherited
+package/root/environment hints and the install prefix are disabled, so the
+configure can resolve the package only from the explicit
+`<moved-prefix>/lib/cmake/libfuturo` path.
+
+After the configure, the script reads `libfuturo_DIR` from the consumer cache
+and requires it to resolve under the moved prefix. It also reads the target
+report's `package_version` and `package_config_dir` and requires `0.4.1` and a
+path under the moved prefix. The consumer project registers two CTests: the
+relocated v1 scenario and `ballercade_libfuturo_installed_package`. The package
+audit re-reads the marker, the sorted eleven-key manifest, the `0.4.1` version
+file, every notice path and the installed archive digest at test time. The moved
+consumer runs the same v1 scenario as the source route, and the script requires
+the same format, pin, profile, configuration, API and behavior revision and a
+positive canonical trace length in both reports before comparing them
+byte-for-byte.
+
+The receipt records the package identity, the marker and manifest relative
+paths, the manifest digest and key inventory, the unique `ballercade_*` symbol
+count with zero duplicates, the number of installed files scanned with zero
+producer-path matches, and the source/moved report equality. Every value is a
+commit, digest, relative path, count or boolean; no absolute local path appears.
+
+### v1 report disposition (PACK-05)
+
+The v1 qualification report stays byte-identical across this phase. The package
+version, marker and manifest are install-time metadata: they are written after
+the upstream install and never edit the SDK source, the provider patch or any
+input that feeds the build fingerprint. The report's `source_commit` and
+`build_id` lines are therefore the same as the Phase 19 qualification, and the
+moved consumer's report equals the source report byte-for-byte.
+
+If a future change does touch a fingerprint input, the resulting report delta
+must be recorded here, naming the affected identity lines, before the provider
+gate is accepted.
+
 ### Report delta at the v0.4.0 pin
 
 Re-pinning the SDK changes exactly two lines of the source report:
