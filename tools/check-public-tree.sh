@@ -44,10 +44,12 @@ fi
 # data, documentation or tools must be provenance-checked. The pinned CC0 list,
 # its pin, the generated fixture identities, the generated table, the FIPS
 # vectors and the reference documents and scripts that record pinned hashes are
-# the only allow-listed files. One list drives both the index and history scans
-# so they cannot drift.
+# the only allow-listed files. Evidence records are excluded here because the
+# evidence scan below owns them and they legitimately record provenance hashes.
+# One list drives both the index and history scans so they cannot drift.
 hex_pattern='(^|[^0-9a-fA-F])[0-9a-fA-F]{40}([0-9a-fA-F]{24})?([^0-9a-fA-F]|$)'
-hex_allowed_list=' data/mame/astrocde.xml data/mame/PIN.txt data/controls/generated_fixtures.tsv src/content/control_table.inc tests/sha1_vectors.inc docs/libfuturo-fit.md docs/libfuturo-qualification.md docs/libretro-harness.md docs/reference-evidence/generated-magic-04-2439e80.claim docs/reference-oracle-spike.md docs/stock-home.md tools/reference/README.md tools/reference/test-oracle-guards.sh tools/run-reference-compare.sh tools/test-libfuturo-provider.sh tools/verify-deck-candidate.py '
+hex_allowed_list=' data/mame/astrocde.xml data/mame/PIN.txt data/controls/generated_fixtures.tsv src/content/control_table.inc tests/sha1_vectors.inc docs/libfuturo-fit.md docs/libfuturo-qualification.md docs/libretro-harness.md docs/reference-oracle-spike.md docs/stock-home.md tools/reference/README.md tools/reference/test-oracle-guards.sh tools/run-reference-compare.sh tools/test-libfuturo-provider.sh tools/verify-deck-candidate.py '
+hex_exclude=':(exclude)docs/reference-evidence'
 hex_allowed() {
     case "$hex_allowed_list" in
         *" $1 "*) return 0 ;;
@@ -64,7 +66,7 @@ trap 'rm -f "$hex_err"' 0
 
 if [ "$mode" = --index ]; then
     if hex_files=$(git grep --cached -I -l -E -e "$hex_pattern" -- \
-        src tests data include docs tools 2>"$hex_err"); then
+        src tests data include docs tools "$hex_exclude" 2>"$hex_err"); then
         :
     else
         status=$?
@@ -75,7 +77,7 @@ if [ "$mode" = --index ]; then
     done
 else
     if hex_patch=$(git log --full-history -m -p --no-ext-diff --no-textconv --format= \
-        "$revision" -- src tests data include docs tools 2>"$hex_err"); then
+        "$revision" -- src tests data include docs tools "$hex_exclude" 2>"$hex_err"); then
         if [ -s "$hex_err" ]; then scan_failed; fi
     else
         scan_failed

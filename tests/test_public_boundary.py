@@ -327,7 +327,6 @@ class PublicTreeGuard(GitCase):
             "docs/libfuturo-fit.md",
             "docs/libfuturo-qualification.md",
             "docs/libretro-harness.md",
-            "docs/reference-evidence/generated-magic-04-2439e80.claim",
             "docs/reference-oracle-spike.md",
             "docs/stock-home.md",
             "tools/reference/README.md",
