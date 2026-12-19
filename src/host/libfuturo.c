@@ -49,6 +49,7 @@ struct lf_ballercade_state {
   uint8_t pending_rotary[4];
   uint32_t pending_keypad;
   uint64_t frames;
+  uint64_t max_frames;
   int loaded;
   int v2;
 };
@@ -140,7 +141,7 @@ lf_status lf_ballercade_query_profile(const char *profile_id,
         .behavior_revision = v2 ? 6U : 5U,
         .input_mask = LF_BALLERCADE_INPUT_MASK,
         .max_work_units = LF_BALLERCADE_MAX_WORK,
-        .max_guest_units = LF_BALLERCADE_MAX_FRAMES,
+        .max_guest_units = v2 ? UINT32_MAX : LF_BALLERCADE_MAX_FRAMES,
         .atomic_quantum_units = 1U,
         .max_overshoot_units = 0U,
         .time_unit = LF_TIME_FRAME,
@@ -338,6 +339,32 @@ lf_status lf_ballercade_get_media_slots(const char *profile_id,
   return LF_OK;
 }
 
+lf_status lf_ballercade_get_time_info(const char *profile_id,
+                                      const char *configuration_id,
+                                      lf_time_info *out) {
+  lf_time_info local = {0};
+  if (out == NULL || out->struct_size < sizeof(*out)) {
+    return LF_INVALID_ARGUMENT;
+  }
+  if (!ballercade_profile_supported(profile_id)) {
+    return LF_INVALID_ARGUMENT;
+  }
+  if (!valid_configuration(configuration_id)) {
+    return LF_UNSUPPORTED;
+  }
+  if (!ballercade_profile_is_v2(profile_id)) {
+    return LF_UNSUPPORTED;
+  }
+  local.struct_size = sizeof(local);
+  local.work_unit = LF_TIME_FRAME;
+  local.core_tick_unit = LF_TIME_GUEST_TICK;
+  local.core_tick_id = "z80-tstate";
+  local.core_tick_rate_numerator = BALLERCADE_CPU_CLOCK_NUMERATOR;
+  local.core_tick_rate_denominator = BALLERCADE_CPU_CLOCK_DENOMINATOR;
+  memcpy(out, &local, lf_prefix_size(out->struct_size, sizeof(local)));
+  return LF_OK;
+}
+
 lf_status lf_ballercade_create(const char *profile_id,
                                lf_allocate_fn allocate,
                                lf_deallocate_fn deallocate,
@@ -360,6 +387,8 @@ lf_status lf_ballercade_create(const char *profile_id,
   state->deallocate = deallocate;
   state->allocator_context = allocator_context;
   state->v2 = ballercade_profile_is_v2(profile_id) ? 1 : 0;
+  state->max_frames =
+      state->v2 ? (uint64_t)UINT32_MAX : (uint64_t)LF_BALLERCADE_MAX_FRAMES;
   for (size_t port = 0U; port < 4U; ++port) {
     state->pending_rotary[port] = (uint8_t)LF_BALLERCADE_NEUTRAL_ROTARY;
   }
@@ -648,6 +677,10 @@ static void initialize_run_result(lf_run_result *out,
       .audio_rate_denominator = 1U,
       .audio_channels = 1U,
       .cumulative_units = state == NULL ? 0U : state->frames,
+      .core_ticks_valid = 0U,
+      .cumulative_core_ticks = 0U,
+      .core_tick_time_unit =
+          (state != NULL && state->v2) ? LF_TIME_GUEST_TICK : 0,
   };
 }
 
@@ -677,9 +710,8 @@ lf_status lf_ballercade_advance(lf_ballercade_state *state,
     return LF_OK;
   }
   if (request->work_units > LF_BALLERCADE_MAX_WORK ||
-      state->frames >= LF_BALLERCADE_MAX_FRAMES ||
-      (uint64_t)request->work_units >
-          LF_BALLERCADE_MAX_FRAMES - state->frames) {
+      state->frames >= state->max_frames ||
+      (uint64_t)request->work_units > state->max_frames - state->frames) {
     *out = result;
     return LF_LIMIT_EXCEEDED;
   }
@@ -748,6 +780,11 @@ lf_status lf_ballercade_advance(lf_ballercade_state *state,
   result.video_valid = 1U;
   result.audio_valid = 1U;
   result.cumulative_units = state->frames;
+  if (state->v2) {
+    result.core_ticks_valid = 1U;
+    result.core_tick_time_unit = LF_TIME_GUEST_TICK;
+    result.cumulative_core_ticks = ballercade_total_tstates(state->machine);
+  }
   result.stop_reason = LF_STOP_BUDGET_REACHED;
   result.video_stride_bytes = request->video_stride_bytes;
   result.video_extent_bytes = video_extent;

@@ -28,6 +28,7 @@ _Static_assert(sizeof(lf_input_device) == 32, "v2 lf_input_device is 32 bytes");
 _Static_assert(sizeof(lf_media_slot) == 32, "v2 lf_media_slot is 32 bytes");
 _Static_assert(sizeof(lf_media_slot_info) == 40,
                "v2 lf_media_slot_info is 40 bytes");
+_Static_assert(sizeof(lf_time_info) == 32, "v2 lf_time_info is 32 bytes");
 _Static_assert(sizeof(lf_load_request) == 48,
                "v2 lf_load_request is 48 bytes");
 
@@ -189,7 +190,8 @@ static int check_profile(void) {
         "report the v2 profile and configuration ids");
   check(v2.api_revision == 2U && v2.behavior_revision == 6U &&
             v2.input_mask == 3U && v2.max_work_units == 1U &&
-            v2.max_guest_units == 8U && v2.max_overshoot_units == 0U &&
+            v2.max_guest_units == UINT32_MAX &&
+            v2.max_overshoot_units == 0U &&
             v2.atomic_quantum_units == 1U,
         "report exact v2 revisions, input and work bounds");
   check(v2.time_unit == LF_TIME_FRAME &&
@@ -378,9 +380,108 @@ static int check_media_slots(void) {
   return 0;
 }
 
+static lf_status load_typed(lf_instance *instance, const uint8_t *firmware,
+                            size_t firmware_bytes, const uint8_t *cart,
+                            size_t cart_bytes, lf_load_result *result);
+
+static uint64_t expected_frame_ticks(uint64_t frame_number) {
+  return (frame_number * UINT64_C(59605) + 1U) / 2U;
+}
+
+static lf_status advance_units(lf_instance *instance, uint8_t *video,
+                               int16_t *audio, uint32_t work_units,
+                               lf_run_result *result) {
+  lf_run_request request = {
+      .struct_size = sizeof(request),
+      .work_units = work_units,
+      .video_data = video,
+      .video_capacity_bytes = VIDEO_BYTES,
+      .video_stride_bytes = VIDEO_STRIDE,
+      .audio_data = audio,
+      .audio_capacity_samples = MAX_AUDIO_SAMPLES,
+  };
+  result->struct_size = sizeof(*result);
+  return lf_advance(instance, &request, result);
+}
+
+static int check_time_info(const uint8_t *boot, const uint8_t *witness8) {
+  static uint8_t video[VIDEO_BYTES];
+  static int16_t audio[MAX_AUDIO_SAMPLES];
+  lf_time_info info = {.struct_size = sizeof(info)};
+  lf_time_info before = {.struct_size = sizeof(before)};
+  lf_time_info untouched;
+  lf_instance *instance = NULL;
+  lf_load_result load = {.struct_size = sizeof(load)};
+  lf_status status = lf_get_time_info(BALLERCADE_PROFILE_ID_V2, NULL, &info);
+  check(status == LF_OK && info.work_unit == LF_TIME_FRAME &&
+            info.core_tick_unit == LF_TIME_GUEST_TICK &&
+            info.core_tick_id != NULL &&
+            strcmp(info.core_tick_id, "z80-tstate") == 0 &&
+            info.core_tick_rate_numerator == 14318181U &&
+            info.core_tick_rate_denominator == 8U,
+        "report the exact v2 time info");
+
+  memset(&before, 0x5a, sizeof(before));
+  before.struct_size = sizeof(before);
+  memcpy(&untouched, &before, sizeof(untouched));
+  status = lf_get_time_info(BALLERCADE_PROFILE_ID_V1, NULL, &before);
+  check(status == LF_UNSUPPORTED &&
+            memcmp(&before, &untouched, sizeof(before)) == 0,
+        "refuse the v1 time info without writing");
+
+  check(lf_get_time_info(BALLERCADE_PROFILE_ID_V2, NULL, NULL) ==
+            LF_INVALID_ARGUMENT,
+        "refuse a NULL time-info output");
+  info.struct_size = sizeof(info) - 1U;
+  check(lf_get_time_info(BALLERCADE_PROFILE_ID_V2, NULL, &info) ==
+            LF_INVALID_ARGUMENT,
+        "refuse an undersized time-info output");
+  info.struct_size = sizeof(info);
+  check(lf_get_time_info("unknown-profile", NULL, &info) ==
+            LF_INVALID_ARGUMENT,
+        "refuse an unknown profile time-info query");
+  check(lf_get_time_info(BALLERCADE_PROFILE_ID_V2, "wrong-configuration",
+                         &info) == LF_UNSUPPORTED,
+        "refuse an unknown configuration time-info query");
+
+  status = lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &instance);
+  check(status == LF_OK && instance != NULL,
+        "create the time-info frame instance");
+  if (instance == NULL) return 0;
+  check(load_typed(instance, boot, FIXTURE_BYTES, witness8, FIXTURE_BYTES,
+                   &load) == LF_OK &&
+            load.loaded == 1U,
+        "load typed spans for the time-info frames");
+  for (uint64_t frame = 1U; frame <= 2U; ++frame) {
+    lf_run_result result = {.struct_size = sizeof(result)};
+    memset(video, 0, sizeof(video));
+    memset(audio, 0, sizeof(audio));
+    status = advance_units(instance, video, audio, 1U, &result);
+    check(status == LF_OK && result.actual_units == 1U &&
+              result.cumulative_units == frame &&
+              result.core_ticks_valid == 1U &&
+              result.core_tick_time_unit == LF_TIME_GUEST_TICK &&
+              result.cumulative_core_ticks == expected_frame_ticks(frame),
+          "report exact core ticks for a v2 frame");
+  }
+  {
+    lf_run_result result = {.struct_size = sizeof(result)};
+    memset(video, 0, sizeof(video));
+    memset(audio, 0, sizeof(audio));
+    status = advance_units(instance, video, audio, 2U, &result);
+    check(status == LF_LIMIT_EXCEEDED && result.actual_units == 0U &&
+              result.cumulative_units == 2U &&
+              result.core_ticks_valid == 0U &&
+              result.cumulative_core_ticks == 0U,
+          "a rejected advance leaves ticks invalid and progress unchanged");
+  }
+  check(lf_destroy(&instance) == LF_OK && instance == NULL,
+        "destroy the time-info instance");
+  return 0;
+}
+
 static lf_status load_bcf1(lf_instance *instance, const uint8_t *envelope,
-                           lf_load_result *result) {
-  lf_load_request request = {
+                           lf_load_result *result) {  lf_load_request request = {
       .struct_size = sizeof(request),
       .content_data = envelope,
       .content_size_bytes = ENVELOPE_BYTES,
@@ -710,6 +811,7 @@ int main(int argc, char **argv) {
   check_profile();
   check_devices();
   check_media_slots();
+  check_time_info(boot_image, witness);
   check_bcf1_and_typed(boot_image, witness);
   check_typed_refusals(boot_image, witness);
   check_bcf1_refusals(boot_image, witness);
