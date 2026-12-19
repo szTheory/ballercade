@@ -28,6 +28,9 @@ size_t ballercade_control_map_parse(char *text, size_t length,
         if (rejected_lines != NULL) *rejected_lines = 0u;
         return 0u;
     }
+    /* A NULL destination stores nothing; valid lines then count as rejected,
+       the same as a zero capacity. */
+    if (entries == NULL) capacity = 0u;
 
     size_t position = 0u;
     while (position < length) {

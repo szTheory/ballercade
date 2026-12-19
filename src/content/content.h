@@ -155,7 +155,8 @@ typedef enum ballercade_preset_reason {
 /* Tokenizes `sha1 <40-lower-hex> <preset-id>` lines in place. The buffer must
    have one writable byte at `length` and must outlive the entries. Returns the
    number of entries stored (at most `capacity`); `rejected_lines` reports
-   malformed lines plus valid lines dropped after capacity. */
+   malformed lines plus valid lines dropped after capacity. A NULL `text` is a
+   no-op; a NULL `entries` stores nothing, as if `capacity` were zero. */
 size_t ballercade_control_map_parse(char *text, size_t length,
                                     ballercade_control_map_entry *entries,
                                     size_t capacity, size_t *rejected_lines);

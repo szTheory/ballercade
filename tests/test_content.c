@@ -659,6 +659,14 @@ static bool control_map_parse_case(void) {
     REQUIRE(stored == 0u && rejected == 0u);
     stored = ballercade_control_map_parse(comments, sizeof(comments) - 1u, entries, 8u, NULL);
     REQUIRE(stored == 0u);
+
+    /* A NULL entries pointer stores nothing and counts valid lines as
+       rejected instead of dereferencing it. */
+    char one[128];
+    written = snprintf(one, sizeof(one), "sha1 %s default\n", hex_a);
+    REQUIRE(written > 0 && (size_t)written < sizeof(one));
+    stored = ballercade_control_map_parse(one, (size_t)written, NULL, 8u, &rejected);
+    REQUIRE(stored == 0u && rejected == 1u);
     return true;
 }
 
