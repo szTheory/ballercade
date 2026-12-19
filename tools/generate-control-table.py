@@ -107,6 +107,7 @@ def parse_mame(path: Path, pin: dict) -> tuple[set[str], list[dict]]:
         name = software.get("name")
         if not name:
             fail("MAME XML has a software entry without a name")
+        reject_control(name, "MAME XML software name")
         if name in names:
             fail(f"MAME XML has a duplicate name: {name}")
         names.add(name)
@@ -131,12 +132,15 @@ def parse_mame(path: Path, pin: dict) -> tuple[set[str], list[dict]]:
         if description is None or not description.strip():
             fail(f"{name}: missing description")
         reject_control(description, f"{name} description")
+        cloneof = software.get("cloneof")
+        if cloneof is not None:
+            reject_control(cloneof, f"{name} cloneof")
         rows.append({
             "name": name,
             "size": size,
             "sha1": sha1,
             "description": description,
-            "cloneof": software.get("cloneof"),
+            "cloneof": cloneof,
         })
     return names, rows
 
@@ -243,6 +247,10 @@ def c_string(value: str) -> str:
             out.append("\\\\")
         elif char == '"':
             out.append('\\"')
+        elif char == "?":
+            # C17 compilers still form trigraphs, so an unescaped ??/ can
+            # become a backslash and escape the closing quote.
+            out.append("\\?")
         else:
             out.append(char)
     out.append('"')

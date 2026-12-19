@@ -103,6 +103,25 @@ class GeneratorCase(unittest.TestCase):
         self.assertIn("comment terminator", result.stderr)
         self.assertFalse(output.exists())
 
+    def test_trigraph_in_a_generated_string_is_escaped(self) -> None:
+        result, output = self.run_generator(xml=mame_xml(description="Bad ??/ trigraph"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = output.read_text(encoding="utf-8")
+        self.assertNotIn("??/", text)
+        self.assertIn("\\?\\?/", text)
+
+    def test_control_character_in_a_name_is_refused(self) -> None:
+        result, output = self.run_generator(xml=mame_xml(name="bad\nname"))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("control character", result.stderr)
+        self.assertFalse(output.exists())
+
+    def test_control_character_in_cloneof_is_refused(self) -> None:
+        result, output = self.run_generator(xml=mame_xml(cloneof="bad\nclone"))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("control character", result.stderr)
+        self.assertFalse(output.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
