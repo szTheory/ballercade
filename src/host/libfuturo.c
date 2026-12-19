@@ -777,6 +777,14 @@ lf_status lf_ballercade_advance(lf_ballercade_state *state,
   }
   if (!machine_result.frame_complete ||
       machine_result.audio_samples != audio_samples) {
+    /* With BALLERCADE_MAX_ADVANCE_TSTATES the machine always completes exactly
+       one frame (ticks_to_frame is at most 29803) and its sample accumulator
+       matches the frame formula, so the current cadence cannot reach this
+       path. If a future cadence change does, take progress from the machine's
+       own completed-frame counter so the frame index and the machine cannot
+       desynchronize. */
+    state->frames = machine_result.complete_frames;
+    result.cumulative_units = state->frames;
     *out = result;
     return LF_LIMIT_EXCEEDED;
   }
