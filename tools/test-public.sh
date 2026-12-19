@@ -44,6 +44,7 @@ ctest --test-dir "$build_dir" --output-on-failure --stop-on-failure \
 # shipped code. The script still accepts --sanitizers for manual use.
 if [ "$sanitizers" = OFF ]; then
     sh tools/check-magic-mutation.sh
+    sh tools/check-controls-mutation.sh
 fi
 
 if [ "$sanitizers" = ON ]; then
@@ -51,5 +52,5 @@ if [ "$sanitizers" = ON ]; then
         'Public sanitizer gate passed: native, Libretro, and pinned LibFuturo control/reference.'
 else
     printf '%s\n' \
-        'Public gate passed: native, Libretro, pinned LibFuturo control/reference, and Magic oracle mutation.'
+        'Public gate passed: native, Libretro, pinned LibFuturo control/reference, Magic oracle mutation, and control oracle mutation.'
 fi

@@ -14,6 +14,13 @@
     return false; \
 } } while (0)
 
+/* A marked assertion names the control rule it guards, so the mutation harness
+   can tell an intended kill from an unrelated crash. */
+#define REQUIRE_MARKED(marker, condition) do { if (!(condition)) { \
+    fprintf(stderr, "ASSERTION: " #marker " %s:%d: %s\n", __FILE__, __LINE__, #condition); \
+    return false; \
+} } while (0)
+
 enum {
     IMAGE_2K_BYTES = 2048,
     IMAGE_4K_BYTES = 4096,
@@ -279,6 +286,12 @@ static bool preset_default_case(void) {
     REQUIRE(preset->version == BALLERCADE_PRESET_VERSION);
     REQUIRE(strcmp(preset->id, BALLERCADE_PRESET_DEFAULT_ID) == 0);
     REQUIRE(ballercade_preset_validate(preset));
+
+    /* The X alias is keypad 1 (bit 22). This marked check is the first
+       assertion the keypad-bit mutant trips. */
+    ballercade_input alias_input = {{0u, 0u, 0u, 0u}, {128u, 128u, 128u, 128u}, 0u};
+    ballercade_preset_apply(preset, pad_bit(BALLERCADE_PAD_X), &alias_input);
+    REQUIRE_MARKED(CONTROL_KEYPAD_ORACLE, alias_input.keypad == (UINT32_C(1) << 22));
 
     /* Unbanked play and keypad aliases. */
     REQUIRE(check_rest(preset, pad_bit(BALLERCADE_PAD_UP), 0x01u, 0u));
