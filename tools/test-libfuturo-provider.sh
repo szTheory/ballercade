@@ -609,7 +609,7 @@ receipt="$tmp_root/receipt.md"
         "$installed_file_count"
     printf 'Source/moved report equality: %s\n' "$report_equality"
     if [ "$archive_members_identical" = yes ]; then
-        printf 'Source/staged LibFuturo archives: hashes differ (`%s` / `%s`) after Darwin `ranlib`; ordered member names and every member byte match\n' \
+        printf 'Source/staged LibFuturo archives: hashes differ (`%s` / `%s`) after Darwin `ranlib`; ordered object member names and every object member byte match (symbol table ignored)\n' \
             "$source_archive_sha" "$staged_archive_sha"
     else
         printf 'Source/staged LibFuturo archive bytes: identical (`%s`)\n' "$source_archive_sha"
