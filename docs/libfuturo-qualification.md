@@ -1,10 +1,11 @@
 # Experimental LibFuturo provider qualification
 
-This document describes Ballercade's experimental `ballercade-astrocade-home-v1`
-provider built into the pinned LibFuturo v0.4.0 source tree. The qualification
-uses generated firmware and cartridge fixtures. It does not qualify owner
-content, an installed frontend, a stable SDK distribution, or a release
-artifact. The staged SDK is disposable test evidence and is never published.
+This document describes Ballercade's experimental
+`ballercade-astrocade-home-v1` and `ballercade-astrocade-home-v2` providers built
+into the pinned LibFuturo v0.4.0 source tree. The qualification uses generated
+firmware and cartridge fixtures. It does not qualify owner content, an installed
+frontend, a stable SDK distribution, or a release artifact. The staged SDK is
+disposable test evidence and is never published.
 
 ## Reproduce the checks
 
@@ -133,7 +134,7 @@ within one pin stays byte-identical.
 ## Qualified profile contract
 
 The source and moved consumers query the real SDK and report this experimental
-profile:
+v1 profile:
 
 | Field | Value |
 | --- | --- |
@@ -146,6 +147,28 @@ profile:
 | Video | RGB24, 160 × 102, minimum stride 480 bytes |
 | Audio | Native interleaved mono S16 at 48,000/1 Hz; at most 800 scalar samples per call |
 | Media | Persistent media extent 0 bytes; maximum load envelope 16,404 bytes |
+
+### v2 profile contract
+
+The `ballercade-astrocade-home-v2` profile is additive. It keeps the v1 AV
+shape and the legacy input bits, and adds the v2 contract:
+
+| Field | Value |
+| --- | --- |
+| Profile / effective configuration | `ballercade-astrocade-home-v2` / `ballercade-home-default` |
+| Core | `ballercade` |
+| API / behavior revision | `2` / `6` |
+| Input | Legacy bits 0–1 plus three generic devices: digital mask (4 words × 5 bits), absolute rotary (4 channels × 255, neutral 128), keypad bitmap (1 word × 24 bits) |
+| Work | One complete frame per positive call; cumulative session up to `UINT32_MAX` frames; zero overshoot |
+| Time | `LF_TIME_FRAME`, `14318181/238420` frames per second; `lf_get_time_info` declares `LF_TIME_GUEST_TICK` core ticks with id `z80-tstate` at `14318181/8` per second |
+| Video | RGB24, 160 × 102, minimum stride 480 bytes |
+| Audio | Native interleaved mono S16 at 48,000/1 Hz; at most 800 scalar samples per call |
+| Media | Typed slots `firmware` {8,192} and `cart` {2,048, 4,096, 8,192}; the legacy BCF1 envelope is also accepted; persistent media extent 0 bytes |
+
+Each successful v2 frame reports `core_ticks_valid=1` and
+`cumulative_core_ticks` from the machine's own T-state counter. The adapter
+still preflights the caller's audio capacity with the frame formula; it never
+reports a tick computed in the host from that formula.
 
 Behavior revision 5 averages the sound level over each audio sample instead of
 taking one instant, so tones above the output range no longer alias loudly.
@@ -216,13 +239,39 @@ Distinct instances have independent machine and session state.
 | Valid zero-work request, including before load or after the eight-frame limit | `LF_OK`, no output write or progress |
 | Media copy/import and snapshot size/capture/restore on a valid handle | `LF_UNSUPPORTED`; snapshot size is cleared to zero |
 
+The three v2 queries share one refusal matrix:
+
+| Condition | Result |
+| --- | --- |
+| `lf_get_input_devices` / `lf_get_media_slots` with a NULL `required` | `LF_INVALID_ARGUMENT`; no writes |
+| Unknown profile | `LF_INVALID_ARGUMENT`; `*required=0` for the two topology queries |
+| Known profile with an unknown configuration | `LF_UNSUPPORTED`; `*required=0` for the two topology queries |
+| v1 profile on a v2-only query | `LF_UNSUPPORTED`; `*required=0` for the two topology queries |
+| Nonzero capacity with a NULL output array | `LF_INVALID_ARGUMENT`; no writes |
+| `capacity == 0` count query | `LF_OK`; `*required` is the element count |
+| Capacity below the count | `LF_BUFFER_TOO_SMALL`; `*required` is set and no element is written |
+| Element `struct_size` below the minimum | `LF_INVALID_ARGUMENT`; no element is written |
+| `lf_get_time_info` with a NULL or undersized output | `LF_INVALID_ARGUMENT`; no writes |
+| `lf_get_time_info` on v1 | `LF_UNSUPPORTED`; no writes |
+
+The typed v2 load path is separate from the envelope path:
+
+| Condition | Result |
+| --- | --- |
+| Mixed single span and slots | `LF_INVALID_ARGUMENT` |
+| Duplicate, unknown, NULL or zero-size slot | `LF_INVALID_ARGUMENT` |
+| Firmware other than 8,192 bytes, or a cart outside {2,048, 4,096, 8,192} | `LF_UNSUPPORTED` |
+| Missing required `firmware` or `cart` slot | `LF_INVALID_ARGUMENT` |
+| Valid pair | `LF_OK`; the machine copies both spans before returning |
+
 The adapter checks work limits before loaded state and output buffers. For a
 positive call it then checks load state, minimum and overflow-safe stride,
 video extent, and output pointers/capacities before advancing the machine.
 Refused loads preserve a previous valid session. Refused advances preserve
-frame progress and caller output bytes. The tests cover malformed and
-trailing-byte envelopes, unsupported input, one-short video and audio spans,
-`SIZE_MAX` stride, the ninth frame, and valid calls after refusals.
+frame progress, caller output bytes and the previous tick validity. The tests
+cover malformed and trailing-byte envelopes, unsupported input, one-short video
+and audio spans, `SIZE_MAX` stride, the ninth frame, the query refusals above,
+and valid calls after refusals.
 
 ## Remaining fit limits
 
@@ -233,22 +282,27 @@ Ballercade profile is absent. The provider route therefore proves this pinned
 Ballercade build and package layout only. It does not establish an upstream
 extension contract, stable binary compatibility, or a redistributable release.
 
-The LF profile exposes one content span and a flat digital button mask. BCF1
-currently carries exactly the generated 8 KiB firmware/cart pair; there are no
-typed media slots or flexible content sizes. Only Right and Trigger are
-available; absolute rotary values, keypad state, and additional controller
-ports are not mapped. The LF time unit also cannot report generic Z80 T-states.
-Persistent media and snapshots are explicitly unsupported. The capability
-query must not be read as support for those operations.
+The v1 profile keeps the original limits: one content span and a flat digital
+button mask, only Right and Trigger, no typed media slots, no absolute rotary or
+keypad state, no generic Z80 T-states, and the eight-frame cumulative cap. Its
+BCF1 envelope still carries exactly the generated 8 KiB firmware/cart pair.
 
-To extend the host fit, add an upstream contract for typed media identities,
-profile input topology, and provider-defined guest ticks, then qualify those
-behaviors with new generated fixtures and exact status/postcondition checks.
-The [v2 contract proposal](libfuturo-contract-v2-proposal.md) specifies that
-additive contract: generic input devices, typed media slots and a guest-tick
-unit, with an explicit promise that v1 callers stay accepted. It closes the
-typed-media, controller-topology and guest-tick gaps below and leaves this v1
-qualification as the compatibility baseline.
+The v2 profile adds generic device input (digital mask, absolute rotary and
+keypad bitmap), typed `firmware` and `cart` slots accepting 2, 4 and 8 KiB
+carts, exact guest ticks through `lf_get_time_info`, and a cumulative session
+bound of `UINT32_MAX` frames while per-call work stays one frame. It keeps the
+v1 AV shape and still accepts the BCF1 envelope and v1-sized callers.
+
+Persistent media, snapshots, hardware video and concurrent use remain
+explicitly unsupported for both profiles; the capability query must not be read
+as support for those operations. Upstream adoption of the v2 contract is
+deferred, and the proof still depends on the narrow compiled-in overlay.
+
+The [v2 contract proposal](libfuturo-contract-v2-proposal.md) is the design of
+record for that additive contract: generic input devices, typed media slots and
+a guest-tick unit, with an explicit promise that v1 callers stay accepted. It
+closes the typed-media, controller-topology and guest-tick gaps and leaves this
+v1 qualification as the compatibility baseline.
 Until then, keep this package proof separate from the owner-content route: the
 synthetic fixture is rights-cleared test material, while RetroArch/Libretro
 playback and the versioned ES-DE Deck launch remain separate acceptance work.

@@ -176,7 +176,7 @@ lf_status lf_ballercade_get_capability(const char *profile_id,
   }
   *supported = 0U;
   if (!ballercade_profile_supported(profile_id)) {
-    return LF_UNSUPPORTED;
+    return LF_INVALID_ARGUMENT;
   }
   if (!valid_configuration(configuration_id)) {
     return LF_UNSUPPORTED;
@@ -190,6 +190,7 @@ lf_status lf_ballercade_get_capability(const char *profile_id,
       return LF_OK;
     case LF_CAP_DEVICE_INPUT:
     case LF_CAP_MEDIA_SLOTS:
+    case LF_CAP_GUEST_TICKS:
       if (ballercade_profile_is_v2(profile_id)) {
         *supported = 1U;
         return LF_OK;

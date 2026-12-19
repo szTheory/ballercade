@@ -221,6 +221,92 @@ static int check_profile(void) {
   return 0;
 }
 
+static int check_capabilities(void) {
+  static const lf_capability supported[] = {
+      LF_CAP_LOGICAL_INPUT, LF_CAP_BOUNDED_EXECUTION, LF_CAP_SOFTWARE_VIDEO,
+      LF_CAP_AUDIO};
+  static const lf_capability v2_only[] = {
+      LF_CAP_DEVICE_INPUT, LF_CAP_MEDIA_SLOTS, LF_CAP_GUEST_TICKS};
+  static const lf_capability unsupported[] = {
+      LF_CAP_IN_MEMORY_MEDIA_COPY, LF_CAP_SNAPSHOT, LF_CAP_HARDWARE_VIDEO,
+      LF_CAP_CONCURRENT_USE};
+  char description[112];
+
+  for (size_t index = 0U; index < sizeof(supported) / sizeof(supported[0]);
+       ++index) {
+    uint32_t v2_supported_value = 0U;
+    uint32_t v1_supported_value = 0U;
+    const lf_status v2_status =
+        lf_get_capability(BALLERCADE_PROFILE_ID_V2, NULL, supported[index],
+                          &v2_supported_value);
+    const lf_status v1_status =
+        lf_get_capability(BALLERCADE_PROFILE_ID_V1, NULL, supported[index],
+                          &v1_supported_value);
+    (void)snprintf(description, sizeof(description),
+                   "both profiles support capability %u",
+                   (unsigned)supported[index]);
+    check(v2_status == LF_OK && v2_supported_value == 1U &&
+              v1_status == LF_OK && v1_supported_value == 1U,
+          description);
+  }
+  for (size_t index = 0U; index < sizeof(v2_only) / sizeof(v2_only[0]);
+       ++index) {
+    uint32_t v2_supported_value = 0U;
+    uint32_t v1_supported_value = 99U;
+    const lf_status v2_status =
+        lf_get_capability(BALLERCADE_PROFILE_ID_V2, NULL, v2_only[index],
+                          &v2_supported_value);
+    const lf_status v1_status =
+        lf_get_capability(BALLERCADE_PROFILE_ID_V1, NULL, v2_only[index],
+                          &v1_supported_value);
+    (void)snprintf(description, sizeof(description),
+                   "capability %u is v2-only", (unsigned)v2_only[index]);
+    check(v2_status == LF_OK && v2_supported_value == 1U &&
+              v1_status == LF_UNSUPPORTED && v1_supported_value == 0U,
+          description);
+  }
+  for (size_t index = 0U; index < sizeof(unsupported) / sizeof(unsupported[0]);
+       ++index) {
+    uint32_t v2_supported_value = 99U;
+    uint32_t v1_supported_value = 99U;
+    const lf_status v2_status =
+        lf_get_capability(BALLERCADE_PROFILE_ID_V2, NULL, unsupported[index],
+                          &v2_supported_value);
+    const lf_status v1_status =
+        lf_get_capability(BALLERCADE_PROFILE_ID_V1, NULL, unsupported[index],
+                          &v1_supported_value);
+    (void)snprintf(description, sizeof(description),
+                   "neither profile claims capability %u",
+                   (unsigned)unsupported[index]);
+    check(v2_status == LF_UNSUPPORTED && v2_supported_value == 0U &&
+              v1_status == LF_UNSUPPORTED && v1_supported_value == 0U,
+          description);
+  }
+
+  {
+    uint32_t supported_value = 99U;
+    check(lf_get_capability(BALLERCADE_PROFILE_ID_V2, NULL,
+                            (lf_capability)99, &supported_value) ==
+                  LF_INVALID_ARGUMENT &&
+              supported_value == 0U,
+          "refuse an unknown capability with zero support");
+    supported_value = 99U;
+    check(lf_get_capability("unknown-profile", NULL, LF_CAP_AUDIO,
+                            &supported_value) == LF_INVALID_ARGUMENT &&
+              supported_value == 0U,
+          "refuse a capability query for an unknown profile");
+    supported_value = 99U;
+    check(lf_get_capability(BALLERCADE_PROFILE_ID_V2, "wrong-configuration",
+                            LF_CAP_AUDIO, &supported_value) == LF_UNSUPPORTED &&
+              supported_value == 0U,
+          "refuse a capability query for an unknown configuration");
+    check(lf_get_capability(BALLERCADE_PROFILE_ID_V2, NULL, LF_CAP_AUDIO,
+                            NULL) == LF_INVALID_ARGUMENT,
+          "refuse a NULL capability output");
+  }
+  return 0;
+}
+
 static int check_devices(void) {
   lf_input_device devices[3] = {
       {.struct_size = sizeof(lf_input_device)},
@@ -809,6 +895,7 @@ int main(int argc, char **argv) {
   check(input_witness_cart_build(witness, sizeof(witness)) == 1,
         "build the 8 KiB input witness cart");
   check_profile();
+  check_capabilities();
   check_devices();
   check_media_slots();
   check_time_info(boot_image, witness);
