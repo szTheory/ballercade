@@ -451,6 +451,63 @@ int main(int argc, char **argv) {
         check(memcmp(video, native_v2_video, sizeof(video)) == 0,
               "match the native RGB24 frame byte for byte on the v2 profile");
       }
+
+      {
+        lf_instance *typed = NULL;
+        uint8_t typed_video[VIDEO_BYTES];
+        int16_t typed_audio[MAX_AUDIO_SAMPLES];
+        lf_media_slot slots[2] = {
+            {.struct_size = sizeof(lf_media_slot),
+             .slot_id = "firmware",
+             .data = boot_image,
+             .size_bytes = FIXTURE_BYTES},
+            {.struct_size = sizeof(lf_media_slot),
+             .slot_id = "cart",
+             .data = cart_image,
+             .size_bytes = FIXTURE_BYTES},
+        };
+        lf_load_request typed_request = {
+            .struct_size = sizeof(typed_request),
+            .slot_count = 2U,
+            .slots = slots,
+        };
+        lf_load_result typed_load = {.struct_size = sizeof(typed_load)};
+        check(lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &typed) == LF_OK &&
+                  typed != NULL,
+              "create a typed-span instance on the v2 profile");
+        if (typed != NULL) {
+          check(lf_load(typed, &typed_request, &typed_load) == LF_OK &&
+                    typed_load.loaded == 1U,
+                "load separate typed spans on the v2 profile");
+          v2_input->struct_size = sizeof(*v2_input);
+          v2_input->buttons = buttons;
+          check(lf_set_input(typed,
+                             (const lf_input *)(const void *)v2_input) ==
+                    LF_OK,
+                "set the same v1-sized input on the typed instance");
+          memset(typed_video, 0, sizeof(typed_video));
+          memset(typed_audio, 0, sizeof(typed_audio));
+          {
+            lf_run_request typed_run = {
+                .struct_size = sizeof(typed_run),
+                .work_units = 1U,
+                .video_data = typed_video,
+                .video_capacity_bytes = sizeof(typed_video),
+                .video_stride_bytes = (size_t)VIDEO_STRIDE,
+                .audio_data = typed_audio,
+                .audio_capacity_samples = MAX_AUDIO_SAMPLES,
+            };
+            lf_run_result typed_result = {.struct_size = sizeof(typed_result)};
+            check(lf_advance(typed, &typed_run, &typed_result) == LF_OK &&
+                      typed_result.actual_units == 1U,
+                  "advance the typed-span instance");
+          }
+          check(memcmp(video, typed_video, sizeof(video)) == 0,
+                "typed 8 KiB spans match the BCF1 frame");
+        }
+        check(lf_destroy(&typed) == LF_OK && typed == NULL,
+              "destroy the typed-span instance");
+      }
     }
     check(lf_destroy(&v2) == LF_OK && v2 == NULL,
           "destroy the v2 profile instance");

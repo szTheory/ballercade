@@ -25,6 +25,15 @@ enum {
 _Static_assert(sizeof(lf_input) == 32, "v2 lf_input is 32 bytes");
 _Static_assert(sizeof(lf_input_value) == 24, "v2 lf_input_value is 24 bytes");
 _Static_assert(sizeof(lf_input_device) == 32, "v2 lf_input_device is 32 bytes");
+_Static_assert(sizeof(lf_media_slot) == 32, "v2 lf_media_slot is 32 bytes");
+_Static_assert(sizeof(lf_media_slot_info) == 40,
+               "v2 lf_media_slot_info is 40 bytes");
+_Static_assert(sizeof(lf_load_request) == 48,
+               "v2 lf_load_request is 48 bytes");
+
+static const uint32_t k_ports[4] = {0x08U, 0x10U, 0x01U, 0x00U};
+static const uint32_t k_rotary[4] = {0x80U, 0x81U, 0xFFU, 0x00U};
+static const uint32_t k_keypad = UINT32_C(0x2A5C3F);
 
 static size_t assertion_count;
 static size_t failed_assertions;
@@ -109,6 +118,62 @@ static lf_status advance_one(lf_instance *instance, uint8_t *video,
   };
   result->struct_size = sizeof(*result);
   return lf_advance(instance, &request, result);
+}
+
+static lf_status set_all_devices(lf_instance *instance) {
+  lf_input_value values[3] = {
+      {
+          .struct_size = sizeof(lf_input_value),
+          .device_id = 1U,
+          .value_count = 4U,
+          .values = k_ports,
+      },
+      {
+          .struct_size = sizeof(lf_input_value),
+          .device_id = 2U,
+          .value_count = 4U,
+          .values = k_rotary,
+      },
+      {
+          .struct_size = sizeof(lf_input_value),
+          .device_id = 3U,
+          .value_count = 1U,
+          .values = &k_keypad,
+      },
+  };
+  lf_input input = {
+      .struct_size = sizeof(input),
+      .buttons = 0U,
+      .value_count = 3U,
+      .values = values,
+  };
+  return lf_set_input(instance, &input);
+}
+
+static void check_device_bytes(const uint8_t *video, const char *prefix) {
+  char description[112];
+  for (unsigned index = 0U; index < 4U; ++index) {
+    const int decoded = decode_screen_byte(
+        video, input_witness_cart_port_offset(index));
+    (void)snprintf(description, sizeof(description), "%s digital port %u",
+                   prefix, index);
+    check(decoded == (int)(k_ports[index] & 0xffU), description);
+  }
+  for (unsigned index = 0U; index < 4U; ++index) {
+    const int decoded = decode_screen_byte(
+        video, input_witness_cart_port_offset(4U + index));
+    const unsigned expected = (k_keypad >> (6U * index)) & 0x3fU;
+    (void)snprintf(description, sizeof(description), "%s keypad column %u",
+                   prefix, index);
+    check(decoded == (int)expected, description);
+  }
+  for (unsigned index = 0U; index < 4U; ++index) {
+    const int decoded = decode_screen_byte(
+        video, input_witness_cart_port_offset(8U + index));
+    (void)snprintf(description, sizeof(description), "%s rotary channel %u",
+                   prefix, index);
+    check(decoded == (int)k_rotary[index], description);
+  }
 }
 
 static int check_profile(void) {
@@ -237,88 +302,390 @@ static int check_devices(void) {
   return 0;
 }
 
-static int check_digital_input(const uint8_t *boot, const uint8_t *witness,
-                               size_t witness_bytes) {
+static int check_media_slots(void) {
+  lf_media_slot_info slots[2] = {
+      {.struct_size = sizeof(lf_media_slot_info)},
+      {.struct_size = sizeof(lf_media_slot_info)},
+  };
+  lf_media_slot_info short_slots[1] = {
+      {.struct_size = sizeof(lf_media_slot_info)},
+  };
+  uint8_t before[sizeof(short_slots)];
+  size_t required = 99U;
+  lf_status status = lf_get_media_slots(BALLERCADE_PROFILE_ID_V2, NULL, NULL,
+                                        0U, &required);
+  check(status == LF_OK && required == 2U,
+        "count two v2 media slots with a capacity of zero");
+  status = lf_get_media_slots(BALLERCADE_PROFILE_ID_V2, NULL, slots, 2U,
+                              &required);
+  check(status == LF_OK && required == 2U, "fill two v2 media slots");
+  check(slots[0].slot_id != NULL && strcmp(slots[0].slot_id, "firmware") == 0 &&
+            slots[0].required == 1U && slots[0].copy_on_load == 1U &&
+            slots[0].extent_count == 1U && slots[0].extents != NULL &&
+            slots[0].extents[0] == 8192U,
+        "report the firmware slot exactly");
+  check(slots[1].slot_id != NULL && strcmp(slots[1].slot_id, "cart") == 0 &&
+            slots[1].required == 1U && slots[1].copy_on_load == 1U &&
+            slots[1].extent_count == 3U && slots[1].extents != NULL &&
+            slots[1].extents[0] == 2048U && slots[1].extents[1] == 4096U &&
+            slots[1].extents[2] == 8192U,
+        "report the cart slot exactly");
+
+  required = 99U;
+  status = lf_get_media_slots("unknown-profile", NULL, NULL, 0U, &required);
+  check(status == LF_INVALID_ARGUMENT && required == 0U,
+        "refuse an unknown profile media query");
+  required = 99U;
+  status = lf_get_media_slots(BALLERCADE_PROFILE_ID_V2, "wrong-configuration",
+                              NULL, 0U, &required);
+  check(status == LF_UNSUPPORTED && required == 0U,
+        "refuse an unknown configuration media query");
+  required = 99U;
+  status = lf_get_media_slots(BALLERCADE_PROFILE_ID_V1, NULL, NULL, 0U,
+                              &required);
+  check(status == LF_UNSUPPORTED && required == 0U,
+        "refuse the v1 media topology");
+  status = lf_get_media_slots(BALLERCADE_PROFILE_ID_V2, NULL, NULL, 2U,
+                              &required);
+  check(status == LF_INVALID_ARGUMENT,
+        "refuse a nonzero capacity with a NULL slot array");
+  memset(short_slots, 0x5a, sizeof(short_slots));
+  short_slots[0].struct_size = sizeof(lf_media_slot_info);
+  memcpy(before, short_slots, sizeof(before));
+  required = 99U;
+  status = lf_get_media_slots(BALLERCADE_PROFILE_ID_V2, NULL, short_slots, 1U,
+                              &required);
+  check(status == LF_BUFFER_TOO_SMALL && required == 2U &&
+            memcmp(short_slots, before, sizeof(before)) == 0,
+        "report a short slot buffer without writing any element");
+  {
+    lf_media_slot_info bad_slots[2] = {
+        {.struct_size = sizeof(lf_media_slot_info)},
+        {.struct_size = sizeof(lf_media_slot_info) - 1U},
+    };
+    uint8_t before_bad[sizeof(bad_slots)];
+    memset(bad_slots, 0x5a, sizeof(bad_slots));
+    bad_slots[0].struct_size = sizeof(lf_media_slot_info);
+    bad_slots[1].struct_size = sizeof(lf_media_slot_info) - 1U;
+    memcpy(before_bad, bad_slots, sizeof(before_bad));
+    required = 99U;
+    status = lf_get_media_slots(BALLERCADE_PROFILE_ID_V2, NULL, bad_slots, 2U,
+                                &required);
+    check(status == LF_INVALID_ARGUMENT &&
+              memcmp(bad_slots, before_bad, sizeof(before_bad)) == 0,
+          "refuse an undersized media element without writing any element");
+  }
+  return 0;
+}
+
+static lf_status load_bcf1(lf_instance *instance, const uint8_t *envelope,
+                           lf_load_result *result) {
+  lf_load_request request = {
+      .struct_size = sizeof(request),
+      .content_data = envelope,
+      .content_size_bytes = ENVELOPE_BYTES,
+  };
+  result->struct_size = sizeof(*result);
+  return lf_load(instance, &request, result);
+}
+
+static lf_status load_typed(lf_instance *instance, const uint8_t *firmware,
+                            size_t firmware_bytes, const uint8_t *cart,
+                            size_t cart_bytes, lf_load_result *result) {
+  lf_media_slot slots[2] = {
+      {
+          .struct_size = sizeof(lf_media_slot),
+          .slot_id = "firmware",
+          .data = firmware,
+          .size_bytes = firmware_bytes,
+      },
+      {
+          .struct_size = sizeof(lf_media_slot),
+          .slot_id = "cart",
+          .data = cart,
+          .size_bytes = cart_bytes,
+      },
+  };
+  lf_load_request request = {
+      .struct_size = sizeof(request),
+      .slot_count = 2U,
+      .slots = slots,
+  };
+  result->struct_size = sizeof(*result);
+  return lf_load(instance, &request, result);
+}
+
+static int check_bcf1_and_typed(const uint8_t *boot, const uint8_t *witness8) {
   static uint8_t envelope[ENVELOPE_BYTES];
+  static uint8_t witness[INPUT_WITNESS_CART_BYTES];
+  static uint8_t bcf1_video[VIDEO_BYTES];
+  static uint8_t typed_video[VIDEO_BYTES];
+  static int16_t bcf1_audio[MAX_AUDIO_SAMPLES];
+  static int16_t typed_audio[MAX_AUDIO_SAMPLES];
+  lf_instance *bcf1 = NULL;
+  lf_instance *typed = NULL;
+  lf_load_result load = {.struct_size = sizeof(load)};
+  lf_status status = LF_OK;
+
+  make_envelope(envelope, boot, witness8, FIXTURE_BYTES);
+  status = lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &bcf1);
+  check(status == LF_OK && bcf1 != NULL, "create the BCF1 instance");
+  if (bcf1 == NULL) return 0;
+  status = load_bcf1(bcf1, envelope, &load);
+  check(status == LF_OK && load.loaded == 1U &&
+            load.content_size_bytes == ENVELOPE_BYTES,
+        "load the 8 KiB witness cart through BCF1");
+  status = lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &typed);
+  check(status == LF_OK && typed != NULL, "create the typed instance");
+  if (typed == NULL) {
+    (void)lf_destroy(&bcf1);
+    return 0;
+  }
+  status = load_typed(typed, boot, FIXTURE_BYTES, witness8, FIXTURE_BYTES,
+                      &load);
+  check(status == LF_OK && load.loaded == 1U &&
+            load.content_size_bytes == FIXTURE_BYTES + FIXTURE_BYTES,
+        "load separate firmware and 8 KiB cart spans");
+  check(set_all_devices(bcf1) == LF_OK && set_all_devices(typed) == LF_OK,
+        "set the same devices on both instances");
+  {
+    lf_run_result bcf1_result = {.struct_size = sizeof(bcf1_result)};
+    lf_run_result typed_result = {.struct_size = sizeof(typed_result)};
+    memset(bcf1_video, 0, sizeof(bcf1_video));
+    memset(typed_video, 0, sizeof(typed_video));
+    memset(bcf1_audio, 0, sizeof(bcf1_audio));
+    memset(typed_audio, 0, sizeof(typed_audio));
+    status = advance_one(bcf1, bcf1_video, bcf1_audio, &bcf1_result);
+    check(status == LF_OK && bcf1_result.actual_units == 1U,
+          "advance the BCF1 instance");
+    status = advance_one(typed, typed_video, typed_audio, &typed_result);
+    check(status == LF_OK && typed_result.actual_units == 1U,
+          "advance the typed instance");
+    check(memcmp(bcf1_video, typed_video, sizeof(bcf1_video)) == 0,
+          "typed spans equal the BCF1-loaded frame");
+    check_device_bytes(typed_video, "typed 8 KiB");
+  }
+  (void)lf_destroy(&bcf1);
+  (void)lf_destroy(&typed);
+
+  for (size_t cart_bytes = 2048U; cart_bytes <= 4096U; cart_bytes += 2048U) {
+    lf_instance *small = NULL;
+    char description[96];
+    if (input_witness_cart_build(witness, cart_bytes) != 1) {
+      check(0, "build a small witness cart");
+      continue;
+    }
+    status = lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &small);
+    check(status == LF_OK && small != NULL, "create a small-cart instance");
+    if (small == NULL) continue;
+    status = load_typed(small, boot, FIXTURE_BYTES, witness, cart_bytes, &load);
+    (void)snprintf(description, sizeof(description),
+                   "load a %zu-byte typed cart", cart_bytes);
+    check(status == LF_OK && load.loaded == 1U &&
+              load.content_size_bytes == FIXTURE_BYTES + cart_bytes,
+          description);
+    check(set_all_devices(small) == LF_OK,
+          "set devices on the small-cart instance");
+    memset(typed_video, 0, sizeof(typed_video));
+    memset(typed_audio, 0, sizeof(typed_audio));
+    {
+      lf_run_result result = {.struct_size = sizeof(result)};
+      status = advance_one(small, typed_video, typed_audio, &result);
+      check(status == LF_OK && result.actual_units == 1U,
+            "advance the small-cart instance");
+    }
+    (void)snprintf(description, sizeof(description), "%zu-byte cart", cart_bytes);
+    check_device_bytes(typed_video, description);
+    (void)lf_destroy(&small);
+  }
+  return 0;
+}
+
+static void check_typed_refusal(const char *name, lf_status expected,
+                                lf_media_slot *slots, size_t slot_count,
+                                const void *content, size_t content_bytes) {
   static uint8_t video[VIDEO_BYTES];
   static int16_t audio[MAX_AUDIO_SAMPLES];
-  static const uint32_t ports[4] = {0x08U, 0x10U, 0x01U, 0x00U};
-  static const uint32_t rotary[4] = {0x80U, 0x81U, 0xFFU, 0x00U};
-  const uint32_t keypad = UINT32_C(0x2A5C3F);
   lf_instance *instance = NULL;
-  lf_status status = LF_OK;
-  lf_input_value values[3] = {
-      {
-          .struct_size = sizeof(lf_input_value),
-          .device_id = 1U,
-          .value_count = 4U,
-          .values = ports,
-      },
-      {
-          .struct_size = sizeof(lf_input_value),
-          .device_id = 2U,
-          .value_count = 4U,
-          .values = rotary,
-      },
-      {
-          .struct_size = sizeof(lf_input_value),
-          .device_id = 3U,
-          .value_count = 1U,
-          .values = &keypad,
-      },
-  };
-  lf_input input = {
-      .struct_size = sizeof(input),
-      .buttons = 0U,
-      .value_count = 3U,
-      .values = values,
-  };
-  lf_load_request request = {.struct_size = sizeof(request)};
   lf_load_result load = {.struct_size = sizeof(load)};
-
-  status = lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &instance);
-  check(status == LF_OK && instance != NULL, "create a v2 instance");
-  if (instance == NULL) return 0;
-  make_envelope(envelope, boot, witness, witness_bytes);
-  request.content_data = envelope;
-  request.content_size_bytes = ENVELOPE_BYTES;
-  status = lf_load(instance, &request, &load);
-  check(status == LF_OK && load.loaded == 1U, "load the BCF1 witness envelope");
-  status = lf_set_input(instance, &input);
-  check(status == LF_OK, "accept all three device kinds");
-  for (unsigned frame = 1U; frame <= 2U; ++frame) {
-    lf_run_result result = {.struct_size = sizeof(result)};
-    char description[64];
-    memset(video, 0, sizeof(video));
-    memset(audio, 0, sizeof(audio));
-    status = advance_one(instance, video, audio, &result);
-    check(status == LF_OK && result.actual_units == 1U,
-          "advance one v2 witness frame");
-    for (unsigned index = 0U; index < 4U; ++index) {
-      const size_t offset = input_witness_cart_port_offset(index);
-      const int decoded = decode_screen_byte(video, offset);
-      (void)snprintf(description, sizeof(description),
-                     "frame %u renders digital port %u", frame, index);
-      check(decoded == (int)(ports[index] & 0xffU), description);
-    }
-    for (unsigned index = 0U; index < 4U; ++index) {
-      const size_t offset = input_witness_cart_port_offset(4U + index);
-      const int decoded = decode_screen_byte(video, offset);
-      const unsigned expected = (keypad >> (6U * index)) & 0x3fU;
-      (void)snprintf(description, sizeof(description),
-                     "frame %u renders keypad column %u", frame, index);
-      check(decoded == (int)expected, description);
-    }
-    for (unsigned index = 0U; index < 4U; ++index) {
-      const size_t offset = input_witness_cart_port_offset(8U + index);
-      const int decoded = decode_screen_byte(video, offset);
-      (void)snprintf(description, sizeof(description),
-                     "frame %u renders rotary channel %u", frame, index);
-      check(decoded == (int)rotary[index], description);
-    }
+  lf_run_result result = {.struct_size = sizeof(result)};
+  lf_load_request request = {
+      .struct_size = sizeof(request),
+      .content_data = content,
+      .content_size_bytes = content_bytes,
+      .slot_count = slot_count,
+      .slots = slots,
+  };
+  char description[112];
+  lf_status status = lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &instance);
+  if (status != LF_OK || instance == NULL) {
+    check(0, "create an instance for a typed refusal");
+    return;
   }
-  check(lf_destroy(&instance) == LF_OK && instance == NULL,
-        "destroy the v2 instance");
+  status = lf_load(instance, &request, &load);
+  (void)snprintf(description, sizeof(description), "refuse %s", name);
+  check(status == expected, description);
+  status = advance_one(instance, video, audio, &result);
+  (void)snprintf(description, sizeof(description),
+                 "%s makes no progress", name);
+  check(status == LF_INVALID_ARGUMENT, description);
+  (void)lf_destroy(&instance);
+}
+
+static int check_typed_refusals(const uint8_t *boot, const uint8_t *witness8) {
+  static uint8_t envelope[ENVELOPE_BYTES];
+  lf_media_slot good[2] = {
+      {.struct_size = sizeof(lf_media_slot), .slot_id = "firmware",
+       .data = boot, .size_bytes = FIXTURE_BYTES},
+      {.struct_size = sizeof(lf_media_slot), .slot_id = "cart",
+       .data = witness8, .size_bytes = FIXTURE_BYTES},
+  };
+  lf_media_slot duplicate_firmware[2] = {
+      {.struct_size = sizeof(lf_media_slot), .slot_id = "firmware",
+       .data = boot, .size_bytes = FIXTURE_BYTES},
+      {.struct_size = sizeof(lf_media_slot), .slot_id = "firmware",
+       .data = boot, .size_bytes = FIXTURE_BYTES},
+  };
+  lf_media_slot duplicate_cart[2] = {
+      {.struct_size = sizeof(lf_media_slot), .slot_id = "cart",
+       .data = witness8, .size_bytes = FIXTURE_BYTES},
+      {.struct_size = sizeof(lf_media_slot), .slot_id = "cart",
+       .data = witness8, .size_bytes = FIXTURE_BYTES},
+  };
+  lf_media_slot unknown[2] = {
+      {.struct_size = sizeof(lf_media_slot), .slot_id = "firmware",
+       .data = boot, .size_bytes = FIXTURE_BYTES},
+      {.struct_size = sizeof(lf_media_slot), .slot_id = "rom",
+       .data = witness8, .size_bytes = FIXTURE_BYTES},
+  };
+  lf_media_slot null_data[2] = {
+      {.struct_size = sizeof(lf_media_slot), .slot_id = "firmware",
+       .data = NULL, .size_bytes = FIXTURE_BYTES},
+      {.struct_size = sizeof(lf_media_slot), .slot_id = "cart",
+       .data = witness8, .size_bytes = FIXTURE_BYTES},
+  };
+  lf_media_slot zero_size[2] = {
+      {.struct_size = sizeof(lf_media_slot), .slot_id = "firmware",
+       .data = boot, .size_bytes = 0U},
+      {.struct_size = sizeof(lf_media_slot), .slot_id = "cart",
+       .data = witness8, .size_bytes = FIXTURE_BYTES},
+  };
+  lf_media_slot bad_firmware[2] = {
+      {.struct_size = sizeof(lf_media_slot), .slot_id = "firmware",
+       .data = boot, .size_bytes = 6144U},
+      {.struct_size = sizeof(lf_media_slot), .slot_id = "cart",
+       .data = witness8, .size_bytes = FIXTURE_BYTES},
+  };
+  lf_media_slot bad_cart_6144[2] = {
+      {.struct_size = sizeof(lf_media_slot), .slot_id = "firmware",
+       .data = boot, .size_bytes = FIXTURE_BYTES},
+      {.struct_size = sizeof(lf_media_slot), .slot_id = "cart",
+       .data = witness8, .size_bytes = 6144U},
+  };
+  lf_media_slot bad_cart_8187[2] = {
+      {.struct_size = sizeof(lf_media_slot), .slot_id = "firmware",
+       .data = boot, .size_bytes = FIXTURE_BYTES},
+      {.struct_size = sizeof(lf_media_slot), .slot_id = "cart",
+       .data = witness8, .size_bytes = 8187U},
+  };
+  lf_media_slot missing_cart[1] = {
+      {.struct_size = sizeof(lf_media_slot), .slot_id = "firmware",
+       .data = boot, .size_bytes = FIXTURE_BYTES},
+  };
+
+  make_envelope(envelope, boot, witness8, FIXTURE_BYTES);
+  check_typed_refusal("mixed envelope and slots", LF_INVALID_ARGUMENT, good, 2U,
+                      envelope, ENVELOPE_BYTES);
+  check_typed_refusal("NULL slots with a nonzero count", LF_INVALID_ARGUMENT,
+                      NULL, 2U, NULL, 0U);
+  check_typed_refusal("a duplicate firmware slot", LF_INVALID_ARGUMENT,
+                      duplicate_firmware, 2U, NULL, 0U);
+  check_typed_refusal("a duplicate cart slot", LF_INVALID_ARGUMENT,
+                      duplicate_cart, 2U, NULL, 0U);
+  check_typed_refusal("an unknown slot id", LF_INVALID_ARGUMENT, unknown, 2U,
+                      NULL, 0U);
+  check_typed_refusal("NULL slot data", LF_INVALID_ARGUMENT, null_data, 2U, NULL,
+                      0U);
+  check_typed_refusal("a zero slot size", LF_INVALID_ARGUMENT, zero_size, 2U,
+                      NULL, 0U);
+  check_typed_refusal("firmware other than 8192 bytes", LF_UNSUPPORTED,
+                      bad_firmware, 2U, NULL, 0U);
+  check_typed_refusal("a 6144-byte cart", LF_UNSUPPORTED, bad_cart_6144, 2U,
+                      NULL, 0U);
+  check_typed_refusal("an 8187-byte cart", LF_UNSUPPORTED, bad_cart_8187, 2U,
+                      NULL, 0U);
+  check_typed_refusal("a missing required cart", LF_INVALID_ARGUMENT,
+                      missing_cart, 1U, NULL, 0U);
+  return 0;
+}
+
+static int check_bcf1_refusals(const uint8_t *boot, const uint8_t *witness8) {
+  static uint8_t envelope[ENVELOPE_BYTES];
+  static uint8_t mutated[ENVELOPE_BYTES + 1U];
+  lf_instance *instance = NULL;
+  lf_load_result load = {.struct_size = sizeof(load)};
+  lf_status status = LF_OK;
+
+  make_envelope(envelope, boot, witness8, FIXTURE_BYTES);
+  status = lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &instance);
+  check(status == LF_OK && instance != NULL,
+        "create an instance for BCF1 refusal cases");
+  if (instance == NULL) return 0;
+
+  check(load_bcf1(instance, NULL, &load) == LF_INVALID_ARGUMENT,
+        "refuse NULL BCF1 bytes");
+  check(load_bcf1(instance, envelope, &load) == LF_OK,
+        "accept exact BCF1 bytes before the mutation cases");
+
+  memset(mutated, 0, sizeof(mutated));
+  memcpy(mutated, envelope, ENVELOPE_BYTES);
+  {
+    lf_load_request request = {
+        .struct_size = sizeof(request),
+        .content_data = mutated,
+        .content_size_bytes = 0U,
+    };
+    load.struct_size = sizeof(load);
+    check(lf_load(instance, &request, &load) == LF_INVALID_ARGUMENT,
+          "refuse empty BCF1 content");
+    request.content_size_bytes = ENVELOPE_BYTES - 1U;
+    load.struct_size = sizeof(load);
+    check(lf_load(instance, &request, &load) == LF_INVALID_ARGUMENT,
+          "refuse truncated BCF1 content");
+    request.content_size_bytes = ENVELOPE_BYTES + 1U;
+    load.struct_size = sizeof(load);
+    check(lf_load(instance, &request, &load) == LF_INVALID_ARGUMENT,
+          "refuse a BCF1 trailing byte");
+  }
+  memcpy(mutated, envelope, ENVELOPE_BYTES);
+  mutated[0] = 'X';
+  check(load_bcf1(instance, mutated, &load) == LF_INVALID_ARGUMENT,
+        "refuse the BCF1 wrong magic");
+  memcpy(mutated, envelope, ENVELOPE_BYTES);
+  memcpy(mutated + 4U, "CA00", 4U);
+  memcpy(mutated + 12U, "FW00", 4U);
+  check(load_bcf1(instance, mutated, &load) == LF_INVALID_ARGUMENT,
+        "refuse reversed BCF1 descriptors");
+  memcpy(mutated, envelope, ENVELOPE_BYTES);
+  write_u32_le(mutated + 8U, FIXTURE_BYTES - 1U);
+  check(load_bcf1(instance, mutated, &load) == LF_INVALID_ARGUMENT,
+        "refuse a BCF1 descriptor with the wrong image length");
+  memcpy(mutated, envelope, ENVELOPE_BYTES);
+  write_u32_le(mutated + 16U, 4096U);
+  check(load_bcf1(instance, mutated, &load) == LF_INVALID_ARGUMENT,
+        "refuse a compact BCF1 with a 4 KiB cartridge");
+  {
+    lf_load_request request = {
+        .struct_size = sizeof(request),
+        .content_data = envelope,
+        .content_size_bytes = ENVELOPE_BYTES,
+        .configuration_id = "wrong-configuration",
+    };
+    load.struct_size = sizeof(load);
+    check(lf_load(instance, &request, &load) == LF_UNSUPPORTED,
+          "refuse an unsupported BCF1 configuration");
+  }
+  (void)lf_destroy(&instance);
   return 0;
 }
 
@@ -342,7 +709,10 @@ int main(int argc, char **argv) {
         "build the 8 KiB input witness cart");
   check_profile();
   check_devices();
-  check_digital_input(boot_image, witness, sizeof(witness));
+  check_media_slots();
+  check_bcf1_and_typed(boot_image, witness);
+  check_typed_refusals(boot_image, witness);
+  check_bcf1_refusals(boot_image, witness);
   (void)printf("1..%zu\n", assertion_count);
   if (failed_assertions != 0U) ok = 0;
   return ok ? 0 : 1;

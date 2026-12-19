@@ -188,6 +188,7 @@ lf_status lf_ballercade_get_capability(const char *profile_id,
       *supported = 1U;
       return LF_OK;
     case LF_CAP_DEVICE_INPUT:
+    case LF_CAP_MEDIA_SLOTS:
       if (ballercade_profile_is_v2(profile_id)) {
         *supported = 1U;
         return LF_OK;
@@ -269,6 +270,71 @@ lf_status lf_ballercade_get_input_devices(const char *profile_id,
     }
   }
   *required = (size_t)DEVICE_COUNT;
+  return LF_OK;
+}
+
+lf_status lf_ballercade_get_media_slots(const char *profile_id,
+                                        const char *configuration_id,
+                                        lf_media_slot_info *slots,
+                                        size_t capacity, size_t *required) {
+  static const size_t firmware_extents[] = {BALLERCADE_FIRMWARE_BYTES};
+  static const size_t cart_extents[] = {BALLERCADE_CART_2K_BYTES,
+                                        BALLERCADE_CART_4K_BYTES,
+                                        BALLERCADE_CART_BYTES};
+  enum { SLOT_COUNT = 2 };
+  if (required == NULL) {
+    return LF_INVALID_ARGUMENT;
+  }
+  *required = 0U;
+  if (!ballercade_profile_supported(profile_id)) {
+    return LF_INVALID_ARGUMENT;
+  }
+  if (!valid_configuration(configuration_id)) {
+    return LF_UNSUPPORTED;
+  }
+  if (!ballercade_profile_is_v2(profile_id)) {
+    return LF_UNSUPPORTED;
+  }
+  *required = (size_t)SLOT_COUNT;
+  if (capacity == 0U) {
+    return LF_OK;
+  }
+  if (slots == NULL) {
+    return LF_INVALID_ARGUMENT;
+  }
+  if (capacity < (size_t)SLOT_COUNT) {
+    return LF_BUFFER_TOO_SMALL;
+  }
+  for (size_t index = 0U; index < (size_t)SLOT_COUNT; ++index) {
+    if (slots[index].struct_size < sizeof(lf_media_slot_info)) {
+      return LF_INVALID_ARGUMENT;
+    }
+  }
+  {
+    const lf_media_slot_info topology[SLOT_COUNT] = {
+        {
+            .struct_size = sizeof(lf_media_slot_info),
+            .slot_id = "firmware",
+            .required = 1U,
+            .copy_on_load = 1U,
+            .extent_count = 1U,
+            .extents = firmware_extents,
+        },
+        {
+            .struct_size = sizeof(lf_media_slot_info),
+            .slot_id = "cart",
+            .required = 1U,
+            .copy_on_load = 1U,
+            .extent_count = 3U,
+            .extents = cart_extents,
+        },
+    };
+    for (size_t index = 0U; index < (size_t)SLOT_COUNT; ++index) {
+      memcpy(&slots[index], &topology[index],
+             lf_prefix_size(slots[index].struct_size, sizeof(topology[0])));
+    }
+  }
+  *required = (size_t)SLOT_COUNT;
   return LF_OK;
 }
 
@@ -420,25 +486,25 @@ lf_status lf_ballercade_set_input(lf_ballercade_state *state,
   return LF_OK;
 }
 
-lf_status lf_ballercade_load(lf_ballercade_state *state,
-                             const lf_load_request *request,
-                             lf_load_result *out) {
+static void reset_pending_input(lf_ballercade_state *state) {
+  state->pending_buttons = 0U;
+  for (size_t port = 0U; port < 4U; ++port) {
+    state->pending_ports[port] = 0U;
+    state->pending_rotary[port] = (uint8_t)LF_BALLERCADE_NEUTRAL_ROTARY;
+  }
+  state->pending_keypad = 0U;
+}
+
+static lf_status load_envelope(lf_ballercade_state *state,
+                               const lf_load_request *request,
+                               lf_load_result *out) {
   const uint8_t *envelope = NULL;
   ballercade_span firmware = {0};
   ballercade_span cart = {0};
   ballercade_status machine_status = BALLERCADE_INVALID_ARGUMENT;
-  if (out == NULL || out->struct_size != sizeof(*out)) {
-    return LF_INVALID_ARGUMENT;
-  }
-  *out = (lf_load_result){.struct_size = sizeof(*out)};
-  if (state == NULL || request == NULL ||
-      request->struct_size != sizeof(*request) ||
-      request->content_data == NULL ||
+  if (request->content_data == NULL ||
       request->content_size_bytes != LF_BALLERCADE_ENVELOPE_BYTES) {
     return LF_INVALID_ARGUMENT;
-  }
-  if (!valid_configuration(request->configuration_id)) {
-    return LF_UNSUPPORTED;
   }
   envelope = request->content_data;
   if (memcmp(envelope, "BCF1FW00", 8U) != 0 ||
@@ -456,12 +522,7 @@ lf_status lf_ballercade_load(lf_ballercade_state *state,
   if (machine_status != BALLERCADE_OK) {
     return map_machine_status(machine_status);
   }
-  state->pending_buttons = 0U;
-  for (size_t port = 0U; port < 4U; ++port) {
-    state->pending_ports[port] = 0U;
-    state->pending_rotary[port] = (uint8_t)LF_BALLERCADE_NEUTRAL_ROTARY;
-  }
-  state->pending_keypad = 0U;
+  reset_pending_input(state);
   state->frames = 0U;
   state->loaded = 1;
   *out = (lf_load_result){
@@ -471,6 +532,105 @@ lf_status lf_ballercade_load(lf_ballercade_state *state,
       .effective_configuration_id = k_ballercade_configuration_id,
   };
   return LF_OK;
+}
+
+static lf_status load_typed_slots(lf_ballercade_state *state,
+                                  const lf_load_request *request,
+                                  lf_load_result *out) {
+  ballercade_span firmware = {0};
+  ballercade_span cart = {0};
+  ballercade_status machine_status = BALLERCADE_INVALID_ARGUMENT;
+  int firmware_seen = 0;
+  int cart_seen = 0;
+  if (request->content_data != NULL || request->content_size_bytes != 0U) {
+    return LF_INVALID_ARGUMENT;
+  }
+  if (request->slot_count == 0U || request->slots == NULL) {
+    return LF_INVALID_ARGUMENT;
+  }
+  for (size_t index = 0U; index < request->slot_count; ++index) {
+    const lf_media_slot *slot = &request->slots[index];
+    if (slot->struct_size < sizeof(*slot) || slot->slot_id == NULL ||
+        slot->data == NULL || slot->size_bytes == 0U) {
+      return LF_INVALID_ARGUMENT;
+    }
+    if (strcmp(slot->slot_id, "firmware") == 0) {
+      if (firmware_seen != 0) {
+        return LF_INVALID_ARGUMENT;
+      }
+      firmware_seen = 1;
+      firmware.data = slot->data;
+      firmware.size = slot->size_bytes;
+    } else if (strcmp(slot->slot_id, "cart") == 0) {
+      if (cart_seen != 0) {
+        return LF_INVALID_ARGUMENT;
+      }
+      cart_seen = 1;
+      cart.data = slot->data;
+      cart.size = slot->size_bytes;
+    } else {
+      return LF_INVALID_ARGUMENT;
+    }
+  }
+  if (firmware_seen == 0 || cart_seen == 0) {
+    return LF_INVALID_ARGUMENT;
+  }
+  if (firmware.size != BALLERCADE_FIRMWARE_BYTES) {
+    return LF_UNSUPPORTED;
+  }
+  if (cart.size != BALLERCADE_CART_2K_BYTES &&
+      cart.size != BALLERCADE_CART_4K_BYTES &&
+      cart.size != BALLERCADE_CART_BYTES) {
+    return LF_UNSUPPORTED;
+  }
+  machine_status = ballercade_load(state->machine, BALLERCADE_PROFILE_ID,
+                                   firmware, cart);
+  if (machine_status != BALLERCADE_OK) {
+    return map_machine_status(machine_status);
+  }
+  reset_pending_input(state);
+  state->frames = 0U;
+  state->loaded = 1;
+  *out = (lf_load_result){
+      .struct_size = sizeof(*out),
+      .loaded = 1U,
+      .content_size_bytes = BALLERCADE_FIRMWARE_BYTES + cart.size,
+      .effective_configuration_id = k_ballercade_configuration_id,
+  };
+  return LF_OK;
+}
+
+lf_status lf_ballercade_load(lf_ballercade_state *state,
+                             const lf_load_request *request,
+                             lf_load_result *out) {
+  lf_load_request local = {0};
+  int have_tail = 0;
+  if (out == NULL || out->struct_size != sizeof(*out)) {
+    return LF_INVALID_ARGUMENT;
+  }
+  *out = (lf_load_result){.struct_size = sizeof(*out)};
+  if (state == NULL || request == NULL ||
+      request->struct_size < LF_LOAD_REQUEST_V1_SIZE) {
+    return LF_INVALID_ARGUMENT;
+  }
+  memcpy(&local, request, lf_prefix_size(request->struct_size, sizeof(local)));
+  if (!valid_configuration(local.configuration_id)) {
+    return LF_UNSUPPORTED;
+  }
+  have_tail = lf_field_present(request->struct_size,
+                               offsetof(lf_load_request, slot_count),
+                               sizeof(local.slot_count));
+  if (!have_tail || (local.slot_count == 0U && local.slots == NULL)) {
+    if (have_tail && local.slots != NULL) {
+      return LF_INVALID_ARGUMENT;
+    }
+    return load_envelope(state, &local, out);
+  }
+  if (!state->v2) {
+    /* A v1 profile rejects a nonzero slot tail rather than dropping it. */
+    return LF_INVALID_ARGUMENT;
+  }
+  return load_typed_slots(state, &local, out);
 }
 
 static void initialize_run_result(lf_run_result *out,
