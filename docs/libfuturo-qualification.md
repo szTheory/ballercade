@@ -113,10 +113,13 @@ LibFuturo and Nesturbator archives used by the moved consumer.
 
 On Darwin, CMake's generated install script runs `ranlib` on the installed
 LibFuturo archive. When that changes archive index bytes, the gate requires the
-source and installed archives to have the same ordered member list, no
-duplicate member names, and identical bytes for every member. The installed
-archive still must remain unchanged across the move. On other platforms the
-source and installed LibFuturo archive files must compare byte-for-byte.
+source and installed archives to have the same ordered object member list, no
+duplicate member names, and identical bytes for every object member. Archive
+symbol-table members (`__.SYMDEF*` on Darwin, `/` on GNU) are ignored, because
+`ranlib` may rewrite the index even when every object is identical. The
+installed archive still must remain unchanged across the move. On other
+platforms the source and installed LibFuturo archive files must compare
+byte-for-byte.
 
 The receipt records the full Ballercade Git revision and clean/dirty state,
 LibFuturo and Nesturbator commits, provider patch and source-input hashes, Z80
@@ -130,14 +133,20 @@ rather than copying an ID from another build.
 ### Package identity and manifest
 
 The installed package is `libfuturo` version `0.4.1`, not the stock `0.4.0` of
-the pinned source and not upstream's real `0.5.0` tag. The version is an
-install-time overlay: the pinned SDK writes a `0.4.0`
+the pinned source and not upstream's real `0.5.0` tag. The version has one
+source of truth, `cmake/BallercadeProviderVersion.cmake`, which the provider
+build, the install-time overlay and the qualification script all read. The
+version is an install-time overlay: the pinned SDK writes a `0.4.0`
 `libfuturoConfigVersion.cmake`, and the Ballercade install rule runs after the
 upstream install and replaces that file with a Ballercade-generated
 `libfuturoConfigVersion.cmake` advertising `0.4.1` with `ExactVersion`
-compatibility. The SDK source, the provider patch and every build-fingerprint
-input are untouched, so `LF_BUILD_ID` and the v1 source report stay
-byte-identical.
+compatibility. On CMake 4.4.3, `ExactVersion` generates the SamePatchVersion
+template (verified: both templates are byte-identical), so
+`PACKAGE_VERSION_COMPATIBLE` is true for a request equal through the patch
+component and `PACKAGE_VERSION_EXACT` is set only for an exact string match.
+The consumer passes `EXACT`, so an exact `0.4.0` request is still refused. The
+SDK source, the provider patch and every build-fingerprint input are untouched,
+so `LF_BUILD_ID` and the v1 source report stay byte-identical.
 
 Two identity files ship beside the package metadata:
 
@@ -177,11 +186,16 @@ no producer, build, staging or checkout path may appear. The eleven keys are:
 
 The manifest is written by an install-time script, so `archive_sha256` covers
 the archive that actually landed in the prefix rather than the build-tree copy.
-The qualification script cross-checks every identity key against an independent
-pin or digest and requires every comma-separated notice path to exist. It also
-runs the notices check in the other direction: every installed file whose
-basename is `LICENSE` or matches `THIRD-PARTY-NOTICES*` must be named in the
-manifest, so a newly installed notice cannot ship unlisted.
+An absolute `CMAKE_INSTALL_LIBDIR` or `CMAKE_INSTALL_DATADIR` is honored: the
+install prefix is joined only when the value is relative, so the `0.4.0`
+ConfigVersion file is still replaced and the manifest writer still finds the
+archive and its own directory. The qualification script cross-checks every
+identity key against an independent pin or digest and requires every
+comma-separated notice path to exist. It also runs the notices check in the
+other direction: every installed file whose basename contains `LICENSE`,
+`NOTICE` or `COPYING` (case-insensitive) or starts with `THIRD-PARTY` /
+`THIRD_PARTY` must be named in the manifest, so a newly installed notice from
+an optional upstream component cannot ship unlisted.
 
 Two provenance gates protect the installed bytes. `nm` reads the staged
 archive, strips archive member headers and the platform underscore, and fails
@@ -205,15 +219,19 @@ configure can resolve the package only from the explicit
 `<moved-prefix>/lib/cmake/libfuturo` path.
 
 After the configure, the script reads `libfuturo_DIR` from the consumer cache
-and requires it to resolve under the moved prefix. It also reads the target
-report's `package_version` and `package_config_dir` and requires `0.4.1` and a
-path under the moved prefix. The consumer project registers two CTests: the
-relocated v1 scenario and `ballercade_libfuturo_installed_package`. The package
-audit re-reads the marker, the sorted eleven-key manifest, the `0.4.1` version
-file, every notice path and the installed archive digest at test time. The moved
-consumer runs the same v1 scenario as the source route, and the script requires
-the same format, pin, profile, configuration, API and behavior revision and a
-positive canonical trace length in both reports before comparing them
+and requires it to resolve under the moved prefix. Both sides are canonicalized
+(`pwd -P` in the shell, `file(REAL_PATH)` in the audit) before containment is
+checked, so CMake path normalization and a symlinked `TMPDIR` (for example
+`/var` -> `/private/var`) cannot false-fail. It also reads the target report's
+`package_version` and `package_config_dir` and requires `0.4.1` and a path under
+the moved prefix. The consumer project registers two CTests: the relocated v1
+scenario and `ballercade_libfuturo_installed_package`. The package audit
+re-reads the marker, the sorted eleven-key manifest, the `0.4.1` version file,
+every notice path, the installed archive digest and every installed file at
+test time. The moved consumer runs the same v1 scenario as the source route,
+and the script requires the same format, pin, profile, configuration, API and
+behavior revision and a positive canonical trace length in both reports before
+comparing them
 byte-for-byte.
 
 The receipt records the package identity, the marker and manifest relative
