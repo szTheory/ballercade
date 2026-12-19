@@ -35,6 +35,17 @@ public_core_sha256: pending
 public_download_verified: pending
 ~~~
 
+## Pre-acceptance QA
+
+Recorded on the exact candidate from Deck candidate run 50552657254; acceptance and publication remain pending.
+
+- Hosted ZIP and core verified against the candidate digests.
+- Bundled smoke carts: 180-frame offscreen load/unload passed in RetroArch Flatpak 1.22.2.
+- Isolated override: the core reported `reason=map`; the map was removed afterwards.
+- SteamOS 3.9.8; ES-DE 3.5.0 r52.
+- Only the Ballercade Smoke route points to the staged candidate.
+- Physical controls and quit are still pending, so acceptance is not recorded.
+
 ## Status meanings
 
 - `pending-acceptance`: no host run is recorded yet. Every acceptance and
