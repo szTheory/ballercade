@@ -1,13 +1,15 @@
 # Structural guard: the Libretro adapter's only hashing path is the single
-# load-time identity call. Comments are stripped first so header prose cannot
-# satisfy or break a count.
+# load-time identity call. String and character literals, block comments and
+# line comments are neutralized in one pass so header prose cannot satisfy or
+# break a count, and a "//" or "/*" inside a string cannot hide a real call.
 if(NOT DEFINED SOURCE)
   message(FATAL_ERROR "SOURCE was not configured")
 endif()
 
 file(READ "${SOURCE}" text)
-string(REGEX REPLACE "/\\*([^*]|\\*+[^*/])*\\*+/" "" text "${text}")
-string(REGEX REPLACE "//[^\n]*" "" text "${text}")
+string(REGEX REPLACE
+  "\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'|/\\*([^*]|\\*+[^*/])*\\*/|//[^\n]*"
+  "" text "${text}")
 
 string(REGEX MATCHALL "ballercade_identity_compute\\(" identity_calls "${text}")
 list(LENGTH identity_calls identity_count)
