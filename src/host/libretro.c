@@ -2,6 +2,7 @@
 #include "content.h"
 #include "libretro.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +27,10 @@ typedef struct libretro_state {
     ballercade_cart_identity identity;
     /* The active control preset. It is static data from the content module. */
     const ballercade_preset *preset;
+    /* The local override map is read once at load and parsed in place. */
+    char map_text[BALLERCADE_CONTROL_MAP_BYTES + 1u];
+    ballercade_control_map_entry map_entries[BALLERCADE_CONTROL_MAP_LINES];
+    size_t map_entry_count;
     /* Players one and two's dials. They stay where the player left them. */
     uint8_t knobs[2];
     bool initialized;
@@ -245,6 +250,67 @@ static const char *read_firmware(const char *system_directory,
     return NULL;
 }
 
+/* One bounded, path-free warning. The map is a convenience, so no map problem
+   ever fails a load. */
+static void log_warning(const char *text) {
+    if (core.environment == NULL) return;
+    struct retro_log_callback logging = {0};
+    if (!core.environment(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &logging) ||
+        logging.log == NULL) return;
+    logging.log(RETRO_LOG_WARN, "%s\n", text);
+}
+
+/* Reads the owner-local override map once. Missing, unreadable, truncated or
+   malformed maps each log one bounded warning and fall back to no entries. */
+static void read_control_map(const char *system_directory) {
+    static const char filename[] = BALLERCADE_CONTROL_MAP_FILENAME;
+    char path[SYSTEM_PATH_CAPACITY];
+    core.map_entry_count = 0u;
+    core.map_text[0] = '\0';
+
+    size_t directory_length = strlen(system_directory);
+    size_t separator = system_directory[directory_length - 1u] == '/' ? 0u : 1u;
+    size_t filename_length = sizeof(filename) - 1u;
+    if (directory_length > sizeof(path) ||
+        separator > sizeof(path) - directory_length ||
+        filename_length >= sizeof(path) - directory_length - separator) {
+        log_warning("Ballercade: the control map path is too long; using the shipped table");
+        return;
+    }
+    memcpy(path, system_directory, directory_length);
+    size_t offset = directory_length;
+    if (separator != 0u) path[offset++] = '/';
+    memcpy(path + offset, filename, filename_length + 1u);
+
+    errno = 0;
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) {
+        if (errno == ENOENT)
+            log_warning("Ballercade: no control map in the system directory; using the shipped table");
+        else
+            log_warning("Ballercade: the control map could not be opened; using the shipped table");
+        return;
+    }
+    size_t length = fread(core.map_text, 1u, BALLERCADE_CONTROL_MAP_BYTES + 1u, file);
+    bool readable = ferror(file) == 0;
+    if (fclose(file) != 0) readable = false;
+    if (!readable) {
+        core.map_text[0] = '\0';
+        log_warning("Ballercade: the control map could not be read; using the shipped table");
+        return;
+    }
+    if (length > BALLERCADE_CONTROL_MAP_BYTES) {
+        length = BALLERCADE_CONTROL_MAP_BYTES;
+        log_warning("Ballercade: the control map exceeds 65536 bytes; reading the prefix");
+    }
+    core.map_text[length] = '\0';
+    size_t rejected = 0u;
+    core.map_entry_count = ballercade_control_map_parse(
+        core.map_text, length, core.map_entries, BALLERCADE_CONTROL_MAP_LINES, &rejected);
+    if (rejected != 0u)
+        log_warning("Ballercade: the control map has malformed or excess lines; skipping them");
+}
+
 static uint32_t pack_xrgb8888(uint8_t red, uint8_t green, uint8_t blue) {
     return ((uint32_t)red << 16u) | ((uint32_t)green << 8u) | (uint32_t)blue;
 }
@@ -321,6 +387,8 @@ RETRO_API void retro_deinit(void) {
     core.controller_device = RETRO_DEVICE_JOYPAD;
     memset(&core.identity, 0, sizeof(core.identity));
     core.preset = NULL;
+    core.map_entry_count = 0u;
+    core.map_text[0] = '\0';
     core.initialized = false;
 }
 
@@ -444,6 +512,8 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     const char *firmware_problem = read_firmware(system_directory, firmware);
     if (firmware_problem != NULL) return refuse_load(firmware_problem);
 
+    read_control_map(system_directory);
+
     ballercade_machine *candidate = ballercade_create();
     if (candidate == NULL) return refuse_load("out of memory");
     ballercade_span firmware_span = {firmware, sizeof(firmware)};
@@ -461,28 +531,18 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
        this call cannot fail here. */
     (void)ballercade_identity_compute(cart_span, &identity);
 
-    /* Resolve once per load: a known option id wins, otherwise the shipped
-       table's preset for this identity, otherwise the default. A malformed
-       preset falls back to the default instead of reaching the evaluator. */
+    /* Resolve once per load: core option over local map over shipped table
+       over default. A malformed preset falls back to the default instead of
+       reaching the evaluator. */
     const char *option_value = read_control_option();
-    const char *reason = "fallback";
-    const ballercade_preset *preset = NULL;
-    if (option_value != NULL &&
-        strcmp(option_value, BALLERCADE_CONTROL_OPTION_AUTO) != 0) {
-        preset = ballercade_preset_find(option_value);
-        if (preset != NULL) reason = "option";
-    }
-    if (preset == NULL) {
-        const ballercade_control_row *row = ballercade_control_lookup(&identity);
-        if (row != NULL) {
-            preset = ballercade_preset_find(row->preset_id);
-            if (preset != NULL) reason = "identity";
-        }
-    }
+    ballercade_preset_reason reason = BALLERCADE_PRESET_REASON_FALLBACK;
+    const ballercade_preset *preset = ballercade_preset_resolve(
+        &identity, option_value, core.map_entries, core.map_entry_count, &reason);
     if (preset == NULL || !ballercade_preset_validate(preset)) {
         preset = ballercade_preset_default();
-        reason = "fallback";
+        reason = BALLERCADE_PRESET_REASON_FALLBACK;
     }
+    const char *reason_name = ballercade_preset_reason_name(reason);
 
     ballercade_machine *previous = core.machine;
     core.machine = candidate;
@@ -492,7 +552,15 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     core.preset = preset;
     if (previous != NULL) ballercade_destroy(previous);
     (void)core.environment(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, input_descriptors);
-    log_identity(&identity, preset, reason);
+
+    /* One bounded success message per load; retro_run never repeats it. */
+    char preset_message[96];
+    (void)snprintf(preset_message, sizeof(preset_message),
+                   "Ballercade: control preset %s (%s)", preset->id, reason_name);
+    struct retro_message message = {preset_message, 180u};
+    (void)core.environment(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+
+    log_identity(&identity, preset, reason_name);
     return true;
 }
 
@@ -512,6 +580,8 @@ RETRO_API void retro_unload_game(void) {
     }
     memset(&core.identity, 0, sizeof(core.identity));
     core.preset = NULL;
+    core.map_entry_count = 0u;
+    core.map_text[0] = '\0';
 }
 
 RETRO_API unsigned retro_get_region(void) {

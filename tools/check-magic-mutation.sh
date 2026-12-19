@@ -49,7 +49,7 @@ cp src/machine/machine_debug.h "$source_dir/src/machine/machine_debug.h"
 cp src/host/libretro.c "$source_dir/src/host/libretro.c"
 cp src/content/content.h src/content/sha1.c src/content/identity.c \
     src/content/control_table.c src/content/control_table.inc \
-    src/content/presets.c "$source_dir/src/content/"
+    src/content/presets.c src/content/control_map.c "$source_dir/src/content/"
 cp tests/check_runner.cmake tests/generate_fixture.c tests/test_libretro.c \
     tests/test_machine.c tests/test_content.c tests/sha1_vectors.inc \
     tests/graphics_cart.h tests/host_compat.h tests/generate_graphics_cart.c \

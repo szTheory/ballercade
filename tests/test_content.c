@@ -55,6 +55,15 @@ static void digest_hex(const uint8_t digest[BALLERCADE_SHA1_BYTES],
     hex[BALLERCADE_SHA1_HEX_CHARS] = '\0';
 }
 
+/* Synthetic 40-hex identities are built at runtime so the public tree never
+   carries an unprovenanced literal. */
+static void make_hex(char hex[BALLERCADE_SHA1_HEX_CHARS + 1], unsigned seed) {
+    uint8_t digest[BALLERCADE_SHA1_BYTES];
+    for (size_t i = 0; i < sizeof(digest); i++)
+        digest[i] = (uint8_t)(seed + (unsigned)i);
+    digest_hex(digest, hex);
+}
+
 static bool sha1_case(const char *cart_path) {
     uint8_t digest[BALLERCADE_SHA1_BYTES];
     char hex[BALLERCADE_SHA1_HEX_CHARS + 1];
@@ -514,6 +523,216 @@ static bool preset_validate_case(void) {
     return true;
 }
 
+static bool control_map_parse_case(void) {
+    char hex_a[BALLERCADE_SHA1_HEX_CHARS + 1];
+    char hex_b[BALLERCADE_SHA1_HEX_CHARS + 1];
+    make_hex(hex_a, 1u);
+    make_hex(hex_b, 2u);
+
+    /* Comments, blank lines and CRLF are tolerated; duplicates are kept and
+       the last one wins at resolution. */
+    char text[1024];
+    int written = snprintf(text, sizeof(text),
+                           "# comment line\n"
+                           "\n"
+                           "sha1 %s default\r\n"
+                           "   sha1\t%s   default   \n"
+                           "sha1 %s default\n",
+                           hex_a, hex_a, hex_b);
+    REQUIRE(written > 0 && (size_t)written < sizeof(text));
+    size_t length = (size_t)written;
+
+    ballercade_control_map_entry entries[8];
+    size_t rejected = 99u;
+    size_t stored = ballercade_control_map_parse(text, length, entries, 8u, &rejected);
+    REQUIRE(stored == 3u);
+    REQUIRE(rejected == 0u);
+    REQUIRE(strcmp(entries[0].sha1_hex, hex_a) == 0);
+    REQUIRE(strcmp(entries[0].preset_id, "default") == 0);
+    REQUIRE(strcmp(entries[1].sha1_hex, hex_a) == 0);
+    REQUIRE(strcmp(entries[1].preset_id, "default") == 0);
+    REQUIRE(strcmp(entries[2].sha1_hex, hex_b) == 0);
+    REQUIRE(strcmp(entries[2].preset_id, "default") == 0);
+
+    /* A comment-only map stores nothing and rejects nothing. */
+    char comments[] = "# one\n# two\n\n";
+    stored = ballercade_control_map_parse(comments, sizeof(comments) - 1u, entries, 8u,
+                                          &rejected);
+    REQUIRE(stored == 0u && rejected == 0u);
+
+    /* Valid lines dropped after capacity are counted as rejected. */
+    char repeat[512];
+    written = snprintf(repeat, sizeof(repeat), "sha1 %s default\nsha1 %s default\n",
+                       hex_a, hex_b);
+    REQUIRE(written > 0 && (size_t)written < sizeof(repeat));
+    stored = ballercade_control_map_parse(repeat, (size_t)written, entries, 1u, &rejected);
+    REQUIRE(stored == 1u && rejected == 1u);
+
+    /* A NULL buffer is a no-op and a NULL rejected pointer is allowed. */
+    stored = ballercade_control_map_parse(NULL, 0u, entries, 8u, &rejected);
+    REQUIRE(stored == 0u && rejected == 0u);
+    stored = ballercade_control_map_parse(comments, sizeof(comments) - 1u, entries, 8u, NULL);
+    REQUIRE(stored == 0u);
+    return true;
+}
+
+static bool rejects_one(const char *line) {
+    char buffer[1024];
+    size_t length = strlen(line);
+    REQUIRE(length < sizeof(buffer));
+    memcpy(buffer, line, length + 1u);
+    ballercade_control_map_entry entries[4];
+    size_t rejected = 0u;
+    size_t stored = ballercade_control_map_parse(buffer, length, entries, 4u, &rejected);
+    REQUIRE(stored == 0u);
+    REQUIRE(rejected == 1u);
+    return true;
+}
+
+static bool control_map_reject_case(void) {
+    char hex[BALLERCADE_SHA1_HEX_CHARS + 1];
+    make_hex(hex, 3u);
+    char short_hash[20];
+    memcpy(short_hash, hex, sizeof(short_hash) - 1u);
+    short_hash[sizeof(short_hash) - 1u] = '\0';
+    char non_hex[BALLERCADE_SHA1_HEX_CHARS + 1];
+    memcpy(non_hex, hex, sizeof(non_hex));
+    non_hex[0] = 'g';
+    char upper_hex[BALLERCADE_SHA1_HEX_CHARS + 1];
+    memcpy(upper_hex, hex, sizeof(upper_hex));
+    upper_hex[0] = 'A';
+
+    char line[1024];
+    int written;
+
+    written = snprintf(line, sizeof(line), "sha1 %s nope\n", hex);
+    REQUIRE(written > 0 && (size_t)written < sizeof(line));
+    REQUIRE(rejects_one(line));
+
+    written = snprintf(line, sizeof(line), "sha1 %s default\n", short_hash);
+    REQUIRE(written > 0 && (size_t)written < sizeof(line));
+    REQUIRE(rejects_one(line));
+
+    written = snprintf(line, sizeof(line), "sha1 %s default\n", non_hex);
+    REQUIRE(written > 0 && (size_t)written < sizeof(line));
+    REQUIRE(rejects_one(line));
+
+    written = snprintf(line, sizeof(line), "sha1 %s default\n", upper_hex);
+    REQUIRE(written > 0 && (size_t)written < sizeof(line));
+    REQUIRE(rejects_one(line));
+
+    written = snprintf(line, sizeof(line), "SHA1 %s default\n", hex);
+    REQUIRE(written > 0 && (size_t)written < sizeof(line));
+    REQUIRE(rejects_one(line));
+
+    written = snprintf(line, sizeof(line), "sha1 %s\n", hex);
+    REQUIRE(written > 0 && (size_t)written < sizeof(line));
+    REQUIRE(rejects_one(line));
+
+    written = snprintf(line, sizeof(line), "sha1 %s default extra\n", hex);
+    REQUIRE(written > 0 && (size_t)written < sizeof(line));
+    REQUIRE(rejects_one(line));
+
+    /* A line longer than the 256-byte bound is rejected even if it looks like
+       a comment or has trailing padding. */
+    written = snprintf(line, sizeof(line), "sha1 %s default", hex);
+    REQUIRE(written > 0 && (size_t)written < sizeof(line));
+    size_t base = (size_t)written;
+    for (size_t i = base; i < 300u; i++) line[i] = ' ';
+    line[300] = '\n';
+    line[301] = '\0';
+    REQUIRE(rejects_one(line));
+
+    /* A malformed line does not stop the valid lines that follow it. */
+    char mixed[512];
+    written = snprintf(mixed, sizeof(mixed), "garbage\nsha1 %s default\n", hex);
+    REQUIRE(written > 0 && (size_t)written < sizeof(mixed));
+    ballercade_control_map_entry entries[4];
+    size_t rejected = 0u;
+    size_t stored = ballercade_control_map_parse(mixed, (size_t)written, entries, 4u,
+                                                 &rejected);
+    REQUIRE(stored == 1u && rejected == 1u);
+    REQUIRE(strcmp(entries[0].preset_id, "default") == 0);
+    return true;
+}
+
+static bool control_resolve_case(const char *cart_path) {
+    uint8_t cart[IMAGE_8K_BYTES];
+    REQUIRE(read_exact(cart_path, cart, sizeof(cart)));
+    ballercade_cart_identity cart_identity;
+    REQUIRE(ballercade_identity_compute((ballercade_span){cart, sizeof(cart)},
+                                        &cart_identity));
+    char cart_hex[BALLERCADE_SHA1_HEX_CHARS + 1];
+    ballercade_identity_hex(&cart_identity, cart_hex);
+
+    char other_hex[BALLERCADE_SHA1_HEX_CHARS + 1];
+    make_hex(other_hex, 7u);
+    ballercade_control_map_entry entries[2] = {
+        {other_hex, "default"},
+        {cart_hex, "default"}
+    };
+
+    /* A known option id wins over everything. */
+    ballercade_preset_reason reason = BALLERCADE_PRESET_REASON_FALLBACK;
+    const ballercade_preset *preset =
+        ballercade_preset_resolve(&cart_identity, "default", entries, 2u, &reason);
+    REQUIRE(preset != NULL && strcmp(preset->id, "default") == 0);
+    REQUIRE(reason == BALLERCADE_PRESET_REASON_OPTION);
+
+    /* auto falls through to the map. */
+    preset = ballercade_preset_resolve(&cart_identity, BALLERCADE_CONTROL_OPTION_AUTO,
+                                       entries, 2u, &reason);
+    REQUIRE(preset != NULL);
+    REQUIRE(reason == BALLERCADE_PRESET_REASON_MAP);
+
+    /* Without a map match the shipped table supplies the preset. */
+    preset = ballercade_preset_resolve(&cart_identity, NULL, entries, 1u, &reason);
+    REQUIRE(preset != NULL);
+    REQUIRE(reason == BALLERCADE_PRESET_REASON_IDENTITY);
+
+    /* An unknown cart with no map entry falls back, and an unknown option id
+       is reported rather than silently treated as auto. */
+    uint8_t unknown_bytes[64];
+    fill_pattern(unknown_bytes, sizeof(unknown_bytes));
+    ballercade_cart_identity unknown_identity;
+    REQUIRE(ballercade_identity_compute((ballercade_span){unknown_bytes,
+                                                          sizeof(unknown_bytes)},
+                                        &unknown_identity));
+    preset = ballercade_preset_resolve(&unknown_identity, NULL, entries, 2u, &reason);
+    REQUIRE(preset != NULL);
+    REQUIRE(reason == BALLERCADE_PRESET_REASON_FALLBACK);
+    preset = ballercade_preset_resolve(&unknown_identity, "stale", entries, 2u, &reason);
+    REQUIRE(preset != NULL);
+    REQUIRE(reason == BALLERCADE_PRESET_REASON_OPTION_UNKNOWN);
+
+    /* A known option id still wins for an unknown cart. */
+    preset = ballercade_preset_resolve(&unknown_identity, "default", NULL, 0u, &reason);
+    REQUIRE(preset != NULL);
+    REQUIRE(reason == BALLERCADE_PRESET_REASON_OPTION);
+
+    /* NULL inputs and a NULL reason pointer are safe. */
+    preset = ballercade_preset_resolve(NULL, NULL, NULL, 0u, &reason);
+    REQUIRE(preset != NULL);
+    REQUIRE(reason == BALLERCADE_PRESET_REASON_FALLBACK);
+    preset = ballercade_preset_resolve(NULL, NULL, NULL, 0u, NULL);
+    REQUIRE(preset != NULL);
+    preset = ballercade_preset_resolve(&cart_identity, NULL, NULL, 0u, &reason);
+    REQUIRE(preset != NULL);
+    REQUIRE(reason == BALLERCADE_PRESET_REASON_IDENTITY);
+
+    /* Every reason has a stable name. */
+    REQUIRE(strcmp(ballercade_preset_reason_name(BALLERCADE_PRESET_REASON_OPTION),
+                   "option") == 0);
+    REQUIRE(strcmp(ballercade_preset_reason_name(BALLERCADE_PRESET_REASON_OPTION_UNKNOWN),
+                   "option-unknown") == 0);
+    REQUIRE(strcmp(ballercade_preset_reason_name(BALLERCADE_PRESET_REASON_MAP), "map") == 0);
+    REQUIRE(strcmp(ballercade_preset_reason_name(BALLERCADE_PRESET_REASON_IDENTITY),
+                   "identity") == 0);
+    REQUIRE(strcmp(ballercade_preset_reason_name(BALLERCADE_PRESET_REASON_FALLBACK),
+                   "fallback") == 0);
+    return true;
+}
+
 int main(int argc, char **argv) {
     const char *case_name = NULL;
     const char *cart_path = NULL;
@@ -533,6 +752,9 @@ int main(int argc, char **argv) {
     else if (strcmp(case_name, "table_provenance") == 0) ok = table_provenance();
     else if (strcmp(case_name, "preset_default") == 0) ok = preset_default_case();
     else if (strcmp(case_name, "preset_validate") == 0) ok = preset_validate_case();
+    else if (strcmp(case_name, "control_map_parse") == 0) ok = control_map_parse_case();
+    else if (strcmp(case_name, "control_map_reject") == 0) ok = control_map_reject_case();
+    else if (strcmp(case_name, "control_resolve") == 0) ok = control_resolve_case(cart_path);
     else { fprintf(stderr, "unknown test case\n"); return 2; }
     if (!ok) return 1;
     printf("%s: passed\n", case_name);
