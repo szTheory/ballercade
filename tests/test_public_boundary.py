@@ -304,6 +304,9 @@ class PublicTreeGuard(GitCase):
             "sha1-src": ("src/host/example.c", "a" * 40),
             "sha256-tests": ("tests/example.c", "b" * 64),
             "sha1-data": ("data/example.tsv", "c" * 40),
+            "sha1-include": ("include/example.h", "a" * 40),
+            "sha1-tools": ("tools/example.sh", "b" * 40),
+            "sha1-docs": ("docs/example.md", "c" * 40),
             "uppercase": ("src/host/upper.c", "A" * 40),
         }
         for number, (label, (relative, literal)) in enumerate(cases.items()):
@@ -321,6 +324,17 @@ class PublicTreeGuard(GitCase):
             "data/controls/generated_fixtures.tsv",
             "src/content/control_table.inc",
             "tests/sha1_vectors.inc",
+            "docs/libfuturo-fit.md",
+            "docs/libfuturo-qualification.md",
+            "docs/libretro-harness.md",
+            "docs/reference-evidence/generated-magic-04-2439e80.claim",
+            "docs/reference-oracle-spike.md",
+            "docs/stock-home.md",
+            "tools/reference/README.md",
+            "tools/reference/test-oracle-guards.sh",
+            "tools/run-reference-compare.sh",
+            "tools/test-libfuturo-provider.sh",
+            "tools/verify-deck-candidate.py",
         )
         for number, relative in enumerate(paths):
             with self.subTest(relative):
@@ -332,7 +346,6 @@ class PublicTreeGuard(GitCase):
 
     def test_identity_literals_outside_scope_and_near_misses_are_accepted(self) -> None:
         cases = {
-            "docs": ("docs/example.md", "e" * 40),
             "39": ("src/host/near.c", "f" * 39),
             "41": ("src/host/near.c", "a" * 41),
             "48": ("src/host/near.c", "b" * 48),
