@@ -7,8 +7,8 @@
 # test time and re-hashes the archive that the consumer actually linked.
 
 foreach(_required IN ITEMS
-    LF_INSTALL_PREFIX LF_PACKAGE_CONFIG_DIR LF_MANIFEST LF_MARKER
-    LF_LIBFUTURO_ARCHIVE LF_SDK_COMMIT LF_FORBIDDEN_PATHS
+    LF_INSTALL_PREFIX LF_PACKAGE_CONFIG_DIR LF_PACKAGE_VERSION LF_MANIFEST
+    LF_MARKER LF_LIBFUTURO_ARCHIVE LF_SDK_COMMIT LF_FORBIDDEN_PATHS
     LF_EXPECTED_PATCH_SHA256 LF_EXPECTED_NESTURBATOR_COMMIT
     LF_EXPECTED_Z80_SHA256)
   if(NOT DEFINED ${_required} OR "${${_required}}" STREQUAL "")
@@ -20,6 +20,11 @@ function(_audit_fail message)
   message(FATAL_ERROR "installed package audit: ${message}")
 endfunction()
 
+# Canonicalize the prefix so containment and relative-path checks agree with
+# CMake's normalized paths even when TMPDIR is a symlink (for example
+# /var -> /private/var on Darwin).
+file(REAL_PATH "${LF_INSTALL_PREFIX}" _install_prefix_real)
+
 # --- marker ---------------------------------------------------------------
 if(NOT EXISTS "${LF_MARKER}")
   _audit_fail("the provider marker is missing: ${LF_MARKER}")
@@ -29,9 +34,9 @@ list(LENGTH _marker_lines _marker_line_count)
 if(NOT _marker_line_count EQUAL 2)
   _audit_fail("the provider marker must contain exactly two key=value lines")
 endif()
-list(FIND _marker_lines "package_version=0.4.1" _marker_version)
+list(FIND _marker_lines "package_version=${LF_PACKAGE_VERSION}" _marker_version)
 if(_marker_version EQUAL -1)
-  _audit_fail("the provider marker does not advertise package_version=0.4.1")
+  _audit_fail("the provider marker does not advertise package_version=${LF_PACKAGE_VERSION}")
 endif()
 list(FIND _marker_lines "provider=ballercade" _marker_provider)
 if(_marker_provider EQUAL -1)
@@ -93,8 +98,8 @@ endif()
 if(NOT MANIFEST_provider STREQUAL "ballercade")
   _audit_fail("manifest provider is '${MANIFEST_provider}', expected ballercade")
 endif()
-if(NOT MANIFEST_package_version STREQUAL "0.4.1")
-  _audit_fail("manifest package_version is '${MANIFEST_package_version}', expected 0.4.1")
+if(NOT MANIFEST_package_version STREQUAL "${LF_PACKAGE_VERSION}")
+  _audit_fail("manifest package_version is '${MANIFEST_package_version}', expected ${LF_PACKAGE_VERSION}")
 endif()
 if(NOT MANIFEST_libfuturo_commit STREQUAL "${LF_SDK_COMMIT}")
   _audit_fail("manifest libfuturo_commit does not equal the pinned SDK commit")
@@ -132,22 +137,35 @@ foreach(_notice IN LISTS _notice_paths)
   if(_notice STREQUAL "")
     _audit_fail("manifest notices contains an empty path")
   endif()
-  if(NOT EXISTS "${LF_INSTALL_PREFIX}/${_notice}")
+  if(IS_ABSOLUTE "${_notice}")
+    set(_notice_path "${_notice}")
+  else()
+    set(_notice_path "${LF_INSTALL_PREFIX}/${_notice}")
+  endif()
+  if(NOT EXISTS "${_notice_path}")
     _audit_fail("manifest notices names a missing installed file: ${_notice}")
   endif()
 endforeach()
 
-file(GLOB_RECURSE _installed_files "${LF_INSTALL_PREFIX}/*")
+file(GLOB_RECURSE _installed_files LIST_DIRECTORIES false "${LF_INSTALL_PREFIX}/*")
 set(_installed_notice_count 0)
 foreach(_installed_file IN LISTS _installed_files)
   get_filename_component(_basename "${_installed_file}" NAME)
-  if(_basename STREQUAL "LICENSE" OR _basename MATCHES "^THIRD-PARTY-NOTICES")
+  string(TOUPPER "${_basename}" _basename_upper)
+  # Match any basename that looks like a license or notice, not just LICENSE
+  # and THIRD-PARTY-NOTICES*, because optional upstream components install
+  # notices under other names (THIRD_PARTY_NOTICES.md, SingleStepTests-LICENSE,
+  # THIRD-PARTY-ymfm.txt, NOTICE).
+  if(_basename_upper MATCHES "(LICENSE|NOTICE|COPYING|THIRD[-_]PARTY)")
     math(EXPR _installed_notice_count "${_installed_notice_count} + 1")
-    string(LENGTH "${LF_INSTALL_PREFIX}/" _prefix_length)
-    string(SUBSTRING "${_installed_file}" ${_prefix_length} -1 _relative)
+    file(REAL_PATH "${_installed_file}" _installed_file_real)
+    file(RELATIVE_PATH _relative "${_install_prefix_real}" "${_installed_file_real}")
     list(FIND _notice_paths "${_relative}" _listed)
     if(_listed EQUAL -1)
-      _audit_fail("an installed notice is absent from manifest notices: ${_relative}")
+      list(FIND _notice_paths "${_installed_file_real}" _listed_absolute)
+      if(_listed_absolute EQUAL -1)
+        _audit_fail("an installed notice is absent from manifest notices: ${_relative}")
+      endif()
     endif()
   endif()
 endforeach()
@@ -170,18 +188,22 @@ if(NOT EXISTS "${_version_file}")
   _audit_fail("the package config version file is missing: ${_version_file}")
 endif()
 file(READ "${_version_file}" _version_text)
-if(NOT _version_text MATCHES "PACKAGE_VERSION \"0\\.4\\.1\"")
-  _audit_fail("the package config version file does not declare PACKAGE_VERSION \"0.4.1\"")
+string(REPLACE "." "\\." _version_regex "${LF_PACKAGE_VERSION}")
+if(NOT _version_text MATCHES "PACKAGE_VERSION \"${_version_regex}\"")
+  _audit_fail("the package config version file does not declare PACKAGE_VERSION \"${LF_PACKAGE_VERSION}\"")
 endif()
 
 # --- forbidden producer paths --------------------------------------------
 string(REPLACE "|" ";" _forbidden_paths "${LF_FORBIDDEN_PATHS}")
 file(READ "${LF_MANIFEST}" _manifest_text)
 file(READ "${LF_MARKER}" _marker_text)
+set(_forbidden_hexes)
 foreach(_forbidden IN LISTS _forbidden_paths)
   if(_forbidden STREQUAL "")
     continue()
   endif()
+  string(HEX "${_forbidden}" _forbidden_hex)
+  list(APPEND _forbidden_hexes "${_forbidden_hex}")
   string(FIND "${_manifest_text}" "${_forbidden}" _found_manifest)
   if(NOT _found_manifest EQUAL -1)
     _audit_fail("the installed manifest refers to a removed producer path")
@@ -196,4 +218,17 @@ foreach(_forbidden IN LISTS _forbidden_paths)
   endif()
 endforeach()
 
-message(STATUS "installed package audit: marker, manifest, version file, notices and archive digest verified")
+# Scan every installed file, not only the three metadata files above, so the
+# standalone audit also covers exported CMake target/config files, headers and
+# the archive. HEX keeps the comparison binary-safe.
+foreach(_installed_file IN LISTS _installed_files)
+  file(READ "${_installed_file}" _installed_hex HEX)
+  foreach(_forbidden_hex IN LISTS _forbidden_hexes)
+    string(FIND "${_installed_hex}" "${_forbidden_hex}" _found_installed)
+    if(NOT _found_installed EQUAL -1)
+      _audit_fail("an installed file refers to a removed producer path: ${_installed_file}")
+    endif()
+  endforeach()
+endforeach()
+
+message(STATUS "installed package audit: marker, manifest, version file, notices, archive digest and every installed file verified")
