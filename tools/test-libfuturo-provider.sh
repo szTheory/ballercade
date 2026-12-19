@@ -21,7 +21,8 @@ esac
 
 root=$(git rev-parse --show-toplevel)
 cd "$root"
-tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/ballercade-libfuturo.XXXXXX")
+tmp_parent=${TMPDIR:-/tmp}
+tmp_root=$(mktemp -d "${tmp_parent%/}/ballercade-libfuturo.XXXXXX")
 cleanup() { rm -rf "$tmp_root"; }
 trap cleanup EXIT
 trap 'exit 129' HUP
@@ -177,6 +178,7 @@ mkdir -p "$consumer_project/tests"
 cp tests/libfuturo_provider_consumer.c "$consumer_project/tests/"
 cp tests/graphics_cart.h "$consumer_project/tests/"
 cp tests/libfuturo-installed/CMakeLists.txt "$consumer_project/CMakeLists.txt"
+cp tests/libfuturo-installed/check_installed_package.cmake "$consumer_project/"
 cp "$build_dir/ballercade-boot.bin" "$consumer_project/boot.bin"
 cp "$build_dir/ballercade-cart.bin" "$consumer_project/cart.bin"
 
@@ -325,7 +327,12 @@ if cmake -S "$consumer_project" -B "$negative_build" \
     "-DLF_CART_FIXTURE=$consumer_project/cart.bin" \
     "-DLF_REPORT=$tmp_root/absent.report" \
     "-DLF_TARGET_REPORT=$tmp_root/absent-targets.report" \
-    "-DLF_SDK_COMMIT=$libfuturo_pin" > "$tmp_root/absent-prefix.log" 2>&1; then
+    "-DLF_SDK_COMMIT=$libfuturo_pin" \
+    "-DLF_MANIFEST=$missing_prefix/share/libfuturo/provider-manifest.txt" \
+    "-DLF_MARKER=$missing_prefix/share/libfuturo/ballercade-provider.marker" \
+    "-DLF_EXPECTED_PATCH_SHA256=$patch_sha" \
+    "-DLF_EXPECTED_NESTURBATOR_COMMIT=$nesturbator_revision" \
+    "-DLF_EXPECTED_Z80_SHA256=$z80_actual_sha" > "$tmp_root/absent-prefix.log" 2>&1; then
     fail "configure unexpectedly succeeded for a missing package prefix"
 fi
 grep -F 'libfuturoConfig.cmake' "$tmp_root/absent-prefix.log" >/dev/null || {
@@ -354,7 +361,12 @@ if cmake -S "$consumer_project" -B "$wrong_version_build" \
     "-DLF_CART_FIXTURE=$consumer_project/cart.bin" \
     "-DLF_REPORT=$tmp_root/wrong-version.report" \
     "-DLF_TARGET_REPORT=$tmp_root/wrong-version-targets.report" \
-    "-DLF_SDK_COMMIT=$libfuturo_pin" > "$tmp_root/wrong-version.log" 2>&1; then
+    "-DLF_SDK_COMMIT=$libfuturo_pin" \
+    "-DLF_MANIFEST=$moved_prefix/share/libfuturo/provider-manifest.txt" \
+    "-DLF_MARKER=$moved_prefix/share/libfuturo/ballercade-provider.marker" \
+    "-DLF_EXPECTED_PATCH_SHA256=$patch_sha" \
+    "-DLF_EXPECTED_NESTURBATOR_COMMIT=$nesturbator_revision" \
+    "-DLF_EXPECTED_Z80_SHA256=$z80_actual_sha" > "$tmp_root/wrong-version.log" 2>&1; then
     fail "configure unexpectedly succeeded for an exact 0.4.0 request against the 0.4.1 package"
 fi
 grep -F '0.4.0' "$tmp_root/wrong-version.log" >/dev/null || {
@@ -364,6 +376,18 @@ grep -F '0.4.0' "$tmp_root/wrong-version.log" >/dev/null || {
 
 target_report="$tmp_root/moved-targets.report"
 build_log="$tmp_root/moved-build.log"
+[ ! -e "$consumer_build" ] ||
+    fail "the consumer build directory already exists; the configure is not from a fresh cache"
+[ ! -e "$consumer_build/CMakeCache.txt" ] ||
+    fail "the consumer CMake cache already exists; the configure is not from a fresh cache"
+case "$moved_prefix" in
+    *" "*) ;;
+    *) fail "the moved prefix path must contain a space" ;;
+esac
+case "$consumer_build" in
+    *" "*) ;;
+    *) fail "the consumer build path must contain a space" ;;
+esac
 env -u CMAKE_PREFIX_PATH -u CMAKE_FRAMEWORK_PATH -u CMAKE_APPBUNDLE_PATH \
     -u CMAKE_FIND_ROOT_PATH -u CMAKE_SYSROOT -u CMAKE_TOOLCHAIN_FILE \
     -u PKG_CONFIG_PATH cmake -S "$consumer_project" -B "$consumer_build" \
@@ -388,11 +412,34 @@ env -u CMAKE_PREFIX_PATH -u CMAKE_FRAMEWORK_PATH -u CMAKE_APPBUNDLE_PATH \
     "-DLF_REPORT=$tmp_root/moved.report" \
     "-DLF_TARGET_REPORT=$target_report" \
     "-DLF_SDK_COMMIT=$libfuturo_pin" \
+    "-DLF_MANIFEST=$moved_prefix/share/libfuturo/provider-manifest.txt" \
+    "-DLF_MARKER=$moved_prefix/share/libfuturo/ballercade-provider.marker" \
+    "-DLF_EXPECTED_PATCH_SHA256=$patch_sha" \
+    "-DLF_EXPECTED_NESTURBATOR_COMMIT=$nesturbator_revision" \
+    "-DLF_EXPECTED_Z80_SHA256=$z80_actual_sha" \
     "-DLF_SANITIZERS=$sanitizers" \
     "-DLF_FORBIDDEN_PATHS=$stage_prefix;$build_dir;$root"
 
+consumer_cache="$consumer_build/CMakeCache.txt"
+[ -f "$consumer_cache" ] || fail "the moved consumer configure did not write a CMake cache"
+consumer_libfuturo_dir=$(sed -n 's/^libfuturo_DIR:PATH=//p' "$consumer_cache" | sed -n '1p')
+[ -n "$consumer_libfuturo_dir" ] || fail "the moved consumer cache does not record libfuturo_DIR"
+case "$consumer_libfuturo_dir" in
+    "$moved_prefix"/*) ;;
+    *) fail "libfuturo_DIR resolves outside the moved prefix: $consumer_libfuturo_dir" ;;
+esac
+
 libfuturo_archive=$(sed -n 's/^libfuturo_archive=//p' "$target_report")
 nesturbator_archive=$(sed -n 's/^nesturbator_archive=//p' "$target_report")
+package_version=$(sed -n 's/^package_version=//p' "$target_report")
+package_config_dir=$(sed -n 's/^package_config_dir=//p' "$target_report")
+[ "$package_version" = "0.4.1" ] ||
+    fail "the moved consumer recorded package_version '$package_version', expected 0.4.1"
+[ -n "$package_config_dir" ] || fail "the moved consumer did not record package_config_dir"
+case "$package_config_dir" in
+    "$moved_prefix"/*) ;;
+    *) fail "package_config_dir resolves outside the moved prefix: $package_config_dir" ;;
+esac
 [ -f "$libfuturo_archive" ] || fail "the moved LibFuturo archive is missing"
 [ -f "$nesturbator_archive" ] || fail "the moved Nesturbator archive is missing"
 libfuturo_archive_sha=$(sha256_file "$libfuturo_archive")
@@ -410,7 +457,7 @@ for forbidden in "$stage_prefix" "$build_dir" "$root"; do
 done
 ctest --test-dir "$consumer_build" --build-config Release \
     --output-on-failure --stop-on-failure --no-tests=error \
-    -R '^ballercade_libfuturo_relocated$'
+    -R '^ballercade_libfuturo_'
 cmp "$tmp_root/source.report" "$tmp_root/moved.report" >/dev/null ||
     fail "the moved consumer report differs from the source report"
 grep -Fx 'behavior_revision=5' "$tmp_root/moved.report" >/dev/null ||
