@@ -1,5 +1,6 @@
 #include <libfuturo/libfuturo.h>
 
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -387,6 +388,34 @@ static int check_devices(void) {
   check(status == LF_INVALID_ARGUMENT &&
             memcmp(bad_element, before_bad, sizeof(before_bad)) == 0,
         "refuse an undersized element without writing any element");
+  return 0;
+}
+
+static int check_partial_input_tail(void) {
+  lf_instance *instance = NULL;
+  lf_status status = lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &instance);
+  check(status == LF_OK && instance != NULL,
+        "create an instance for partial input tails");
+  if (instance == NULL) return 0;
+  for (size_t size = 25U; size <= 31U; ++size) {
+    _Alignas(max_align_t) uint8_t raw[sizeof(lf_input)];
+    const uint32_t buttons = 0U;
+    const size_t value_count = 1U;
+    char description[112];
+    memset(raw, 0, sizeof(raw));
+    memcpy(raw, &size, sizeof(size));
+    memcpy(raw + offsetof(lf_input, buttons), &buttons, sizeof(buttons));
+    memcpy(raw + offsetof(lf_input, value_count), &value_count,
+           sizeof(value_count));
+    raw[offsetof(lf_input, values)] = 1U;
+    (void)snprintf(description, sizeof(description),
+                   "refuse a %zu-byte input with a partial values pointer",
+                   size);
+    check(lf_set_input(instance, (const lf_input *)(const void *)raw) ==
+              LF_INVALID_ARGUMENT,
+          description);
+  }
+  (void)lf_destroy(&instance);
   return 0;
 }
 
@@ -1037,6 +1066,7 @@ int main(int argc, char **argv) {
   check_profile();
   check_capabilities();
   check_devices();
+  check_partial_input_tail();
   check_media_slots();
   check_time_info(boot_image, witness);
   check_bcf1_and_typed(boot_image, witness);

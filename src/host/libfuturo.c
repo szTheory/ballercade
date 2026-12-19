@@ -445,6 +445,7 @@ lf_status lf_ballercade_set_input(lf_ballercade_state *state,
   int digital_seen = 0;
   int absolute_seen = 0;
   int bitmap_seen = 0;
+  int have_values = 0;
   int have_tail = 0;
   if (state == NULL || input == NULL || input->struct_size < LF_INPUT_V1_SIZE) {
     return LF_INVALID_ARGUMENT;
@@ -453,9 +454,18 @@ lf_status lf_ballercade_set_input(lf_ballercade_state *state,
   if ((local.buttons & ~LF_BALLERCADE_INPUT_MASK) != 0U) {
     return LF_INVALID_ARGUMENT;
   }
-  have_tail = lf_field_present(input->struct_size,
+  /* The appended field is one unit: a count whose values pointer is not fully
+     covered by struct_size must never reach the loop below. */
+  have_values = lf_field_present(input->struct_size,
+                                 offsetof(lf_input, values),
+                                 sizeof(local.values));
+  have_tail = have_values &&
+              lf_field_present(input->struct_size,
                                offsetof(lf_input, value_count),
                                sizeof(local.value_count));
+  if (local.value_count != 0U && !have_values) {
+    return LF_INVALID_ARGUMENT;
+  }
   if (!state->v2) {
     /* A v1 profile rejects a nonzero device tail rather than dropping it. */
     if (have_tail && (local.value_count != 0U || local.values != NULL)) {
