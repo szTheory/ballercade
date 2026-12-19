@@ -15,7 +15,7 @@ trap 'rm -rf "$build_dir"' EXIT
 cmake -S . -B "$build_dir" -DBALLERCADE_LIBRETRO=ON
 cmake --build "$build_dir" --target ballercade_libretro_gate
 ctest --test-dir "$build_dir" --output-on-failure \
-  -R '^ballercade_libretro(_boundaries|_graphics|_options)?$'
+  -R '^ballercade_libretro(_boundaries|_graphics|_options|_players)?$'
 ```
 
 The CMake module target is `ballercade_libretro`; it produces
@@ -86,16 +86,31 @@ documents only the synthetic route; it does not qualify historical content.
   converted to native-endian packed XRGB8888 values (`0x00RRGGBB`) with a
   640-byte pitch. The reported frame rate is derived from the stock profile's
   rational raster timing: `(14,318,181 / 8) / (59,605 / 2)` frames per second.
-- Input is polled once per loaded `retro_run`. With no bank modifier held, the
-  RetroPad D-pad maps to the four player-one direction switches, RetroPad A maps
-  to the trigger, and RetroPad X, Y and B press Astrocade keypad 1, 2 and 3.
+- Input is polled once per loaded `retro_run` and applied through the active
+  preset, which is resolved once at load from the core option, local map,
+  shipped table or `default`. Under the shipped `default` preset, with no bank
+  modifier held, the RetroPad D-pad maps to the four player-one direction
+  switches, RetroPad A maps to the trigger, and RetroPad X, Y and B press
+  Astrocade keypad 1, 2 and 3.
   Hold Start or L3 to select the numbers bank; hold R3 to select the functions
   bank. If both are held, numbers wins. While either bank is held, movement and
   the trigger are suppressed, and releasing the modifier restores them without
   latching a key. Select is never used. Both sets of keyboard digits (number row
   and numeric pad) press keypad 0–9 independently of the bank. In RetroArch, use
-  Game Focus if a frontend hotkey consumes a digit. An unavailable or
-  unsupported controller device is neutral. [Libretro input guide](https://docs.libretro.com/guides/input-and-controls/)
+  Game Focus if a frontend hotkey consumes a digit. An unsupported controller
+  device is refused visibly instead of silently accepted: the core shows one
+  `Ballercade: unsupported controller device` message and logs one error on the
+  first run after the change, then continues the frame on neutral input so the
+  session is not frozen. A repeated identical device set does not re-arm the
+  refusal. A load requested while port 0 is neither Joypad nor Keyboard is
+  refused with the same message. [Libretro input guide](https://docs.libretro.com/guides/input-and-controls/)
+- Player two on port 1 plays under the same active preset. Its D-pad
+  directions and trigger reach guest ports 1, 2 and 3 and leave player one's
+  port 0 alone. Its X, Y and B aliases and its bank modifiers OR into the
+  shared keypad. The knobs stay on player one's L, R, L2 and R2, so a second
+  pad cannot move the dials. Port 1 carries the descriptors `Player 2 Move Up`,
+  `Player 2 Move Down`, `Player 2 Move Left`, `Player 2 Move Right` and
+  `Player 2 Trigger`.
 - Native mono S16 samples at 48 kHz are duplicated to left and right. The core
   uses the stereo batch callback when registered and otherwise sends each pair
   through the scalar callback.
@@ -138,14 +153,19 @@ disabled input. The separate
 `ballercade_libretro_boundaries` case checks malformed and absent content,
 firmware sizes 8,191 / 8,192 / 8,193 bytes, unavailable system-directory and
 pixel-format support, callback quiescence after unload, reset/reload replay,
-unsupported input neutrality, and scalar audio delivery. The
+the unsupported-device refusal with neutral continuation, and scalar audio
+delivery. The
 `ballercade_libretro_options` case checks the V2, V1 and V0 registration paths;
 the `auto`/`default` value list and `auto` default; the `option`,
 `option-unknown`, `map`, `identity` and `fallback` reasons; one INFO line and
 one success message per load, none repeated by a frame; and the absent, CRLF,
 comment-only, malformed, unknown-id, duplicate, truncated and over-256-line map
-conditions with their warning counts. All cases compare callback video and
-audio with the same generated pair on the native API.
+conditions with their warning counts. The `ballercade_libretro_players` case
+drives ports 0 and 1 together, reads guest ports 0–3 from the witness program,
+and checks the port-1 descriptors, the shared keypad, the keyboard-digit
+invariant, the one-shot unsupported-device refusal and the absence of input
+queries after unload. All cases compare callback video and audio with the same
+generated pair on the native API.
 
 The `ballercade_libretro_graphics` case uses a generated cartridge. The
 cartridge, its named addresses and the literal per-frame expectations live in
