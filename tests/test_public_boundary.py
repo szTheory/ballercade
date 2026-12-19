@@ -38,6 +38,8 @@ DOCUMENTS = (
     "docs/libretro-harness.md",
     "docs/steam-deck-candidate.md",
 )
+CONTROL_PROFILES = "docs/control-profiles.md"
+DOCUMENTS_V5 = DOCUMENTS + (CONTROL_PROFILES,)
 
 
 def digest(data: bytes) -> str:
@@ -642,7 +644,8 @@ class CandidateVerifier(unittest.TestCase):
                   *, version: int = 1, graphics: bytes | None = None) -> dict[str, bytes]:
         """A package whose manifest and checksums agree with the bytes it holds.
         The verifier does not parse the core, so synthetic bytes stand in."""
-        files = {name: (ROOT / name).read_bytes() for name in DOCUMENTS}
+        documents = DOCUMENTS_V5 if version >= 5 else DOCUMENTS
+        files = {name: (ROOT / name).read_bytes() for name in documents}
         if version >= 3:
             files["LICENSE"] = (ROOT / "LICENSE").read_bytes()
         if version >= 4:
@@ -700,7 +703,7 @@ class CandidateVerifier(unittest.TestCase):
         self.assertIn(reason, result.stderr)
 
     def test_generated_inputs_are_accepted_and_match_the_packaging_pins(self) -> None:
-        for version in (1, 2, 3, 4):
+        for version in (1, 2, 3, 4, 5):
             for archive in (False, True):
                 result = self.verify(self.candidate(version=version), archive)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -738,6 +741,34 @@ class CandidateVerifier(unittest.TestCase):
         ]
         self.assertEqual(manifest["files"], sorted(expected))
         self.assertEqual(len(manifest["files"]), 12)
+
+    def test_v5_inventory_is_exactly_the_thirteen_expected_paths(self) -> None:
+        files = self.candidate(version=5)
+        manifest = json.loads(files["candidate-manifest.json"])
+        expected = [
+            "LICENSE",
+            "SHA256SUMS",
+            "THIRD-PARTY-NOTICES.md",
+            "candidate-manifest.json",
+            "core/ballercade_libretro.info",
+            "core/ballercade_libretro.so",
+            "docs/control-profiles.md",
+            "docs/libretro-harness.md",
+            "docs/steam-deck-candidate.md",
+            "docs/stock-home.md",
+            "smoke/ballercade-cart.bin",
+            "smoke/ballercade-graphics-cart.bin",
+            "smoke/system/ballercade-boot.bin",
+        ]
+        self.assertEqual(manifest["files"], sorted(expected))
+        self.assertEqual(len(manifest["files"]), 13)
+
+    def test_v5_requires_the_control_profiles_document(self) -> None:
+        files = self.candidate(version=5)
+        del files[CONTROL_PROFILES]
+        self.update_checksums(files)
+        self.assert_refused(self.verify(files), "inventory")
+        self.assert_refused(self.verify(files, archive=True), "inventory")
 
     def test_v4_requires_the_core_info_descriptor(self) -> None:
         files = self.candidate(version=4)
@@ -864,6 +895,17 @@ class WorkflowHygiene(unittest.TestCase):
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, release)
+
+
+class TrackedLocalMap(unittest.TestCase):
+    """D6: the owner-local control map is asserted absent from the public tree."""
+
+    def test_no_control_map_is_tracked(self) -> None:
+        tracked = subprocess.run(
+            ["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True,
+        ).stdout.decode("utf-8", "surrogateescape").split("\0")
+        offenders = [name for name in tracked if name.endswith("ballercade-controls.txt")]
+        self.assertFalse(offenders, offenders)
 
 
 if __name__ == "__main__":

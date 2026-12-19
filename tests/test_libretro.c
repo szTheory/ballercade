@@ -4,6 +4,7 @@
 #endif
 
 #include "ballercade.h"
+#include "content.h"
 #include "graphics_cart.h"
 #include "libretro.h"
 
@@ -121,9 +122,11 @@ static unsigned pixel_format_calls;
 static unsigned system_directory_calls;
 static unsigned screen_messages;
 static unsigned log_errors;
+static unsigned warn_logs;
 static unsigned info_logs;
 static char screen_message[256];
 static char log_message[256];
+static char warn_message[256];
 static char info_message[256];
 
 static void RETRO_CALLCONV frontend_log(enum retro_log_level level, const char *format, ...) {
@@ -132,6 +135,10 @@ static void RETRO_CALLCONV frontend_log(enum retro_log_level level, const char *
     (void)vsnprintf(log_message, sizeof(log_message), format, arguments);
     va_end(arguments);
     if (level == RETRO_LOG_ERROR) log_errors++;
+    if (level == RETRO_LOG_WARN) {
+        warn_logs++;
+        (void)snprintf(warn_message, sizeof(warn_message), "%s", log_message);
+    }
     if (level == RETRO_LOG_INFO) {
         info_logs++;
         (void)snprintf(info_message, sizeof(info_message), "%s", log_message);
@@ -139,6 +146,62 @@ static void RETRO_CALLCONV frontend_log(enum retro_log_level level, const char *
 }
 static enum retro_pixel_format negotiated_pixel_format;
 static const struct retro_input_descriptor *input_descriptors;
+
+/* Core-option fakes. The default is a V2 frontend that reads back "auto", so
+   an ordinary load resolves through the shipped table. */
+static unsigned core_options_version = 2u;
+static bool support_core_options = true;
+static unsigned option_command;
+static unsigned option_registrations;
+static char registered_option_key[64];
+static char registered_option_values[8][64];
+static unsigned registered_option_value_count;
+static char registered_option_default[64];
+static const char *control_option_value = "auto";
+static bool support_get_variable = true;
+static unsigned get_variable_calls;
+
+static void record_option_definition(const char *key,
+                                     const struct retro_core_option_value *values,
+                                     const char *default_value) {
+    option_registrations++;
+    (void)snprintf(registered_option_key, sizeof(registered_option_key), "%s",
+                   key != NULL ? key : "");
+    registered_option_value_count = 0u;
+    if (values != NULL) {
+        for (size_t i = 0u; i < 8u && values[i].value != NULL; i++) {
+            (void)snprintf(registered_option_values[i],
+                           sizeof(registered_option_values[i]), "%s", values[i].value);
+            registered_option_value_count++;
+        }
+    }
+    (void)snprintf(registered_option_default, sizeof(registered_option_default), "%s",
+                   default_value != NULL ? default_value : "");
+}
+
+static void record_variables(const struct retro_variable *variables) {
+    option_registrations++;
+    (void)snprintf(registered_option_key, sizeof(registered_option_key), "%s",
+                   variables[0].key != NULL ? variables[0].key : "");
+    registered_option_value_count = 0u;
+    const char *list = variables[0].value != NULL ? strstr(variables[0].value, "; ") : NULL;
+    if (list != NULL) {
+        const char *start = list + 2;
+        while (*start != '\0' && registered_option_value_count < 8u) {
+            const char *end = strchr(start, '|');
+            size_t length = end != NULL ? (size_t)(end - start) : strlen(start);
+            if (length >= sizeof(registered_option_values[0]))
+                length = sizeof(registered_option_values[0]) - 1u;
+            memcpy(registered_option_values[registered_option_value_count], start, length);
+            registered_option_values[registered_option_value_count][length] = '\0';
+            registered_option_value_count++;
+            if (end == NULL) break;
+            start = end + 1;
+        }
+    }
+    (void)snprintf(registered_option_default, sizeof(registered_option_default), "%s",
+                   registered_option_value_count > 0u ? registered_option_values[0] : "");
+}
 
 #define RESOLVE(member, symbol_name) do { \
     void *symbol_address = dlsym(module, symbol_name); \
@@ -218,6 +281,41 @@ static bool make_system_directory(char directory[SYSTEM_PATH_CAPACITY],
     return false;
 }
 
+static bool control_map_path(const char *directory, char path[SYSTEM_PATH_CAPACITY]) {
+    int written = snprintf(path, SYSTEM_PATH_CAPACITY, "%s/%s", directory,
+                           BALLERCADE_CONTROL_MAP_FILENAME);
+    return written > 0 && (size_t)written < SYSTEM_PATH_CAPACITY;
+}
+
+static bool write_control_map(const char *directory, const char *text,
+                              char path[SYSTEM_PATH_CAPACITY]) {
+    if (!control_map_path(directory, path)) return false;
+    return write_file(path, (const uint8_t *)text, strlen(text));
+}
+
+static bool write_repeated_map(const char *path, const char *hex, unsigned lines) {
+    FILE *file = fopen(path, "wb");
+    if (file == NULL) return false;
+    bool ok = true;
+    for (unsigned i = 0u; i < lines; i++)
+        if (fprintf(file, "sha1 %s default\n", hex) < 0) ok = false;
+    if (fclose(file) != 0) ok = false;
+    return ok;
+}
+
+/* Exactly 64 KiB of valid lines followed by one byte, so truncation is the
+   only condition the adapter reports. */
+static bool write_truncated_map(const char *path, const char *line, size_t line_bytes) {
+    FILE *file = fopen(path, "wb");
+    if (file == NULL) return false;
+    bool ok = true;
+    for (unsigned i = 0u; i < BALLERCADE_CONTROL_MAP_LINES; i++)
+        if (fwrite(line, 1u, line_bytes, file) != line_bytes) ok = false;
+    if (fputc('x', file) == EOF) ok = false;
+    if (fclose(file) != 0) ok = false;
+    return ok;
+}
+
 static bool frontend_environment(unsigned command, void *data) {
     if (command == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT) {
         if (data == NULL) return false;
@@ -246,6 +344,46 @@ static bool frontend_environment(unsigned command, void *data) {
         if (message == NULL || message->msg == NULL || message->frames == 0u) return false;
         screen_messages++;
         (void)snprintf(screen_message, sizeof(screen_message), "%s", message->msg);
+        return true;
+    }
+    if (command == RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION) {
+        if (data == NULL) return false;
+        if (!support_core_options) return false;
+        *(unsigned *)data = core_options_version;
+        return true;
+    }
+    if (command == RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2) {
+        const struct retro_core_options_v2 *options = data;
+        if (options == NULL || options->definitions == NULL ||
+            options->definitions[0].key == NULL) return false;
+        option_command = command;
+        record_option_definition(options->definitions[0].key,
+                                 options->definitions[0].values,
+                                 options->definitions[0].default_value);
+        return true;
+    }
+    if (command == RETRO_ENVIRONMENT_SET_CORE_OPTIONS_INTL) {
+        const struct retro_core_options_intl *options = data;
+        if (options == NULL || options->us == NULL || options->us[0].key == NULL)
+            return false;
+        option_command = command;
+        record_option_definition(options->us[0].key, options->us[0].values,
+                                 options->us[0].default_value);
+        return true;
+    }
+    if (command == RETRO_ENVIRONMENT_SET_VARIABLES) {
+        const struct retro_variable *variables = data;
+        if (variables == NULL || variables[0].key == NULL) return false;
+        option_command = command;
+        record_variables(variables);
+        return true;
+    }
+    if (command == RETRO_ENVIRONMENT_GET_VARIABLE) {
+        struct retro_variable *variable = data;
+        if (variable == NULL) return false;
+        get_variable_calls++;
+        if (!support_get_variable) return false;
+        variable->value = control_option_value;
         return true;
     }
     return false;
@@ -861,6 +999,7 @@ static bool test_identity_logging(const retro_api *api, const uint8_t *cart) {
     REQUIRE(info_logs == 1u);
     REQUIRE(strstr(info_message, "8192") != NULL);
     REQUIRE(strstr(info_message, "preset=default") != NULL);
+    REQUIRE(strstr(info_message, "reason=identity") != NULL);
     REQUIRE(contains_40_hex(info_message));
 
     /* Frames and reset never recompute or re-log identity. */
@@ -880,9 +1019,11 @@ static bool test_identity_logging(const retro_api *api, const uint8_t *cart) {
     REQUIRE(api->load_game(&misleading));
     REQUIRE(info_logs == 1u);
     REQUIRE(strstr(info_message, "preset=default") != NULL);
+    REQUIRE(strstr(info_message, "reason=identity") != NULL);
     REQUIRE(strstr(info_message, "sha1=") != NULL);
 
-    /* An unknown cart names its size and preset=unknown, never a digest. */
+    /* An unknown cart names its size, the fallback preset and reason, never a
+       digest. */
     uint8_t unknown_cart[BALLERCADE_CART_2K_BYTES] = {[0x07ff] = 0xc0u};
     struct retro_game_info unknown = {.data = unknown_cart, .size = sizeof(unknown_cart)};
     info_logs = 0u;
@@ -890,7 +1031,8 @@ static bool test_identity_logging(const retro_api *api, const uint8_t *cart) {
     REQUIRE(api->load_game(&unknown));
     REQUIRE(info_logs == 1u);
     REQUIRE(strstr(info_message, "2048") != NULL);
-    REQUIRE(strstr(info_message, "preset=unknown") != NULL);
+    REQUIRE(strstr(info_message, "preset=default") != NULL);
+    REQUIRE(strstr(info_message, "reason=fallback") != NULL);
     REQUIRE(!contains_40_hex(info_message));
 
     /* Unload clears identity; the next load logs exactly once again. */
@@ -1151,11 +1293,24 @@ static bool test_success(const char *module_path,
     };
     info_logs = 0u;
     info_message[0] = '\0';
+    option_registrations = 0u;
+    get_variable_calls = 0u;
     CHECK(api.load_game(&game));
     loaded = true;
     CHECK(info_logs == 1u);
     CHECK(strstr(info_message, "8192") != NULL);
     CHECK(strstr(info_message, "preset=default") != NULL);
+    CHECK(strstr(info_message, "reason=") != NULL);
+    /* One registration with the fixed value list and default; the option is
+       read once at load. */
+    CHECK(option_registrations == 1u);
+    CHECK(option_command == RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2);
+    CHECK(strcmp(registered_option_key, "ballercade_control_preset") == 0);
+    CHECK(registered_option_value_count == 2u);
+    CHECK(strcmp(registered_option_values[0], "auto") == 0);
+    CHECK(strcmp(registered_option_values[1], "default") == 0);
+    CHECK(strcmp(registered_option_default, "auto") == 0);
+    CHECK(get_variable_calls == 1u);
     CHECK(pixel_format_calls == 1u);
     CHECK(negotiated_pixel_format == RETRO_PIXEL_FORMAT_XRGB8888);
     CHECK(system_directory_calls == 1u);
@@ -1328,15 +1483,247 @@ cleanup:
     return success;
 }
 
+static void reset_options_state(void) {
+    memset(&observer, 0, sizeof(observer));
+    screen_messages = 0u;
+    log_errors = 0u;
+    warn_logs = 0u;
+    info_logs = 0u;
+    get_variable_calls = 0u;
+    option_registrations = 0u;
+    option_command = 0u;
+    registered_option_key[0] = '\0';
+    registered_option_value_count = 0u;
+    registered_option_default[0] = '\0';
+    screen_message[0] = '\0';
+    warn_message[0] = '\0';
+    info_message[0] = '\0';
+    pixel_format_calls = 0u;
+    system_directory_calls = 0u;
+    core_options_version = 2u;
+    support_core_options = true;
+    support_get_variable = true;
+    control_option_value = "auto";
+}
+
+/* Loads once, checks the resolved reason, the warning budget, one success
+   message and one registration, then proves a frame changes none of them. */
+static bool load_with_option(const retro_api *api, const struct retro_game_info *game,
+                             const char *value, ballercade_preset_reason expected,
+                             unsigned expected_warns) {
+    reset_options_state();
+    control_option_value = value;
+    REQUIRE(api->load_game(game));
+    REQUIRE(info_logs == 1u);
+    REQUIRE(strstr(info_message, "preset=default") != NULL);
+    char reason_text[32];
+    (void)snprintf(reason_text, sizeof(reason_text), "reason=%s",
+                   ballercade_preset_reason_name(expected));
+    REQUIRE(strstr(info_message, reason_text) != NULL);
+    REQUIRE(warn_logs == expected_warns);
+    REQUIRE(screen_messages == 1u);
+    REQUIRE(strstr(screen_message, "control preset") != NULL);
+    REQUIRE(option_registrations == 1u);
+    REQUIRE(get_variable_calls == 1u);
+    REQUIRE(system_directory_calls == 1u);
+    REQUIRE(pixel_format_calls == 1u);
+
+    memset(&observer, 0, sizeof(observer));
+    api->run();
+    REQUIRE(option_registrations == 1u);
+    REQUIRE(get_variable_calls == 1u);
+    REQUIRE(info_logs == 1u);
+    REQUIRE(screen_messages == 1u);
+    return true;
+}
+
+static bool test_options(const char *module_path, const char *boot_path,
+                         const char *cart_path) {
+    uint8_t firmware[BALLERCADE_FIRMWARE_BYTES];
+    uint8_t cart[BALLERCADE_CART_BYTES];
+    char system_directory[SYSTEM_PATH_CAPACITY] = {0};
+    char firmware_path[SYSTEM_PATH_CAPACITY] = {0};
+    char map_path[SYSTEM_PATH_CAPACITY] = {0};
+    bool directory_created = false;
+    bool initialized = false;
+    bool loaded = false;
+    bool success = false;
+    void *module = NULL;
+    retro_api api = {0};
+
+    frontend_system_directory = NULL;
+    reset_options_state();
+
+    CHECK(read_exact_file(boot_path, firmware, sizeof(firmware)));
+    CHECK(read_exact_file(cart_path, cart, sizeof(cart)));
+    CHECK(make_system_directory(system_directory, firmware_path, firmware));
+    directory_created = true;
+    frontend_system_directory = system_directory;
+
+    module = dlopen(module_path, RTLD_NOW | RTLD_LOCAL);
+    CHECK(module != NULL);
+    CHECK(resolve_api(module, &api));
+    api.set_environment(frontend_environment);
+    api.set_video_refresh(frontend_video);
+    api.set_audio_sample(frontend_audio_sample);
+    api.set_audio_sample_batch(frontend_audio_batch);
+    api.set_input_poll(frontend_input_poll);
+    api.set_input_state(frontend_input_state);
+    api.init();
+    initialized = true;
+
+    struct retro_game_info game = {.data = cart, .size = sizeof(cart)};
+    uint8_t unknown_cart[BALLERCADE_CART_2K_BYTES] = {[0x07ff] = 0xc0u};
+    struct retro_game_info unknown = {.data = unknown_cart, .size = sizeof(unknown_cart)};
+
+    ballercade_cart_identity identity;
+    CHECK(ballercade_identity_compute((ballercade_span){cart, sizeof(cart)}, &identity));
+    char cart_hex[BALLERCADE_SHA1_HEX_CHARS + 1];
+    ballercade_identity_hex(&identity, cart_hex);
+
+    /* No map: auto resolves through the shipped table and warns once. */
+    CHECK(load_with_option(&api, &game, "auto", BALLERCADE_PRESET_REASON_IDENTITY, 1u));
+    loaded = true;
+
+    /* A known option id wins. */
+    CHECK(load_with_option(&api, &game, "default", BALLERCADE_PRESET_REASON_OPTION, 1u));
+
+    /* An unknown cart with an unknown option id reports option-unknown and no
+       digest. */
+    reset_options_state();
+    control_option_value = "bogus";
+    CHECK(api.load_game(&unknown));
+    CHECK(info_logs == 1u);
+    CHECK(strstr(info_message, "preset=default") != NULL);
+    CHECK(strstr(info_message, "reason=option-unknown") != NULL);
+    CHECK(!contains_40_hex(info_message));
+    CHECK(warn_logs == 1u);
+    CHECK(screen_messages == 1u);
+
+    /* A valid map wins over the shipped table and logs no warning. */
+    char map_text[256];
+    int map_length = snprintf(map_text, sizeof(map_text), "sha1 %s default\n", cart_hex);
+    CHECK(map_length > 0 && (size_t)map_length < sizeof(map_text));
+    CHECK(write_control_map(system_directory, map_text, map_path));
+    CHECK(load_with_option(&api, &game, "auto", BALLERCADE_PRESET_REASON_MAP, 0u));
+
+    /* CRLF is tolerated. */
+    map_length = snprintf(map_text, sizeof(map_text), "sha1 %s default\r\n", cart_hex);
+    CHECK(map_length > 0 && (size_t)map_length < sizeof(map_text));
+    CHECK(write_control_map(system_directory, map_text, map_path));
+    CHECK(load_with_option(&api, &game, "auto", BALLERCADE_PRESET_REASON_MAP, 0u));
+
+    /* A comment-only map is empty, not malformed. */
+    CHECK(write_control_map(system_directory, "# no entries\n\n", map_path));
+    CHECK(load_with_option(&api, &game, "auto", BALLERCADE_PRESET_REASON_IDENTITY, 0u));
+
+    /* A malformed line warns once and falls back to the table. */
+    CHECK(write_control_map(system_directory, "not a map line\n", map_path));
+    CHECK(load_with_option(&api, &game, "auto", BALLERCADE_PRESET_REASON_IDENTITY, 1u));
+
+    /* An unknown preset id is skipped and warns once. */
+    map_length = snprintf(map_text, sizeof(map_text), "sha1 %s nosuchpreset\n", cart_hex);
+    CHECK(map_length > 0 && (size_t)map_length < sizeof(map_text));
+    CHECK(write_control_map(system_directory, map_text, map_path));
+    CHECK(load_with_option(&api, &game, "auto", BALLERCADE_PRESET_REASON_IDENTITY, 1u));
+
+    /* A duplicate identity is accepted; the last match wins. */
+    map_length = snprintf(map_text, sizeof(map_text),
+                          "sha1 %s default\nsha1 %s default\n", cart_hex, cart_hex);
+    CHECK(map_length > 0 && (size_t)map_length < sizeof(map_text));
+    CHECK(write_control_map(system_directory, map_text, map_path));
+    CHECK(load_with_option(&api, &game, "auto", BALLERCADE_PRESET_REASON_MAP, 0u));
+
+    /* A map over 64 KiB is truncated to its prefix and warns once. The prefix
+       is exactly 256 valid lines so truncation is the only warning. */
+    char line[BALLERCADE_CONTROL_MAP_LINE_BYTES + 1u];
+    int line_length = snprintf(line, sizeof(line), "sha1 %s default", cart_hex);
+    CHECK(line_length > 0 && (size_t)line_length < BALLERCADE_CONTROL_MAP_LINE_BYTES);
+    for (size_t i = (size_t)line_length; i < BALLERCADE_CONTROL_MAP_LINE_BYTES - 1u; i++)
+        line[i] = ' ';
+    line[BALLERCADE_CONTROL_MAP_LINE_BYTES - 1u] = '\n';
+    line[BALLERCADE_CONTROL_MAP_LINE_BYTES] = '\0';
+    CHECK(control_map_path(system_directory, map_path));
+    CHECK(write_truncated_map(map_path, line, BALLERCADE_CONTROL_MAP_LINE_BYTES));
+    CHECK(load_with_option(&api, &game, "auto", BALLERCADE_PRESET_REASON_MAP, 1u));
+
+    /* More than 256 lines drops the excess and warns once. */
+    CHECK(write_repeated_map(map_path, cart_hex, BALLERCADE_CONTROL_MAP_LINES + 1u));
+    CHECK(load_with_option(&api, &game, "auto", BALLERCADE_PRESET_REASON_MAP, 1u));
+
+    /* A stale option value falls through for a known cart. */
+    CHECK(unlink(map_path) == 0);
+    CHECK(load_with_option(&api, &game, "stale-preset",
+                           BALLERCADE_PRESET_REASON_IDENTITY, 1u));
+
+    /* V1 and V0 frontends get the same one-option contract. */
+    reset_options_state();
+    core_options_version = 1u;
+    CHECK(api.load_game(&game));
+    CHECK(option_command == RETRO_ENVIRONMENT_SET_CORE_OPTIONS_INTL);
+    CHECK(option_registrations == 1u);
+    CHECK(strcmp(registered_option_key, "ballercade_control_preset") == 0);
+    CHECK(registered_option_value_count == 2u);
+    CHECK(strcmp(registered_option_values[0], "auto") == 0);
+    CHECK(strcmp(registered_option_values[1], "default") == 0);
+    CHECK(strcmp(registered_option_default, "auto") == 0);
+
+    reset_options_state();
+    core_options_version = 0u;
+    CHECK(api.load_game(&game));
+    CHECK(option_command == RETRO_ENVIRONMENT_SET_VARIABLES);
+    CHECK(option_registrations == 1u);
+    CHECK(strcmp(registered_option_key, "ballercade_control_preset") == 0);
+    CHECK(registered_option_value_count == 2u);
+    CHECK(strcmp(registered_option_values[0], "auto") == 0);
+    CHECK(strcmp(registered_option_values[1], "default") == 0);
+    CHECK(strcmp(registered_option_default, "auto") == 0);
+
+    /* A frontend without core-option or GET_VARIABLE support still loads. */
+    reset_options_state();
+    support_core_options = false;
+    support_get_variable = false;
+    CHECK(api.load_game(&game));
+    CHECK(option_command == RETRO_ENVIRONMENT_SET_VARIABLES);
+    CHECK(get_variable_calls == 1u);
+    CHECK(strstr(info_message, "reason=identity") != NULL);
+
+    /* auto stays selectable after an explicit default. */
+    reset_options_state();
+    control_option_value = "default";
+    CHECK(api.load_game(&game));
+    CHECK(strstr(info_message, "reason=option") != NULL);
+    reset_options_state();
+    control_option_value = "auto";
+    CHECK(api.load_game(&game));
+    CHECK(strstr(info_message, "reason=identity") != NULL);
+    success = true;
+
+cleanup:
+    if (loaded && api.unload_game != NULL) api.unload_game();
+    if (initialized && api.deinit != NULL) api.deinit();
+    frontend_system_directory = NULL;
+    if (module != NULL) (void)dlclose(module);
+    (void)unlink(map_path);
+    if (directory_created) {
+        (void)unlink(firmware_path);
+        (void)rmdir(system_directory);
+    }
+    if (success) puts("Libretro core option and control map cases passed.");
+    return success;
+}
+
 int main(int argc, char **argv) {
     bool boundaries = argc == 5 && strcmp(argv[4], "--boundaries") == 0;
     bool graphics = argc == 5 && strcmp(argv[4], "--graphics") == 0;
-    if (argc != 4 && !boundaries && !graphics) {
-        fputs("usage: ballercade_libretro_tests MODULE BOOT CART [--boundaries|--graphics]\n",
+    bool options = argc == 5 && strcmp(argv[4], "--options") == 0;
+    if (argc != 4 && !boundaries && !graphics && !options) {
+        fputs("usage: ballercade_libretro_tests MODULE BOOT CART [--boundaries|--graphics|--options]\n",
               stderr);
         return 2;
     }
     if (boundaries) return test_boundaries(argv[1], argv[2], argv[3]) ? 0 : 1;
     if (graphics) return test_graphics(argv[1], argv[2], argv[3]) ? 0 : 1;
+    if (options) return test_options(argv[1], argv[2], argv[3]) ? 0 : 1;
     return test_success(argv[1], argv[2], argv[3]) ? 0 : 1;
 }

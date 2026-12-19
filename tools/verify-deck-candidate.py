@@ -27,14 +27,16 @@ BASE_FILES = frozenset({
 GRAPHICS_CART = "smoke/ballercade-graphics-cart.bin"
 INFO = "core/ballercade_libretro.info"
 # Version 3 added the project licence; version 4 added the RetroArch core info
-# descriptor. Older packages still verify.
+# descriptor; version 5 added the control profiles document. Older packages
+# still verify.
 VERSION_FILES = {
     1: BASE_FILES,
     2: BASE_FILES | {GRAPHICS_CART},
     3: BASE_FILES | {GRAPHICS_CART, "LICENSE"},
     4: BASE_FILES | {GRAPHICS_CART, "LICENSE", INFO},
+    5: BASE_FILES | {GRAPHICS_CART, "LICENSE", INFO, "docs/control-profiles.md"},
 }
-ALLOWLIST = VERSION_FILES[4]
+ALLOWLIST = VERSION_FILES[5]
 EXPECTED_DIRS = frozenset({"core", "smoke", "smoke/system", "docs"})
 EXPECTED_BOOT_SHA256 = "2f17e00fc083be6ac9988ed8f574d6b10e88724475d619b36e9e7cd580a61c56"
 EXPECTED_CART_SHA256 = "aae7b80e51a78cd887f9fc901d88516bcaa2459f8ebe9dcd8e7ffb2385725c79"

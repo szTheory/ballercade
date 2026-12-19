@@ -15,7 +15,7 @@ trap 'rm -rf "$build_dir"' EXIT
 cmake -S . -B "$build_dir" -DBALLERCADE_LIBRETRO=ON
 cmake --build "$build_dir" --target ballercade_libretro_gate
 ctest --test-dir "$build_dir" --output-on-failure \
-  -R '^ballercade_libretro(_boundaries|_graphics)?$'
+  -R '^ballercade_libretro(_boundaries|_graphics|_options)?$'
 ```
 
 The CMake module target is `ballercade_libretro`; it produces
@@ -46,10 +46,14 @@ generated cartridge through `retro_game_info.data` and `.size` with a null
 firmware and directory when the test exits.
 
 The adapter computes the cart identity once per successful load and logs it
-once at `RETRO_LOG_INFO`: the cart size, the 40-hex SHA-1 and the resolved
-preset id (`default`), or just the size and `preset=unknown` when no table row
-matches. Frames, resets and unloads never recompute it, and a filename or path
-never selects a row.
+once at `RETRO_LOG_INFO`: the cart size, the 40-hex SHA-1, the resolved preset
+id and the resolution reason, for example `preset=default reason=identity`. An
+unknown cart logs only the size, `preset=default` and `reason=fallback`, never a
+digest. The reason values are `option`, `option-unknown`, `map`, `identity` and
+`fallback`, matching the option-over-map-over-table-over-default precedence in
+[control profiles](control-profiles.md). Frames, resets and unloads never
+recompute the identity or re-resolve the preset, and a filename or path never
+selects a row.
 
 A local frontend uses the same roles: put the selected 8 KiB firmware in its
 system directory under `ballercade-boot.bin`, then load cartridge content
@@ -68,6 +72,16 @@ documents only the synthetic route; it does not qualify historical content.
   readable firmware file of exactly 8 KiB, a system directory, and successful
   `RETRO_PIXEL_FORMAT_XRGB8888` negotiation. Refused loads leave an existing
   machine active and emit no video or audio callback.
+- The core registers `ballercade_control_preset` once at load through
+  `RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2` (67) after querying
+  `RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION` (52), falling back to
+  `SET_CORE_OPTIONS_INTL` (54) and then `SET_VARIABLES` (16). It reads
+  `GET_VARIABLE` (15) once. The value list is `auto` and `default` with default
+  `auto`. The core never writes `.opt`, remap or configuration files.
+- The optional local map `ballercade-controls.txt` is read once from the same
+  system directory, bounded to 64 KiB, 256 entries and 256 bytes per line, and
+  is non-fatal: an absent, unreadable, truncated or malformed map logs one
+  bounded `RETRO_LOG_WARN` and falls back to the shipped table.
 - The reported active image is 160 × 102 pixels. Native RGB24 pixels are
   converted to native-endian packed XRGB8888 values (`0x00RRGGBB`) with a
   640-byte pitch. The reported frame rate is derived from the stock profile's
@@ -124,8 +138,14 @@ disabled input. The separate
 `ballercade_libretro_boundaries` case checks malformed and absent content,
 firmware sizes 8,191 / 8,192 / 8,193 bytes, unavailable system-directory and
 pixel-format support, callback quiescence after unload, reset/reload replay,
-unsupported input neutrality, and scalar audio delivery. Both compare callback
-video and audio with the same generated pair on the native API.
+unsupported input neutrality, and scalar audio delivery. The
+`ballercade_libretro_options` case checks the V2, V1 and V0 registration paths;
+the `auto`/`default` value list and `auto` default; the `option`,
+`option-unknown`, `map`, `identity` and `fallback` reasons; one INFO line and
+one success message per load, none repeated by a frame; and the absent, CRLF,
+comment-only, malformed, unknown-id, duplicate, truncated and over-256-line map
+conditions with their warning counts. All cases compare callback video and
+audio with the same generated pair on the native API.
 
 The `ballercade_libretro_graphics` case uses a generated cartridge. The
 cartridge, its named addresses and the literal per-frame expectations live in

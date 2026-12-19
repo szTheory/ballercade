@@ -67,7 +67,8 @@ add_library(ballercade_content STATIC
   src/content/sha1.c
   src/content/identity.c
   src/content/control_table.c
-  src/content/presets.c)
+  src/content/presets.c
+  src/content/control_map.c)
 set_target_properties(ballercade_content PROPERTIES
   POSITION_INDEPENDENT_CODE ON
   C_VISIBILITY_PRESET hidden)
@@ -172,7 +173,7 @@ if(BALLERCADE_LIBRETRO)
     add_executable(ballercade_libretro_tests tests/test_libretro.c)
     add_dependencies(ballercade_libretro_tests ballercade_fixture_files)
     target_include_directories(ballercade_libretro_tests SYSTEM PRIVATE "${BALLERCADE_LIBRETRO_DIR}")
-    target_link_libraries(ballercade_libretro_tests PRIVATE ballercade_machine ${CMAKE_DL_LIBS})
+    target_link_libraries(ballercade_libretro_tests PRIVATE ballercade_machine ballercade_content ${CMAKE_DL_LIBS})
     target_compile_options(ballercade_libretro_tests PRIVATE ${BALLERCADE_WARNING_FLAGS})
 
     add_test(NAME ballercade_libretro COMMAND ballercade_libretro_tests
@@ -184,6 +185,9 @@ if(BALLERCADE_LIBRETRO)
     add_test(NAME ballercade_libretro_graphics COMMAND ballercade_libretro_tests
       "$<TARGET_FILE:ballercade_libretro>" "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_GRAPHICS_CART_FILE}" --graphics)
     set_tests_properties(ballercade_libretro_graphics PROPERTIES LABELS ballercade TIMEOUT 60)
+    add_test(NAME ballercade_libretro_options COMMAND ballercade_libretro_tests
+      "$<TARGET_FILE:ballercade_libretro>" "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}" --options)
+    set_tests_properties(ballercade_libretro_options PROPERTIES LABELS ballercade TIMEOUT 60)
     add_custom_target(ballercade_libretro_gate
       DEPENDS ballercade_libretro ballercade_libretro_tests ballercade_fixture_files ballercade_graphics_cart_file)
   endif()
@@ -247,6 +251,15 @@ if(BUILD_TESTING)
   add_test(NAME ballercade_content_preset_validate
     COMMAND ballercade_content_tests --case preset_validate --cart "${BALLERCADE_CART_FILE}")
   set_tests_properties(ballercade_content_preset_validate PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_control_map
+    COMMAND ballercade_content_tests --case control_map_parse --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_control_map PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_control_map_reject
+    COMMAND ballercade_content_tests --case control_map_reject --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_control_map_reject PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_control_resolve
+    COMMAND ballercade_content_tests --case control_resolve --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_control_resolve PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_public_boundary
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_public_boundary.py")
   set_tests_properties(ballercade_public_boundary PROPERTIES LABELS ballercade TIMEOUT 60)

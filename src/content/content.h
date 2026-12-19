@@ -72,6 +72,8 @@ typedef enum ballercade_pad {
 
 #define BALLERCADE_PRESET_VERSION 1u
 #define BALLERCADE_PRESET_DEFAULT_ID "default"
+#define BALLERCADE_CONTROL_OPTION_KEY "ballercade_control_preset"
+#define BALLERCADE_CONTROL_OPTION_AUTO "auto"
 #define BALLERCADE_KNOB_STEP 2
 #define BALLERCADE_KNOB_REST 128
 
@@ -116,9 +118,50 @@ typedef struct ballercade_preset {
 } ballercade_preset;
 
 const ballercade_preset *ballercade_preset_default(void);
+/* The shipped preset with this exact id, or NULL for NULL, empty or unknown
+   ids. Phase 18 ships only "default", so this is one exact compare. */
+const ballercade_preset *ballercade_preset_find(const char *id);
 void ballercade_preset_apply(const ballercade_preset *preset,
                              uint32_t held_buttons,
                              ballercade_input *input);
 bool ballercade_preset_validate(const ballercade_preset *preset);
+
+/* Local override map. The file is owner-authored, opt-in by presence and read
+   once at load. Entries point into the parsed text, so that buffer must
+   outlive them. */
+#define BALLERCADE_CONTROL_MAP_FILENAME "ballercade-controls.txt"
+#define BALLERCADE_CONTROL_MAP_BYTES 65536u
+#define BALLERCADE_CONTROL_MAP_LINES 256u
+#define BALLERCADE_CONTROL_MAP_LINE_BYTES 256u
+
+typedef struct ballercade_control_map_entry {
+    const char *sha1_hex;
+    const char *preset_id;
+} ballercade_control_map_entry;
+
+typedef enum ballercade_preset_reason {
+    BALLERCADE_PRESET_REASON_OPTION = 0,
+    BALLERCADE_PRESET_REASON_OPTION_UNKNOWN,
+    BALLERCADE_PRESET_REASON_MAP,
+    BALLERCADE_PRESET_REASON_IDENTITY,
+    BALLERCADE_PRESET_REASON_FALLBACK
+} ballercade_preset_reason;
+
+/* Tokenizes `sha1 <40-lower-hex> <preset-id>` lines in place. The buffer must
+   have one writable byte at `length` and must outlive the entries. Returns the
+   number of entries stored (at most `capacity`); `rejected_lines` reports
+   malformed lines plus valid lines dropped after capacity. */
+size_t ballercade_control_map_parse(char *text, size_t length,
+                                    ballercade_control_map_entry *entries,
+                                    size_t capacity, size_t *rejected_lines);
+
+/* Resolves option over map over shipped table over default. Never returns NULL
+   on a successful call; the reason out-parameter may be NULL. */
+const ballercade_preset *ballercade_preset_resolve(
+    const ballercade_cart_identity *identity, const char *option_value,
+    const ballercade_control_map_entry *entries, size_t entry_count,
+    ballercade_preset_reason *reason);
+
+const char *ballercade_preset_reason_name(ballercade_preset_reason reason);
 
 #endif

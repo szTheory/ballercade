@@ -1,5 +1,7 @@
 #include "content.h"
 
+#include <string.h>
+
 /* The default preset is the alpha.4 banked layout expressed as data: no
    function pointers and no parser, just tables and one evaluator. */
 
@@ -81,6 +83,12 @@ static const ballercade_preset default_preset = {
 
 const ballercade_preset *ballercade_preset_default(void) {
     return &default_preset;
+}
+
+const ballercade_preset *ballercade_preset_find(const char *id) {
+    if (id == NULL || id[0] == '\0') return NULL;
+    if (strcmp(id, BALLERCADE_PRESET_DEFAULT_ID) == 0) return &default_preset;
+    return NULL;
 }
 
 static uint8_t clamp_rotary(int value) {
