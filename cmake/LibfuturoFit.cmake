@@ -446,8 +446,26 @@ if(BUILD_TESTING AND BALLERCADE_LIBFUTURO_PROVIDER)
   set_tests_properties(ballercade_libfuturo_v2_consumer PROPERTIES
     LABELS ballercade TIMEOUT 60)
 
+  add_executable(ballercade_libfuturo_long_session
+    tests/libfuturo_long_session.c)
+  add_dependencies(ballercade_libfuturo_long_session ballercade_fixture_files)
+  target_link_libraries(ballercade_libfuturo_long_session PRIVATE
+    libfuturo::libfuturo)
+  target_compile_definitions(ballercade_libfuturo_long_session PRIVATE
+    "BALLERCADE_LIBFUTURO_COMMIT=\"${BALLERCADE_LIBFUTURO_COMMIT}\"")
+  if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(ballercade_libfuturo_long_session PRIVATE
+      -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+  endif()
+  add_test(NAME ballercade_libfuturo_long_session
+    COMMAND ballercade_libfuturo_long_session
+      "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_libfuturo_long_session PROPERTIES
+    LABELS ballercade TIMEOUT 300)
+
   add_custom_target(ballercade_libfuturo_provider_gate
     DEPENDS ballercade_libfuturo_provider_consumer
       ballercade_libfuturo_v1_caller ballercade_libfuturo_v2_consumer
+      ballercade_libfuturo_long_session
       ballercade_fixture_files libfuturo)
 endif()

@@ -14,21 +14,33 @@ index d4ebce2..d5c209e 100644
    target_sources(libfuturo PRIVATE src/muhtari_adapter.c)
    target_link_libraries(libfuturo PRIVATE muhtari::muhtari)
 diff --git a/include/libfuturo/libfuturo.h b/include/libfuturo/libfuturo.h
-index 4f98144..2b3aa44 100644
+index 4f98144..847c077 100644
 --- a/include/libfuturo/libfuturo.h
 +++ b/include/libfuturo/libfuturo.h
-@@ -28,7 +28,9 @@ typedef enum lf_capability {
+@@ -28,7 +28,10 @@ typedef enum lf_capability {
    LF_CAP_IN_MEMORY_MEDIA_COPY = 5,
    LF_CAP_SNAPSHOT = 6,
    LF_CAP_HARDWARE_VIDEO = 7,
 -  LF_CAP_CONCURRENT_USE = 8
 +  LF_CAP_CONCURRENT_USE = 8,
 +  LF_CAP_DEVICE_INPUT = 9,
-+  LF_CAP_MEDIA_SLOTS = 10
++  LF_CAP_MEDIA_SLOTS = 10,
++  LF_CAP_GUEST_TICKS = 11
  } lf_capability;
  
  typedef enum lf_time_unit {
-@@ -79,6 +81,34 @@ typedef struct lf_create_options {
+@@ -38,7 +41,9 @@ typedef enum lf_time_unit {
+      assertion that every unit has equal elapsed duration. */
+   LF_TIME_FRAME = 2,
+   /* Source-reported cumulative NES ticks, in half-master-clock periods. */
+-  LF_TIME_NES_HALF_MASTER_TICK = 3
++  LF_TIME_NES_HALF_MASTER_TICK = 3,
++  /* One cumulative guest CPU tick of the profile's exact core clock. */
++  LF_TIME_GUEST_TICK = 4
+ } lf_time_unit;
+ 
+ typedef enum lf_input_sampling {
+@@ -79,6 +84,34 @@ typedef struct lf_create_options {
  #define LF_MUHTARI_NTSC_V1_INPUT_CONSOLE_RESET UINT32_C(0x00010000)
  #define LF_MUHTARI_NTSC_V1_INPUT_CONSOLE_SELECT UINT32_C(0x00020000)
  
@@ -63,7 +75,7 @@ index 4f98144..2b3aa44 100644
  typedef struct lf_input {
    size_t struct_size;
    /* synthetic-v1 uses bits 0-1. gabbaboy-dmg-v1 and nesturbator-ntsc-v1 use
-@@ -91,14 +121,37 @@ typedef struct lf_input {
+@@ -91,14 +124,46 @@ typedef struct lf_input {
       the global console Select switch. API 8's separate muhtari-ntsc-v2
       profile does not use Button 2 or bits 16-17. */
    uint32_t buttons;
@@ -89,6 +101,15 @@ index 4f98144..2b3aa44 100644
 +  const size_t *extents;    /* provider-owned; valid until library unload */
 +} lf_media_slot_info;
 +
++typedef struct lf_time_info {
++  size_t struct_size;
++  lf_time_unit work_unit;              /* unit reported by cumulative_units */
++  lf_time_unit core_tick_unit;         /* LF_TIME_GUEST_TICK, or 0 for none */
++  const char *core_tick_id;            /* profile-defined counter id */
++  uint32_t core_tick_rate_numerator;   /* ticks per second numerator */
++  uint32_t core_tick_rate_denominator; /* ticks per second denominator */
++} lf_time_info;
++
  typedef struct lf_load_request {
    size_t struct_size;
    const void *content_data;
@@ -101,7 +122,7 @@ index 4f98144..2b3aa44 100644
  } lf_load_request;
  
  typedef struct lf_load_result {
-@@ -213,6 +266,16 @@ lf_status lf_get_profile(const char *profile_id, const char *configuration_id,
+@@ -213,6 +278,19 @@ lf_status lf_get_profile(const char *profile_id, const char *configuration_id,
  lf_status lf_get_capability(const char *profile_id,
                              const char *configuration_id,
                              lf_capability capability, uint32_t *supported);
@@ -115,14 +136,17 @@ index 4f98144..2b3aa44 100644
 +                             const char *configuration_id,
 +                             lf_media_slot_info *slots, size_t capacity,
 +                             size_t *required);
++/* API revision 2 guest-time topology. */
++lf_status lf_get_time_info(const char *profile_id,
++                           const char *configuration_id, lf_time_info *out);
  /* Snapshot bytes are opaque, caller-owned spans. Ordinary validity is limited
     to the same live instance, profile/effective configuration, core build,
     native state format, and successful-load session. Serialize calls on one
 diff --git a/src/libfuturo_internal.h b/src/libfuturo_internal.h
-index 16ddf86..ddaabe8 100644
+index 16ddf86..abf0a70 100644
 --- a/src/libfuturo_internal.h
 +++ b/src/libfuturo_internal.h
-@@ -5,6 +5,55 @@
+@@ -5,6 +5,58 @@
  
  typedef struct lf_muhtari_state lf_muhtari_state;
  
@@ -143,6 +167,9 @@ index 16ddf86..ddaabe8 100644
 +                                        const char *configuration_id,
 +                                        lf_media_slot_info *slots,
 +                                        size_t capacity, size_t *required);
++lf_status lf_ballercade_get_time_info(const char *profile_id,
++                                      const char *configuration_id,
++                                      lf_time_info *out);
 +lf_status lf_ballercade_create(const char *profile_id,
 +                               lf_allocate_fn allocate,
 +                               lf_deallocate_fn deallocate,
@@ -179,7 +206,7 @@ index 16ddf86..ddaabe8 100644
  typedef struct lf_gabbaboy_state lf_gabbaboy_state;
  #endif
 diff --git a/src/synthetic.c b/src/synthetic.c
-index 6113bed..9b0e19f 100644
+index 6113bed..db999f5 100644
 --- a/src/synthetic.c
 +++ b/src/synthetic.c
 @@ -64,7 +64,10 @@ typedef enum lf_owner_kind {
@@ -204,7 +231,7 @@ index 6113bed..9b0e19f 100644
  };
  
  struct lf_profile_descriptor {
-@@ -114,6 +120,14 @@ struct lf_profile_descriptor {
+@@ -114,6 +120,16 @@ struct lf_profile_descriptor {
                               const char *configuration_id, lf_profile *out);
    lf_status (*capability)(const char *profile_id, const char *configuration_id,
                            lf_capability capability, uint32_t *supported);
@@ -216,19 +243,22 @@ index 6113bed..9b0e19f 100644
 +                           const char *configuration_id,
 +                           lf_media_slot_info *slots, size_t capacity,
 +                           size_t *required);
++  lf_status (*time_info)(const char *profile_id,
++                         const char *configuration_id, lf_time_info *out);
    lf_status (*create)(const char *profile_id, lf_instance *instance);
    void (*release)(lf_instance *instance);
    lf_status (*set_input)(lf_instance *instance, const lf_input *input);
-@@ -324,6 +338,8 @@ static lf_status capability_without_configuration(const char *configuration_id,
+@@ -324,6 +340,9 @@ static lf_status capability_without_configuration(const char *configuration_id,
        return LF_UNSUPPORTED;
      case LF_CAP_HARDWARE_VIDEO:
      case LF_CAP_CONCURRENT_USE:
 +    case LF_CAP_DEVICE_INPUT:
 +    case LF_CAP_MEDIA_SLOTS:
++    case LF_CAP_GUEST_TICKS:
        return LF_UNSUPPORTED;
    }
    return LF_INVALID_ARGUMENT;
-@@ -994,6 +1010,102 @@ static lf_status cogmaster_sms_import_media(lf_instance *instance,
+@@ -994,6 +1013,108 @@ static lf_status cogmaster_sms_import_media(lf_instance *instance,
  }
  #endif
  
@@ -261,6 +291,12 @@ index 6113bed..9b0e19f 100644
 +                                        size_t capacity, size_t *required) {
 +  return lf_ballercade_get_media_slots(profile_id, configuration_id, slots,
 +                                       capacity, required);
++}
++
++static lf_status ballercade_time_info(const char *profile_id,
++                                      const char *configuration_id,
++                                      lf_time_info *out) {
++  return lf_ballercade_get_time_info(profile_id, configuration_id, out);
 +}
 +
 +static lf_status ballercade_create(const char *profile_id,
@@ -331,7 +367,7 @@ index 6113bed..9b0e19f 100644
  /* The profile table. Each row is compiled under the guard its profile id
     constant has. A new core adds its wrappers above and one row here. */
  static const lf_profile_descriptor k_profile_descriptors[] = {
-@@ -1169,6 +1281,44 @@ static const lf_profile_descriptor k_profile_descriptors[] = {
+@@ -1169,6 +1290,46 @@ static const lf_profile_descriptor k_profile_descriptors[] = {
          .advance = colecoloco_advance,
      },
  #endif
@@ -343,6 +379,7 @@ index 6113bed..9b0e19f 100644
 +        .capability = ballercade_capability,
 +        .input_devices = ballercade_input_devices,
 +        .media_slots = ballercade_media_slots,
++        .time_info = ballercade_time_info,
 +        .create = ballercade_create,
 +        .release = ballercade_release,
 +        .set_input = ballercade_set_input,
@@ -361,6 +398,7 @@ index 6113bed..9b0e19f 100644
 +        .capability = ballercade_capability,
 +        .input_devices = ballercade_input_devices,
 +        .media_slots = ballercade_media_slots,
++        .time_info = ballercade_time_info,
 +        .create = ballercade_create,
 +        .release = ballercade_release,
 +        .set_input = ballercade_set_input,
@@ -376,7 +414,7 @@ index 6113bed..9b0e19f 100644
  };
  
  /* NULL for a NULL, unknown or (in this build) unavailable profile id. */
-@@ -1218,6 +1368,52 @@ lf_status lf_get_capability(const char *profile_id,
+@@ -1218,6 +1379,68 @@ lf_status lf_get_capability(const char *profile_id,
                                  supported);
  }
  
@@ -424,6 +462,22 @@ index 6113bed..9b0e19f 100644
 +  }
 +  return descriptor->media_slots(profile_id, configuration_id, slots, capacity,
 +                                 required);
++}
++
++lf_status lf_get_time_info(const char *profile_id,
++                           const char *configuration_id, lf_time_info *out) {
++  const lf_profile_descriptor *descriptor = NULL;
++  if (out == NULL || out->struct_size < sizeof(*out)) {
++    return LF_INVALID_ARGUMENT;
++  }
++  descriptor = find_profile_descriptor(profile_id);
++  if (descriptor == NULL) {
++    return LF_INVALID_ARGUMENT;
++  }
++  if (descriptor->time_info == NULL) {
++    return LF_UNSUPPORTED;
++  }
++  return descriptor->time_info(profile_id, configuration_id, out);
 +}
 +
  lf_status lf_create(const char *profile_id, const lf_create_options *options,

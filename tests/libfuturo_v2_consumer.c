@@ -28,6 +28,7 @@ _Static_assert(sizeof(lf_input_device) == 32, "v2 lf_input_device is 32 bytes");
 _Static_assert(sizeof(lf_media_slot) == 32, "v2 lf_media_slot is 32 bytes");
 _Static_assert(sizeof(lf_media_slot_info) == 40,
                "v2 lf_media_slot_info is 40 bytes");
+_Static_assert(sizeof(lf_time_info) == 32, "v2 lf_time_info is 32 bytes");
 _Static_assert(sizeof(lf_load_request) == 48,
                "v2 lf_load_request is 48 bytes");
 
@@ -189,7 +190,8 @@ static int check_profile(void) {
         "report the v2 profile and configuration ids");
   check(v2.api_revision == 2U && v2.behavior_revision == 6U &&
             v2.input_mask == 3U && v2.max_work_units == 1U &&
-            v2.max_guest_units == 8U && v2.max_overshoot_units == 0U &&
+            v2.max_guest_units == UINT32_MAX &&
+            v2.max_overshoot_units == 0U &&
             v2.atomic_quantum_units == 1U,
         "report exact v2 revisions, input and work bounds");
   check(v2.time_unit == LF_TIME_FRAME &&
@@ -216,6 +218,92 @@ static int check_profile(void) {
   check(status == LF_OK && v1.api_revision == 1U &&
             v1.behavior_revision == 5U && v1.max_guest_units == 8U,
         "keep the v1 profile at revisions 1 and 5");
+  return 0;
+}
+
+static int check_capabilities(void) {
+  static const lf_capability supported[] = {
+      LF_CAP_LOGICAL_INPUT, LF_CAP_BOUNDED_EXECUTION, LF_CAP_SOFTWARE_VIDEO,
+      LF_CAP_AUDIO};
+  static const lf_capability v2_only[] = {
+      LF_CAP_DEVICE_INPUT, LF_CAP_MEDIA_SLOTS, LF_CAP_GUEST_TICKS};
+  static const lf_capability unsupported[] = {
+      LF_CAP_IN_MEMORY_MEDIA_COPY, LF_CAP_SNAPSHOT, LF_CAP_HARDWARE_VIDEO,
+      LF_CAP_CONCURRENT_USE};
+  char description[112];
+
+  for (size_t index = 0U; index < sizeof(supported) / sizeof(supported[0]);
+       ++index) {
+    uint32_t v2_supported_value = 0U;
+    uint32_t v1_supported_value = 0U;
+    const lf_status v2_status =
+        lf_get_capability(BALLERCADE_PROFILE_ID_V2, NULL, supported[index],
+                          &v2_supported_value);
+    const lf_status v1_status =
+        lf_get_capability(BALLERCADE_PROFILE_ID_V1, NULL, supported[index],
+                          &v1_supported_value);
+    (void)snprintf(description, sizeof(description),
+                   "both profiles support capability %u",
+                   (unsigned)supported[index]);
+    check(v2_status == LF_OK && v2_supported_value == 1U &&
+              v1_status == LF_OK && v1_supported_value == 1U,
+          description);
+  }
+  for (size_t index = 0U; index < sizeof(v2_only) / sizeof(v2_only[0]);
+       ++index) {
+    uint32_t v2_supported_value = 0U;
+    uint32_t v1_supported_value = 99U;
+    const lf_status v2_status =
+        lf_get_capability(BALLERCADE_PROFILE_ID_V2, NULL, v2_only[index],
+                          &v2_supported_value);
+    const lf_status v1_status =
+        lf_get_capability(BALLERCADE_PROFILE_ID_V1, NULL, v2_only[index],
+                          &v1_supported_value);
+    (void)snprintf(description, sizeof(description),
+                   "capability %u is v2-only", (unsigned)v2_only[index]);
+    check(v2_status == LF_OK && v2_supported_value == 1U &&
+              v1_status == LF_UNSUPPORTED && v1_supported_value == 0U,
+          description);
+  }
+  for (size_t index = 0U; index < sizeof(unsupported) / sizeof(unsupported[0]);
+       ++index) {
+    uint32_t v2_supported_value = 99U;
+    uint32_t v1_supported_value = 99U;
+    const lf_status v2_status =
+        lf_get_capability(BALLERCADE_PROFILE_ID_V2, NULL, unsupported[index],
+                          &v2_supported_value);
+    const lf_status v1_status =
+        lf_get_capability(BALLERCADE_PROFILE_ID_V1, NULL, unsupported[index],
+                          &v1_supported_value);
+    (void)snprintf(description, sizeof(description),
+                   "neither profile claims capability %u",
+                   (unsigned)unsupported[index]);
+    check(v2_status == LF_UNSUPPORTED && v2_supported_value == 0U &&
+              v1_status == LF_UNSUPPORTED && v1_supported_value == 0U,
+          description);
+  }
+
+  {
+    uint32_t supported_value = 99U;
+    check(lf_get_capability(BALLERCADE_PROFILE_ID_V2, NULL,
+                            (lf_capability)99, &supported_value) ==
+                  LF_INVALID_ARGUMENT &&
+              supported_value == 0U,
+          "refuse an unknown capability with zero support");
+    supported_value = 99U;
+    check(lf_get_capability("unknown-profile", NULL, LF_CAP_AUDIO,
+                            &supported_value) == LF_INVALID_ARGUMENT &&
+              supported_value == 0U,
+          "refuse a capability query for an unknown profile");
+    supported_value = 99U;
+    check(lf_get_capability(BALLERCADE_PROFILE_ID_V2, "wrong-configuration",
+                            LF_CAP_AUDIO, &supported_value) == LF_UNSUPPORTED &&
+              supported_value == 0U,
+          "refuse a capability query for an unknown configuration");
+    check(lf_get_capability(BALLERCADE_PROFILE_ID_V2, NULL, LF_CAP_AUDIO,
+                            NULL) == LF_INVALID_ARGUMENT,
+          "refuse a NULL capability output");
+  }
   return 0;
 }
 
@@ -378,9 +466,108 @@ static int check_media_slots(void) {
   return 0;
 }
 
+static lf_status load_typed(lf_instance *instance, const uint8_t *firmware,
+                            size_t firmware_bytes, const uint8_t *cart,
+                            size_t cart_bytes, lf_load_result *result);
+
+static uint64_t expected_frame_ticks(uint64_t frame_number) {
+  return (frame_number * UINT64_C(59605) + 1U) / 2U;
+}
+
+static lf_status advance_units(lf_instance *instance, uint8_t *video,
+                               int16_t *audio, uint32_t work_units,
+                               lf_run_result *result) {
+  lf_run_request request = {
+      .struct_size = sizeof(request),
+      .work_units = work_units,
+      .video_data = video,
+      .video_capacity_bytes = VIDEO_BYTES,
+      .video_stride_bytes = VIDEO_STRIDE,
+      .audio_data = audio,
+      .audio_capacity_samples = MAX_AUDIO_SAMPLES,
+  };
+  result->struct_size = sizeof(*result);
+  return lf_advance(instance, &request, result);
+}
+
+static int check_time_info(const uint8_t *boot, const uint8_t *witness8) {
+  static uint8_t video[VIDEO_BYTES];
+  static int16_t audio[MAX_AUDIO_SAMPLES];
+  lf_time_info info = {.struct_size = sizeof(info)};
+  lf_time_info before = {.struct_size = sizeof(before)};
+  lf_time_info untouched;
+  lf_instance *instance = NULL;
+  lf_load_result load = {.struct_size = sizeof(load)};
+  lf_status status = lf_get_time_info(BALLERCADE_PROFILE_ID_V2, NULL, &info);
+  check(status == LF_OK && info.work_unit == LF_TIME_FRAME &&
+            info.core_tick_unit == LF_TIME_GUEST_TICK &&
+            info.core_tick_id != NULL &&
+            strcmp(info.core_tick_id, "z80-tstate") == 0 &&
+            info.core_tick_rate_numerator == 14318181U &&
+            info.core_tick_rate_denominator == 8U,
+        "report the exact v2 time info");
+
+  memset(&before, 0x5a, sizeof(before));
+  before.struct_size = sizeof(before);
+  memcpy(&untouched, &before, sizeof(untouched));
+  status = lf_get_time_info(BALLERCADE_PROFILE_ID_V1, NULL, &before);
+  check(status == LF_UNSUPPORTED &&
+            memcmp(&before, &untouched, sizeof(before)) == 0,
+        "refuse the v1 time info without writing");
+
+  check(lf_get_time_info(BALLERCADE_PROFILE_ID_V2, NULL, NULL) ==
+            LF_INVALID_ARGUMENT,
+        "refuse a NULL time-info output");
+  info.struct_size = sizeof(info) - 1U;
+  check(lf_get_time_info(BALLERCADE_PROFILE_ID_V2, NULL, &info) ==
+            LF_INVALID_ARGUMENT,
+        "refuse an undersized time-info output");
+  info.struct_size = sizeof(info);
+  check(lf_get_time_info("unknown-profile", NULL, &info) ==
+            LF_INVALID_ARGUMENT,
+        "refuse an unknown profile time-info query");
+  check(lf_get_time_info(BALLERCADE_PROFILE_ID_V2, "wrong-configuration",
+                         &info) == LF_UNSUPPORTED,
+        "refuse an unknown configuration time-info query");
+
+  status = lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &instance);
+  check(status == LF_OK && instance != NULL,
+        "create the time-info frame instance");
+  if (instance == NULL) return 0;
+  check(load_typed(instance, boot, FIXTURE_BYTES, witness8, FIXTURE_BYTES,
+                   &load) == LF_OK &&
+            load.loaded == 1U,
+        "load typed spans for the time-info frames");
+  for (uint64_t frame = 1U; frame <= 2U; ++frame) {
+    lf_run_result result = {.struct_size = sizeof(result)};
+    memset(video, 0, sizeof(video));
+    memset(audio, 0, sizeof(audio));
+    status = advance_units(instance, video, audio, 1U, &result);
+    check(status == LF_OK && result.actual_units == 1U &&
+              result.cumulative_units == frame &&
+              result.core_ticks_valid == 1U &&
+              result.core_tick_time_unit == LF_TIME_GUEST_TICK &&
+              result.cumulative_core_ticks == expected_frame_ticks(frame),
+          "report exact core ticks for a v2 frame");
+  }
+  {
+    lf_run_result result = {.struct_size = sizeof(result)};
+    memset(video, 0, sizeof(video));
+    memset(audio, 0, sizeof(audio));
+    status = advance_units(instance, video, audio, 2U, &result);
+    check(status == LF_LIMIT_EXCEEDED && result.actual_units == 0U &&
+              result.cumulative_units == 2U &&
+              result.core_ticks_valid == 0U &&
+              result.cumulative_core_ticks == 0U,
+          "a rejected advance leaves ticks invalid and progress unchanged");
+  }
+  check(lf_destroy(&instance) == LF_OK && instance == NULL,
+        "destroy the time-info instance");
+  return 0;
+}
+
 static lf_status load_bcf1(lf_instance *instance, const uint8_t *envelope,
-                           lf_load_result *result) {
-  lf_load_request request = {
+                           lf_load_result *result) {  lf_load_request request = {
       .struct_size = sizeof(request),
       .content_data = envelope,
       .content_size_bytes = ENVELOPE_BYTES,
@@ -498,6 +685,146 @@ static int check_bcf1_and_typed(const uint8_t *boot, const uint8_t *witness8) {
     check_device_bytes(typed_video, description);
     (void)lf_destroy(&small);
   }
+  return 0;
+}
+
+static int set_invalid_device(lf_instance *instance) {
+  static const uint32_t bad_ports[4] = {0x20U, 0U, 0U, 0U};
+  lf_input_value value = {
+      .struct_size = sizeof(lf_input_value),
+      .device_id = 1U,
+      .value_count = 4U,
+      .values = bad_ports,
+  };
+  lf_input input = {
+      .struct_size = sizeof(input),
+      .buttons = 0U,
+      .value_count = 1U,
+      .values = &value,
+  };
+  return (int)lf_set_input(instance, &input);
+}
+
+static int check_libf09_matrix(const uint8_t *boot, const uint8_t *witness8) {
+  static uint8_t witness2k[INPUT_WITNESS_CART_BYTES];
+  static uint8_t envelope[ENVELOPE_BYTES];
+  static uint8_t video2k[VIDEO_BYTES];
+  static uint8_t video8k[VIDEO_BYTES];
+  static uint8_t videobcf1[VIDEO_BYTES];
+  static uint8_t videocontrol[VIDEO_BYTES];
+  static uint8_t videorefused[VIDEO_BYTES];
+  static int16_t audio[MAX_AUDIO_SAMPLES];
+  lf_instance *two_k = NULL;
+  lf_instance *eight_k = NULL;
+  lf_instance *bcf1 = NULL;
+  lf_instance *control = NULL;
+  lf_instance *refused = NULL;
+  lf_load_result load = {.struct_size = sizeof(load)};
+  lf_status status = LF_OK;
+
+  check(input_witness_cart_build(witness2k, INPUT_WITNESS_CART_MIN_BYTES) == 1,
+        "LIBF-09 build the 2 KiB witness cart");
+  status = lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &two_k);
+  check(status == LF_OK && two_k != NULL, "LIBF-09 create the 2 KiB instance");
+  status = lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &eight_k);
+  check(status == LF_OK && eight_k != NULL, "LIBF-09 create the 8 KiB instance");
+  if (two_k == NULL || eight_k == NULL) {
+    (void)lf_destroy(&two_k);
+    (void)lf_destroy(&eight_k);
+    return 0;
+  }
+  check(load_typed(two_k, boot, FIXTURE_BYTES, witness2k,
+                   INPUT_WITNESS_CART_MIN_BYTES, &load) == LF_OK &&
+            load.loaded == 1U,
+        "LIBF-09 load the 2 KiB typed pair");
+  check(load_typed(eight_k, boot, FIXTURE_BYTES, witness8, FIXTURE_BYTES,
+                   &load) == LF_OK &&
+            load.loaded == 1U,
+        "LIBF-09 load the 8 KiB typed pair");
+  check(set_all_devices(two_k) == LF_OK && set_all_devices(eight_k) == LF_OK,
+        "LIBF-09 set keypad, rotary and digital devices on both sizes");
+
+  memset(video2k, 0, sizeof(video2k));
+  memset(video8k, 0, sizeof(video8k));
+  memset(audio, 0, sizeof(audio));
+  {
+    lf_run_result result = {.struct_size = sizeof(result)};
+    status = advance_one(two_k, video2k, audio, &result);
+    check(status == LF_OK && result.actual_units == 1U,
+          "LIBF-09 advance the 2 KiB instance");
+    memset(audio, 0, sizeof(audio));
+    result.struct_size = sizeof(result);
+    status = advance_one(eight_k, video8k, audio, &result);
+    check(status == LF_OK && result.actual_units == 1U,
+          "LIBF-09 advance the 8 KiB instance");
+  }
+  check_device_bytes(video2k, "LIBF-09 2 KiB");
+  check_device_bytes(video8k, "LIBF-09 8 KiB");
+  check(memcmp(video2k, video8k, sizeof(video2k)) == 0,
+        "LIBF-09 the 2 KiB and 8 KiB first frames match");
+
+  make_envelope(envelope, boot, witness8, FIXTURE_BYTES);
+  status = lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &bcf1);
+  check(status == LF_OK && bcf1 != NULL, "LIBF-09 create the BCF1 instance");
+  if (bcf1 != NULL) {
+    check(load_bcf1(bcf1, envelope, &load) == LF_OK && load.loaded == 1U,
+          "LIBF-09 load the BCF1 pair");
+    check(set_all_devices(bcf1) == LF_OK,
+          "LIBF-09 set devices on the BCF1 instance");
+    memset(videobcf1, 0, sizeof(videobcf1));
+    memset(audio, 0, sizeof(audio));
+    {
+      lf_run_result result = {.struct_size = sizeof(result)};
+      status = advance_one(bcf1, videobcf1, audio, &result);
+      check(status == LF_OK && result.actual_units == 1U,
+            "LIBF-09 advance the BCF1 instance");
+    }
+    check(memcmp(videobcf1, video8k, sizeof(videobcf1)) == 0,
+          "LIBF-09 separate spans equal the BCF1 load of the same pair");
+  }
+  (void)lf_destroy(&bcf1);
+
+  status = lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &control);
+  check(status == LF_OK && control != NULL,
+        "LIBF-09 create the device-refusal control instance");
+  status = lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &refused);
+  check(status == LF_OK && refused != NULL,
+        "LIBF-09 create the device-refusal instance");
+  if (control != NULL && refused != NULL) {
+    check(load_typed(control, boot, FIXTURE_BYTES, witness8, FIXTURE_BYTES,
+                     &load) == LF_OK &&
+              load.loaded == 1U,
+          "LIBF-09 load the control pair");
+    check(load_typed(refused, boot, FIXTURE_BYTES, witness8, FIXTURE_BYTES,
+                     &load) == LF_OK &&
+              load.loaded == 1U,
+          "LIBF-09 load the refusal pair");
+    check(set_all_devices(control) == LF_OK &&
+              set_all_devices(refused) == LF_OK,
+          "LIBF-09 set the same valid devices on both instances");
+    check(set_invalid_device(refused) == LF_INVALID_ARGUMENT,
+          "LIBF-09 refuse an out-of-range device value");
+    memset(videocontrol, 0, sizeof(videocontrol));
+    memset(videorefused, 0, sizeof(videorefused));
+    memset(audio, 0, sizeof(audio));
+    {
+      lf_run_result result = {.struct_size = sizeof(result)};
+      status = advance_one(control, videocontrol, audio, &result);
+      check(status == LF_OK && result.actual_units == 1U,
+            "LIBF-09 advance the control instance");
+      memset(audio, 0, sizeof(audio));
+      result.struct_size = sizeof(result);
+      status = advance_one(refused, videorefused, audio, &result);
+      check(status == LF_OK && result.actual_units == 1U,
+            "LIBF-09 advance the refusal instance");
+    }
+    check(memcmp(videocontrol, videorefused, sizeof(videocontrol)) == 0,
+          "LIBF-09 a refused device set leaves pending input unchanged");
+  }
+  (void)lf_destroy(&control);
+  (void)lf_destroy(&refused);
+  (void)lf_destroy(&two_k);
+  (void)lf_destroy(&eight_k);
   return 0;
 }
 
@@ -708,9 +1035,12 @@ int main(int argc, char **argv) {
   check(input_witness_cart_build(witness, sizeof(witness)) == 1,
         "build the 8 KiB input witness cart");
   check_profile();
+  check_capabilities();
   check_devices();
   check_media_slots();
+  check_time_info(boot_image, witness);
   check_bcf1_and_typed(boot_image, witness);
+  check_libf09_matrix(boot_image, witness);
   check_typed_refusals(boot_image, witness);
   check_bcf1_refusals(boot_image, witness);
   (void)printf("1..%zu\n", assertion_count);
