@@ -382,13 +382,12 @@ static bool frontend_environment(unsigned command, void *data) {
                                  options->definitions[0].default_value);
         return true;
     }
-    if (command == RETRO_ENVIRONMENT_SET_CORE_OPTIONS_INTL) {
-        const struct retro_core_options_intl *options = data;
-        if (options == NULL || options->us == NULL || options->us[0].key == NULL)
-            return false;
+    if (command == RETRO_ENVIRONMENT_SET_CORE_OPTIONS) {
+        const struct retro_core_option_definition *options = data;
+        if (options == NULL || options[0].key == NULL) return false;
         option_command = command;
-        record_option_definition(options->us[0].key, options->us[0].values,
-                                 options->us[0].default_value);
+        record_option_definition(options[0].key, options[0].values,
+                                 options[0].default_value);
         return true;
     }
     if (command == RETRO_ENVIRONMENT_SET_VARIABLES) {
@@ -1793,7 +1792,7 @@ static bool test_options(const char *module_path, const char *boot_path,
     reset_options_state();
     core_options_version = 1u;
     CHECK(api.load_game(&game));
-    CHECK(option_command == RETRO_ENVIRONMENT_SET_CORE_OPTIONS_INTL);
+    CHECK(option_command == RETRO_ENVIRONMENT_SET_CORE_OPTIONS);
     CHECK(option_registrations == 1u);
     CHECK(strcmp(registered_option_key, "ballercade_control_preset") == 0);
     CHECK(registered_option_value_count == 2u);

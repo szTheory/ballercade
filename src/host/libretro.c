@@ -123,10 +123,6 @@ static struct retro_core_option_definition control_option_v1_definitions[] = {
     {0}
 };
 
-static struct retro_core_options_intl control_options_intl = {
-    control_option_v1_definitions, NULL
-};
-
 static struct retro_variable control_option_v0[] = {
     {BALLERCADE_CONTROL_OPTION_KEY, "Control Preset; auto|default"},
     {NULL, NULL}
@@ -143,7 +139,8 @@ static void register_control_option(void) {
     if (version >= 2u)
         (void)core.environment(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2, &control_options_v2);
     else if (version >= 1u)
-        (void)core.environment(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_INTL, &control_options_intl);
+        (void)core.environment(RETRO_ENVIRONMENT_SET_CORE_OPTIONS,
+                               control_option_v1_definitions);
     else
         (void)core.environment(RETRO_ENVIRONMENT_SET_VARIABLES, control_option_v0);
 }

@@ -75,7 +75,7 @@ documents only the synthetic route; it does not qualify historical content.
 - The core registers `ballercade_control_preset` once at load through
   `RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2` (67) after querying
   `RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION` (52), falling back to
-  `SET_CORE_OPTIONS_INTL` (54) and then `SET_VARIABLES` (16). It reads
+  `SET_CORE_OPTIONS` (53) and then `SET_VARIABLES` (16). It reads
   `GET_VARIABLE` (15) once. The value list is `auto` and `default` with default
   `auto`. The core never writes `.opt`, remap or configuration files.
 - The optional local map `ballercade-controls.txt` is read once from the same
