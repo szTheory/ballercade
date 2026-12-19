@@ -4,6 +4,14 @@ set -eu
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 
+# Fail closed: a git failure must never read as "no leak" (no pipefail in sh).
+# Defined before the first scan so an unreadable object reports the intended
+# message and exit status instead of "command not found" (127).
+scan_failed() {
+    printf '%s\n' 'Public tree scan could not read Git objects; refusing.' >&2
+    exit 1
+}
+
 case "${1:-}" in
     --index) [ "$#" -eq 1 ] ;;
     --history)
@@ -97,12 +105,6 @@ bad_name() {
     esac
     printf '%s\n' "$base" | grep -Eq -- "$allowed_name" || return 0
     printf '%s\n' "$base" | grep -Eiq -- "$leak_name"
-}
-
-# Fail closed: a git failure must never read as "no leak" (no pipefail in sh).
-scan_failed() {
-    printf '%s\n' 'Public evidence scan could not read Git objects; refusing.' >&2
-    exit 1
 }
 
 if [ "$mode" = --index ]; then

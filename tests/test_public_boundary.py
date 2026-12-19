@@ -87,11 +87,14 @@ class GitCase(unittest.TestCase):
 
 
 class PublicTreeGuard(GitCase):
-    def accepts(self, *arguments: str, repo: Path | None = None) -> bool:
-        result = subprocess.run(
+    def run_guard(self, *arguments: str, repo: Path | None = None) -> subprocess.CompletedProcess:
+        return subprocess.run(
             ["sh", str(GUARD), *arguments], cwd=repo or self.repo,
             env=self.environment, capture_output=True, text=True,
         )
+
+    def accepts(self, *arguments: str, repo: Path | None = None) -> bool:
+        result = self.run_guard(*arguments, repo=repo)
         if result.returncode != 0:
             self.assertEqual(result.returncode, 1, result.stderr)
         return result.returncode == 0
@@ -212,6 +215,16 @@ class PublicTreeGuard(GitCase):
         self.git("commit", "-q", "-m", "leak")
         self.drop_blob("docs/reference-evidence/generated-example-abababa.claim")
         self.assertFalse(self.accepts("--index"))
+
+    def test_unreadable_source_object_in_history_reports_the_scan_failure(self) -> None:
+        # scan_failed must be defined before the hex scan uses it, so the
+        # unreadable blob reports the intended message instead of exit 127.
+        self.add_text("src/host/example.c", "int main(void) { return 0; }\n")
+        self.git("commit", "-q", "-m", "source")
+        self.drop_blob("src/host/example.c")
+        result = self.run_guard("--history", "HEAD")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("could not read Git objects", result.stderr)
 
     def test_record_names_outside_the_generated_allow_list_are_refused(self) -> None:
         for number, name in enumerate(("wizard-of-wor-abababa.claim", "gorf-abababa.claim",
