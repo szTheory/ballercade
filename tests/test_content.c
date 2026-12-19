@@ -378,6 +378,50 @@ static const ballercade_binding full_coverage[] = {
     {BALLERCADE_PAD_A, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_TRIGGER, 0u, 0, NULL}
 };
 
+static const ballercade_binding out_of_range_index[] = {
+    {BALLERCADE_PAD_UP, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_UP, 0u, 0, NULL},
+    {BALLERCADE_PAD_DOWN, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_DOWN, 0u, 0, NULL},
+    {BALLERCADE_PAD_LEFT, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_LEFT, 0u, 0, NULL},
+    {BALLERCADE_PAD_RIGHT, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_RIGHT, 0u, 0, NULL},
+    {BALLERCADE_PAD_A, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_TRIGGER, 0u, 0, NULL},
+    {BALLERCADE_PAD_X, BALLERCADE_BINDING_DIRECT, 200u, 0u, 0u, 0, NULL}
+};
+
+static const ballercade_binding out_of_range_pad[] = {
+    {BALLERCADE_PAD_UP, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_UP, 0u, 0, NULL},
+    {BALLERCADE_PAD_DOWN, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_DOWN, 0u, 0, NULL},
+    {BALLERCADE_PAD_LEFT, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_LEFT, 0u, 0, NULL},
+    {BALLERCADE_PAD_RIGHT, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_RIGHT, 0u, 0, NULL},
+    {BALLERCADE_PAD_A, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_TRIGGER, 0u, 0, NULL},
+    {(ballercade_pad)200, BALLERCADE_BINDING_KEYPAD_ALIAS, 0u, 0u, 0u, 0, NULL}
+};
+
+static const ballercade_binding out_of_range_keypad_bit[] = {
+    {BALLERCADE_PAD_UP, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_UP, 0u, 0, NULL},
+    {BALLERCADE_PAD_DOWN, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_DOWN, 0u, 0, NULL},
+    {BALLERCADE_PAD_LEFT, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_LEFT, 0u, 0, NULL},
+    {BALLERCADE_PAD_RIGHT, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_RIGHT, 0u, 0, NULL},
+    {BALLERCADE_PAD_A, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_TRIGGER, 0u, 0, NULL},
+    {BALLERCADE_PAD_X, BALLERCADE_BINDING_KEYPAD_ALIAS, 0u, 0u, 24u, 0, NULL}
+};
+
+static const ballercade_binding out_of_range_rotary[] = {
+    {BALLERCADE_PAD_UP, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_UP, 0u, 0, NULL},
+    {BALLERCADE_PAD_DOWN, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_DOWN, 0u, 0, NULL},
+    {BALLERCADE_PAD_LEFT, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_LEFT, 0u, 0, NULL},
+    {BALLERCADE_PAD_RIGHT, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_RIGHT, 0u, 0, NULL},
+    {BALLERCADE_PAD_A, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_TRIGGER, 0u, 0, NULL},
+    {BALLERCADE_PAD_L, BALLERCADE_BINDING_ROTARY, 200u, 0u, 0u, 2, NULL}
+};
+
+static const ballercade_bank_entry out_of_range_bank_keypad[] = {
+    {(uint8_t)BALLERCADE_DIRECTION_UP, 24u}
+};
+
+static const ballercade_bank_entry empty_bank_mask[] = {
+    {0u, 1u}
+};
+
 static const ballercade_binding missing_right[] = {
     {BALLERCADE_PAD_UP, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_UP, 0u, 0, NULL},
     {BALLERCADE_PAD_DOWN, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_DOWN, 0u, 0, NULL},
@@ -418,6 +462,53 @@ static bool preset_validate_case(void) {
 
     preset.bindings = full_coverage;
     preset.binding_count = sizeof(full_coverage) / sizeof(full_coverage[0]);
+    REQUIRE(ballercade_preset_validate(&preset));
+
+    /* Every field the evaluator uses as an index, shift count or held-button
+       bit must be bounded, or a malformed preset reaches out-of-bounds state. */
+    preset.bindings = out_of_range_index;
+    preset.binding_count = sizeof(out_of_range_index) / sizeof(out_of_range_index[0]);
+    REQUIRE(!ballercade_preset_validate(&preset));
+
+    preset.bindings = out_of_range_pad;
+    preset.binding_count = sizeof(out_of_range_pad) / sizeof(out_of_range_pad[0]);
+    REQUIRE(!ballercade_preset_validate(&preset));
+
+    preset.bindings = out_of_range_keypad_bit;
+    preset.binding_count = sizeof(out_of_range_keypad_bit) / sizeof(out_of_range_keypad_bit[0]);
+    REQUIRE(!ballercade_preset_validate(&preset));
+
+    preset.bindings = out_of_range_rotary;
+    preset.binding_count = sizeof(out_of_range_rotary) / sizeof(out_of_range_rotary[0]);
+    REQUIRE(!ballercade_preset_validate(&preset));
+
+    preset.bindings = full_coverage;
+    preset.binding_count = sizeof(full_coverage) / sizeof(full_coverage[0]);
+    preset.numbers_directions = out_of_range_bank_keypad;
+    preset.numbers_direction_count = 1u;
+    REQUIRE(!ballercade_preset_validate(&preset));
+    preset.numbers_directions = NULL;
+    preset.numbers_direction_count = 0u;
+
+    preset.numbers_faces = out_of_range_bank_keypad;
+    preset.numbers_face_count = 1u;
+    REQUIRE(!ballercade_preset_validate(&preset));
+    preset.numbers_faces = empty_bank_mask;
+    REQUIRE(!ballercade_preset_validate(&preset));
+    preset.numbers_faces = NULL;
+    preset.numbers_face_count = 0u;
+
+    preset.functions_directions = empty_bank_mask;
+    preset.functions_direction_count = 1u;
+    REQUIRE(!ballercade_preset_validate(&preset));
+    preset.functions_directions = NULL;
+    preset.functions_direction_count = 0u;
+
+    preset.numbers_modifiers = UINT32_C(1) << BALLERCADE_PAD_COUNT;
+    REQUIRE(!ballercade_preset_validate(&preset));
+    preset.numbers_modifiers = 0u;
+    REQUIRE(ballercade_preset_validate(&preset));
+
     preset.version = (uint16_t)(BALLERCADE_PRESET_VERSION + 1u);
     REQUIRE(!ballercade_preset_validate(&preset));
     return true;

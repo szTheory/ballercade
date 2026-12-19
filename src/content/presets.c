@@ -3,6 +3,11 @@
 /* The default preset is the alpha.4 banked layout expressed as data: no
    function pointers and no parser, just tables and one evaluator. */
 
+enum {
+    PRESET_INPUT_PORTS = 4,  /* ballercade_input.ports and .rotary entries */
+    PRESET_KEYPAD_BITS = 24  /* Astrocade keypad bits 0..23 */
+};
+
 static const ballercade_binding default_bindings[] = {
     /* Unbanked play: the D-pad and A reach the four directions and trigger. */
     {BALLERCADE_PAD_UP, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_UP, 0u, 0, "Move Up"},
@@ -85,7 +90,22 @@ static uint8_t clamp_rotary(int value) {
 }
 
 static bool pad_held(uint32_t held_buttons, ballercade_pad pad) {
+    if ((unsigned)pad >= (unsigned)BALLERCADE_PAD_COUNT) return false;
     return (held_buttons & (UINT32_C(1) << (unsigned)pad)) != 0u;
+}
+
+static bool direction_entry_valid(const ballercade_bank_entry *entry) {
+    const uint8_t directions = (uint8_t)(BALLERCADE_DIRECTION_UP |
+                                         BALLERCADE_DIRECTION_DOWN |
+                                         BALLERCADE_DIRECTION_LEFT |
+                                         BALLERCADE_DIRECTION_RIGHT);
+    return entry->keypad_bit < PRESET_KEYPAD_BITS &&
+           entry->direction_mask != 0u &&
+           (entry->direction_mask & (uint8_t)~directions) == 0u;
+}
+
+static bool face_entry_valid(const ballercade_bank_entry *entry) {
+    return entry->keypad_bit < PRESET_KEYPAD_BITS && entry->direction_mask != 0u;
 }
 
 void ballercade_preset_apply(const ballercade_preset *preset,
@@ -98,6 +118,7 @@ void ballercade_preset_apply(const ballercade_preset *preset,
         const ballercade_binding *binding = &preset->bindings[i];
         if (binding->kind != BALLERCADE_BINDING_ROTARY) continue;
         if (!pad_held(held_buttons, binding->pad)) continue;
+        if (binding->index >= PRESET_INPUT_PORTS) continue;
         int value = (int)input->rotary[binding->index] + (int)binding->rotary_delta;
         input->rotary[binding->index] = clamp_rotary(value);
     }
@@ -117,10 +138,12 @@ void ballercade_preset_apply(const ballercade_preset *preset,
             held_buttons & (BALLERCADE_DIRECTION_UP | BALLERCADE_DIRECTION_DOWN |
                             BALLERCADE_DIRECTION_LEFT | BALLERCADE_DIRECTION_RIGHT);
         for (size_t i = 0; i < direction_count; i++) {
+            if (directions[i].keypad_bit >= PRESET_KEYPAD_BITS) continue;
             if (directions_held == (uint32_t)directions[i].direction_mask)
                 input->keypad |= UINT32_C(1) << directions[i].keypad_bit;
         }
         for (size_t i = 0; i < face_count; i++) {
+            if (faces[i].keypad_bit >= PRESET_KEYPAD_BITS) continue;
             if ((held_buttons & (uint32_t)faces[i].direction_mask) != 0u)
                 input->keypad |= UINT32_C(1) << faces[i].keypad_bit;
         }
@@ -131,9 +154,11 @@ void ballercade_preset_apply(const ballercade_preset *preset,
         const ballercade_binding *binding = &preset->bindings[i];
         if (!pad_held(held_buttons, binding->pad)) continue;
         if (binding->kind == BALLERCADE_BINDING_DIRECT) {
+            if (binding->index >= PRESET_INPUT_PORTS) continue;
             input->ports[binding->index] =
                 (uint8_t)(input->ports[binding->index] | binding->guest_bits);
         } else if (binding->kind == BALLERCADE_BINDING_KEYPAD_ALIAS) {
+            if (binding->keypad_bit >= PRESET_KEYPAD_BITS) continue;
             input->keypad |= UINT32_C(1) << binding->keypad_bit;
         }
     }
@@ -151,6 +176,35 @@ bool ballercade_preset_validate(const ballercade_preset *preset) {
         return false;
     if (preset->functions_faces == NULL && preset->functions_face_count != 0u) return false;
     if (preset->binding_count == 0u) return false;
+
+    /* Bound every field the evaluator uses as an index, a shift count or a
+       held-button bit so a malformed preset cannot reach out-of-bounds state. */
+    const uint32_t pad_mask = (UINT32_C(1) << BALLERCADE_PAD_COUNT) - 1u;
+    if ((preset->numbers_modifiers & ~pad_mask) != 0u) return false;
+    if ((preset->functions_modifiers & ~pad_mask) != 0u) return false;
+    for (size_t i = 0; i < preset->binding_count; i++) {
+        const ballercade_binding *binding = &preset->bindings[i];
+        if ((unsigned)binding->pad >= (unsigned)BALLERCADE_PAD_COUNT) return false;
+        switch (binding->kind) {
+            case BALLERCADE_BINDING_DIRECT:
+            case BALLERCADE_BINDING_ROTARY:
+                if (binding->index >= PRESET_INPUT_PORTS) return false;
+                break;
+            case BALLERCADE_BINDING_KEYPAD_ALIAS:
+                if (binding->keypad_bit >= PRESET_KEYPAD_BITS) return false;
+                break;
+            default:
+                return false;
+        }
+    }
+    for (size_t i = 0; i < preset->numbers_direction_count; i++)
+        if (!direction_entry_valid(&preset->numbers_directions[i])) return false;
+    for (size_t i = 0; i < preset->numbers_face_count; i++)
+        if (!face_entry_valid(&preset->numbers_faces[i])) return false;
+    for (size_t i = 0; i < preset->functions_direction_count; i++)
+        if (!direction_entry_valid(&preset->functions_directions[i])) return false;
+    for (size_t i = 0; i < preset->functions_face_count; i++)
+        if (!face_entry_valid(&preset->functions_faces[i])) return false;
 
     uint8_t covered = 0u;
     for (size_t i = 0; i < preset->binding_count; i++) {
