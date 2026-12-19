@@ -348,6 +348,10 @@ if(BALLERCADE_LIBFUTURO_PROVIDER)
     "${CMAKE_CURRENT_BINARY_DIR}/libfuturoConfigVersion-0.4.1.cmake"
     VERSION "${BALLERCADE_PROVIDER_PACKAGE_VERSION}"
     COMPATIBILITY ExactVersion)
+  # file(INSTALL) skips a destination it considers up to date, and the upstream
+  # 0.4.0 file was just installed with a newer timestamp. Remove it first so the
+  # overlay is copied unconditionally.
+  install(CODE "file(REMOVE \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/cmake/libfuturo/libfuturoConfigVersion.cmake\")")
   install(FILES
       "${CMAKE_CURRENT_BINARY_DIR}/libfuturoConfigVersion-0.4.1.cmake"
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/libfuturo"
