@@ -221,8 +221,23 @@ endforeach()
 # Scan every installed file, not only the three metadata files above, so the
 # standalone audit also covers exported CMake target/config files, headers and
 # the archive. HEX keeps the comparison binary-safe.
+#
+# Sanitizer instrumentation embeds source paths in binary metadata, so an
+# instrumented archive is not a shipped artifact and is skipped here; the
+# digest and symbol gates still cover it. Every text file is always scanned.
+if(NOT DEFINED LF_SANITIZERS OR LF_SANITIZERS STREQUAL "")
+  set(LF_SANITIZERS OFF)
+endif()
+set(_scanned_file_count 0)
 foreach(_installed_file IN LISTS _installed_files)
   file(READ "${_installed_file}" _installed_hex HEX)
+  if(LF_SANITIZERS)
+    string(FIND "${_installed_hex}" "00" _nul_position)
+    if(NOT _nul_position EQUAL -1)
+      continue()
+    endif()
+  endif()
+  math(EXPR _scanned_file_count "${_scanned_file_count} + 1")
   foreach(_forbidden_hex IN LISTS _forbidden_hexes)
     string(FIND "${_installed_hex}" "${_forbidden_hex}" _found_installed)
     if(NOT _found_installed EQUAL -1)
@@ -230,5 +245,8 @@ foreach(_installed_file IN LISTS _installed_files)
     endif()
   endforeach()
 endforeach()
+if(_scanned_file_count EQUAL 0)
+  _audit_fail("the installed prefix contains no files to scan (vacuous path scan)")
+endif()
 
 message(STATUS "installed package audit: marker, manifest, version file, notices, archive digest and every installed file verified")

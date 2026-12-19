@@ -164,6 +164,7 @@ add_test(NAME ballercade_libfuturo_installed_package
     "-DLF_EXPECTED_PATCH_SHA256=${LF_EXPECTED_PATCH_SHA256}"
     "-DLF_EXPECTED_NESTURBATOR_COMMIT=${LF_EXPECTED_NESTURBATOR_COMMIT}"
     "-DLF_EXPECTED_Z80_SHA256=${LF_EXPECTED_Z80_SHA256}"
+    "-DLF_SANITIZERS=${LF_SANITIZERS}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/check_installed_package.cmake")
 set_tests_properties(ballercade_libfuturo_installed_package PROPERTIES
   LABELS ballercade TIMEOUT 60)
