@@ -2,6 +2,7 @@
 
 #include "ballercade.h"
 
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -143,6 +144,7 @@ int main(int argc, char **argv) {
          FIXTURE_BYTES);
 
   {
+    _Alignas(max_align_t)
     uint8_t buffer[CANARY_BYTES * 2U + sizeof(lf_profile)];
     lf_profile *profile =
         (lf_profile *)(void *)canary_place(buffer, sizeof(*profile));
@@ -161,6 +163,7 @@ int main(int argc, char **argv) {
   }
 
   {
+    _Alignas(max_align_t)
     uint8_t buffer[CANARY_BYTES * 2U + sizeof(lf_create_options)];
     lf_create_options *options =
         (lf_create_options *)(void *)canary_place(buffer, sizeof(*options));
@@ -178,6 +181,7 @@ int main(int argc, char **argv) {
   }
 
   {
+    _Alignas(max_align_t)
     uint8_t buffer[CANARY_BYTES * 2U + sizeof(lf_load_request_v1)];
     lf_load_request_v1 *request =
         (lf_load_request_v1 *)(void *)canary_place(buffer, sizeof(*request));
@@ -197,6 +201,7 @@ int main(int argc, char **argv) {
   }
 
   {
+    _Alignas(max_align_t)
     uint8_t buffer[CANARY_BYTES * 2U + sizeof(lf_input_v1)];
     lf_input_v1 *input =
         (lf_input_v1 *)(void *)canary_place(buffer, sizeof(*input));
@@ -224,6 +229,7 @@ int main(int argc, char **argv) {
 
   {
     /* A 32-byte input carrying a nonzero device tail is refused by v1. */
+    _Alignas(max_align_t)
     uint8_t buffer[CANARY_BYTES * 2U + sizeof(lf_input)];
     uint32_t tail_values[1] = {0U};
     lf_input_value tail_value = {
@@ -261,8 +267,11 @@ int main(int argc, char **argv) {
     const size_t expected_extent =
         (size_t)(VIDEO_HEIGHT - 1) * (size_t)VIDEO_STRIDE +
         (size_t)VIDEO_STRIDE;
+    _Alignas(max_align_t)
     uint8_t input_buffer[CANARY_BYTES * 2U + sizeof(lf_input_v1)];
+    _Alignas(max_align_t)
     uint8_t request_buffer[CANARY_BYTES * 2U + sizeof(lf_run_request)];
+    _Alignas(max_align_t)
     uint8_t result_buffer[CANARY_BYTES * 2U + sizeof(lf_run_result)];
     lf_input_v1 *input =
         (lf_input_v1 *)(void *)canary_place(input_buffer, sizeof(*input));
@@ -380,7 +389,9 @@ int main(int argc, char **argv) {
     /* The same v1-sized objects drive the v2 profile. */
     lf_instance *v2 = NULL;
     ballercade_machine *native_v2 = NULL;
+    _Alignas(max_align_t)
     uint8_t input_buffer[CANARY_BYTES * 2U + sizeof(lf_input_v1)];
+    _Alignas(max_align_t)
     uint8_t request_buffer[CANARY_BYTES * 2U + sizeof(lf_load_request_v1)];
     uint8_t video[VIDEO_BYTES];
     uint8_t native_v2_video[VIDEO_BYTES];
@@ -430,7 +441,9 @@ int main(int argc, char **argv) {
       }
 
       {
+        _Alignas(max_align_t)
         uint8_t run_buffer[CANARY_BYTES * 2U + sizeof(lf_run_request)];
+        _Alignas(max_align_t)
         uint8_t result_buffer[CANARY_BYTES * 2U + sizeof(lf_run_result)];
         lf_run_request *run =
             (lf_run_request *)(void *)canary_place(run_buffer, sizeof(*run));
