@@ -37,6 +37,18 @@ _Static_assert(GRAPHICS_CART_BYTES == BALLERCADE_CART_BYTES,
     goto cleanup; \
 } } while (0)
 
+/* Marked assertions name the control rule they guard so the mutation harness
+   can tell an intended kill from an unrelated crash. */
+#define REQUIRE_MARKED(marker, condition) do { if (!(condition)) { \
+    fprintf(stderr, "ASSERTION: " #marker " %s:%d: %s\n", __FILE__, __LINE__, #condition); \
+    return false; \
+} } while (0)
+
+#define CHECK_MARKED(marker, condition) do { if (!(condition)) { \
+    fprintf(stderr, "ASSERTION: " #marker " %s:%d: %s\n", __FILE__, __LINE__, #condition); \
+    goto cleanup; \
+} } while (0)
+
 typedef unsigned (RETRO_CALLCONV *api_version_fn)(void);
 typedef void (RETRO_CALLCONV *set_environment_fn)(retro_environment_t);
 typedef void (RETRO_CALLCONV *set_video_refresh_fn)(retro_video_refresh_t);
@@ -1092,7 +1104,7 @@ static bool test_cartridge_extents(const retro_api *api) {
     REQUIRE(check_cartridge_frame(api, UINT32_C(0x00000000)));
     REQUIRE(api->load_game(&short_game));
     REQUIRE(check_cartridge_frame(api, UINT32_C(0x00ffffff)));
-    REQUIRE(api->load_game(&two_k_game));
+    REQUIRE_MARKED(CONTROL_SIZE_ORACLE, api->load_game(&two_k_game));
     REQUIRE(check_cartridge_frame(api, UINT32_C(0x00ffffff)));
     REQUIRE(api->load_game(&full_game));
     REQUIRE(check_cartridge_frame(api, UINT32_C(0x00000000)));
@@ -1145,7 +1157,7 @@ static bool test_identity_logging(const retro_api *api, const uint8_t *cart) {
     REQUIRE(strstr(info_message, "sha1=") != NULL);
 
     /* An unknown cart names its size, the fallback preset and reason, never a
-       digest. */
+       digest. These marked checks are the adapter's unknown-cart control. */
     uint8_t unknown_cart[BALLERCADE_CART_2K_BYTES] = {[0x07ff] = 0xc0u};
     struct retro_game_info unknown = {.data = unknown_cart, .size = sizeof(unknown_cart)};
     info_logs = 0u;
@@ -1153,9 +1165,11 @@ static bool test_identity_logging(const retro_api *api, const uint8_t *cart) {
     REQUIRE(api->load_game(&unknown));
     REQUIRE(info_logs == 1u);
     REQUIRE(strstr(info_message, "2048") != NULL);
-    REQUIRE(strstr(info_message, "preset=default") != NULL);
-    REQUIRE(strstr(info_message, "reason=fallback") != NULL);
-    REQUIRE(!contains_40_hex(info_message));
+    REQUIRE_MARKED(CONTROL_FALLBACK_ORACLE,
+                   strstr(info_message, "preset=default") != NULL);
+    REQUIRE_MARKED(CONTROL_FALLBACK_ORACLE,
+                   strstr(info_message, "reason=fallback") != NULL);
+    REQUIRE_MARKED(CONTROL_FALLBACK_ORACLE, !contains_40_hex(info_message));
 
     /* Unload clears identity; the next load logs exactly once again. */
     api->unload_game();
@@ -1794,7 +1808,8 @@ static bool test_options(const char *module_path, const char *boot_path,
     CHECK(api.load_game(&game));
     CHECK(option_command == RETRO_ENVIRONMENT_SET_CORE_OPTIONS);
     CHECK(option_registrations == 1u);
-    CHECK(strcmp(registered_option_key, "ballercade_control_preset") == 0);
+    CHECK_MARKED(CONTROL_PRESET_KEY_ORACLE,
+                 strcmp(registered_option_key, "ballercade_control_preset") == 0);
     CHECK(registered_option_value_count == 2u);
     CHECK(strcmp(registered_option_values[0], "auto") == 0);
     CHECK(strcmp(registered_option_values[1], "default") == 0);
