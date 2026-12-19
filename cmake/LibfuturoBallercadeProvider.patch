@@ -13,11 +13,82 @@ index d4ebce2..d5c209e 100644
  if(LIBFUTURO_ENABLE_MUHTARI)
    target_sources(libfuturo PRIVATE src/muhtari_adapter.c)
    target_link_libraries(libfuturo PRIVATE muhtari::muhtari)
+diff --git a/include/libfuturo/libfuturo.h b/include/libfuturo/libfuturo.h
+index 4f98144..3df807a 100644
+--- a/include/libfuturo/libfuturo.h
++++ b/include/libfuturo/libfuturo.h
+@@ -28,7 +28,8 @@ typedef enum lf_capability {
+   LF_CAP_IN_MEMORY_MEDIA_COPY = 5,
+   LF_CAP_SNAPSHOT = 6,
+   LF_CAP_HARDWARE_VIDEO = 7,
+-  LF_CAP_CONCURRENT_USE = 8
++  LF_CAP_CONCURRENT_USE = 8,
++  LF_CAP_DEVICE_INPUT = 9
+ } lf_capability;
+ 
+ typedef enum lf_time_unit {
+@@ -79,6 +80,34 @@ typedef struct lf_create_options {
+ #define LF_MUHTARI_NTSC_V1_INPUT_CONSOLE_RESET UINT32_C(0x00010000)
+ #define LF_MUHTARI_NTSC_V1_INPUT_CONSOLE_SELECT UINT32_C(0x00020000)
+ 
++/* API revision 2: generic input devices. The kinds are protocol values; a
++   profile assigns device ids and documents their meaning. */
++typedef enum lf_input_device_kind {
++  LF_INPUT_DEVICE_DIGITAL_MASK = 1, /* value_count words; each word is one
++                                       logical port's digital bitmask */
++  LF_INPUT_DEVICE_ABSOLUTE = 2,     /* value_count channels, each 0..value_max */
++  LF_INPUT_DEVICE_BITMAP = 3        /* value_count words; the low value_max
++                                       bits are meaningful */
++} lf_input_device_kind;
++
++typedef struct lf_input_device {
++  size_t struct_size;
++  uint32_t device_id;       /* nonzero, stable within the profile */
++  lf_input_device_kind kind;
++  uint32_t value_count;     /* words or channels the host supplies */
++  uint32_t value_max;       /* ABSOLUTE: inclusive max; masks: meaningful bits */
++  uint32_t neutral;         /* value for "no input"; 0 for masks */
++} lf_input_device;
++
++typedef struct lf_input_value {
++  size_t struct_size;
++  uint32_t device_id;
++  uint32_t value_count;     /* must equal the topology value_count */
++  const uint32_t *values;   /* borrowed for this call; provider copies */
++} lf_input_value;
++
++enum { LF_INPUT_V1_SIZE = 16 };
++
+ typedef struct lf_input {
+   size_t struct_size;
+   /* synthetic-v1 uses bits 0-1. gabbaboy-dmg-v1 and nesturbator-ntsc-v1 use
+@@ -91,6 +120,9 @@ typedef struct lf_input {
+      the global console Select switch. API 8's separate muhtari-ntsc-v2
+      profile does not use Button 2 or bits 16-17. */
+   uint32_t buttons;
++  /* API revision 2 tail; read only when struct_size covers it. */
++  size_t value_count;
++  const lf_input_value *values;
+ } lf_input;
+ 
+ typedef struct lf_load_request {
+@@ -213,6 +245,11 @@ lf_status lf_get_profile(const char *profile_id, const char *configuration_id,
+ lf_status lf_get_capability(const char *profile_id,
+                             const char *configuration_id,
+                             lf_capability capability, uint32_t *supported);
++/* API revision 2 device topology. capacity == 0 is a count query. */
++lf_status lf_get_input_devices(const char *profile_id,
++                               const char *configuration_id,
++                               lf_input_device *devices, size_t capacity,
++                               size_t *required);
+ /* Snapshot bytes are opaque, caller-owned spans. Ordinary validity is limited
+    to the same live instance, profile/effective configuration, core build,
+    native state format, and successful-load session. Serialize calls on one
 diff --git a/src/libfuturo_internal.h b/src/libfuturo_internal.h
-index 16ddf86..4587626 100644
+index 16ddf86..26a0dd5 100644
 --- a/src/libfuturo_internal.h
 +++ b/src/libfuturo_internal.h
-@@ -5,6 +5,47 @@
+@@ -5,6 +5,51 @@
  
  typedef struct lf_muhtari_state lf_muhtari_state;
  
@@ -30,6 +101,10 @@ index 16ddf86..4587626 100644
 +                                       const char *configuration_id,
 +                                       lf_capability capability,
 +                                       uint32_t *supported);
++lf_status lf_ballercade_get_input_devices(const char *profile_id,
++                                          const char *configuration_id,
++                                          lf_input_device *devices,
++                                          size_t capacity, size_t *required);
 +lf_status lf_ballercade_create(const char *profile_id,
 +                               lf_allocate_fn allocate,
 +                               lf_deallocate_fn deallocate,
@@ -66,7 +141,7 @@ index 16ddf86..4587626 100644
  typedef struct lf_gabbaboy_state lf_gabbaboy_state;
  #endif
 diff --git a/src/synthetic.c b/src/synthetic.c
-index 6113bed..9878f94 100644
+index 6113bed..b2af580 100644
 --- a/src/synthetic.c
 +++ b/src/synthetic.c
 @@ -64,7 +64,10 @@ typedef enum lf_owner_kind {
@@ -91,7 +166,26 @@ index 6113bed..9878f94 100644
  };
  
  struct lf_profile_descriptor {
-@@ -994,6 +1000,86 @@ static lf_status cogmaster_sms_import_media(lf_instance *instance,
+@@ -114,6 +120,10 @@ struct lf_profile_descriptor {
+                              const char *configuration_id, lf_profile *out);
+   lf_status (*capability)(const char *profile_id, const char *configuration_id,
+                           lf_capability capability, uint32_t *supported);
++  lf_status (*input_devices)(const char *profile_id,
++                             const char *configuration_id,
++                             lf_input_device *devices, size_t capacity,
++                             size_t *required);
+   lf_status (*create)(const char *profile_id, lf_instance *instance);
+   void (*release)(lf_instance *instance);
+   lf_status (*set_input)(lf_instance *instance, const lf_input *input);
+@@ -324,6 +334,7 @@ static lf_status capability_without_configuration(const char *configuration_id,
+       return LF_UNSUPPORTED;
+     case LF_CAP_HARDWARE_VIDEO:
+     case LF_CAP_CONCURRENT_USE:
++    case LF_CAP_DEVICE_INPUT:
+       return LF_UNSUPPORTED;
+   }
+   return LF_INVALID_ARGUMENT;
+@@ -994,6 +1005,94 @@ static lf_status cogmaster_sms_import_media(lf_instance *instance,
  }
  #endif
  
@@ -108,6 +202,14 @@ index 6113bed..9878f94 100644
 +                                       uint32_t *supported) {
 +  return lf_ballercade_get_capability(profile_id, configuration_id, capability,
 +                                      supported);
++}
++
++static lf_status ballercade_input_devices(const char *profile_id,
++                                          const char *configuration_id,
++                                          lf_input_device *devices,
++                                          size_t capacity, size_t *required) {
++  return lf_ballercade_get_input_devices(profile_id, configuration_id, devices,
++                                         capacity, required);
 +}
 +
 +static lf_status ballercade_create(const char *profile_id,
@@ -178,7 +280,7 @@ index 6113bed..9878f94 100644
  /* The profile table. Each row is compiled under the guard its profile id
     constant has. A new core adds its wrappers above and one row here. */
  static const lf_profile_descriptor k_profile_descriptors[] = {
-@@ -1169,6 +1255,24 @@ static const lf_profile_descriptor k_profile_descriptors[] = {
+@@ -1169,6 +1268,42 @@ static const lf_profile_descriptor k_profile_descriptors[] = {
          .advance = colecoloco_advance,
      },
  #endif
@@ -188,6 +290,24 @@ index 6113bed..9878f94 100644
 +        .owner_kind = LF_OWNER_BALLERCADE,
 +        .query_profile = ballercade_query_profile,
 +        .capability = ballercade_capability,
++        .input_devices = ballercade_input_devices,
++        .create = ballercade_create,
++        .release = ballercade_release,
++        .set_input = ballercade_set_input,
++        .load = ballercade_load,
++        .advance = ballercade_advance,
++        .copy_media = ballercade_copy_media,
++        .import_media = ballercade_import_media,
++        .snapshot_size = ballercade_snapshot_size,
++        .capture_snapshot = ballercade_capture_snapshot,
++        .restore_snapshot = ballercade_restore_snapshot,
++    },
++    {
++        .profile_id = "ballercade-astrocade-home-v2",
++        .owner_kind = LF_OWNER_BALLERCADE,
++        .query_profile = ballercade_query_profile,
++        .capability = ballercade_capability,
++        .input_devices = ballercade_input_devices,
 +        .create = ballercade_create,
 +        .release = ballercade_release,
 +        .set_input = ballercade_set_input,
@@ -203,3 +323,33 @@ index 6113bed..9878f94 100644
  };
  
  /* NULL for a NULL, unknown or (in this build) unavailable profile id. */
+@@ -1218,6 +1353,29 @@ lf_status lf_get_capability(const char *profile_id,
+                                 supported);
+ }
+ 
++lf_status lf_get_input_devices(const char *profile_id,
++                               const char *configuration_id,
++                               lf_input_device *devices, size_t capacity,
++                               size_t *required) {
++  const lf_profile_descriptor *descriptor = NULL;
++  if (required == NULL) {
++    return LF_INVALID_ARGUMENT;
++  }
++  *required = 0U;
++  descriptor = find_profile_descriptor(profile_id);
++  if (descriptor == NULL) {
++    return LF_INVALID_ARGUMENT;
++  }
++  if (capacity > 0U && devices == NULL) {
++    return LF_INVALID_ARGUMENT;
++  }
++  if (descriptor->input_devices == NULL) {
++    return LF_UNSUPPORTED;
++  }
++  return descriptor->input_devices(profile_id, configuration_id, devices,
++                                   capacity, required);
++}
++
+ lf_status lf_create(const char *profile_id, const lf_create_options *options,
+                     lf_instance **out) {
+   const lf_profile_descriptor *descriptor = NULL;

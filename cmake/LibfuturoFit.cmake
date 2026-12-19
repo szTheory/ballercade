@@ -240,7 +240,7 @@ if(BALLERCADE_LIBFUTURO_PROVIDER)
       RESULT_VARIABLE _status_result OUTPUT_VARIABLE _actual_status
       OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_VARIABLE _status_error)
     set(_expected_status
-      " M CMakeLists.txt\n M src/libfuturo_internal.h\n M src/synthetic.c\n?? .ballercade-provider-manifest\n?? .ballercade-provider.patch\n?? include/ballercade.h\n?? src/ballercade_adapter.c\n?? src/machine/machine.c\n?? src/machine/machine_internal.h\n?? src/machine/z80.h")
+      " M CMakeLists.txt\n M include/libfuturo/libfuturo.h\n M src/libfuturo_internal.h\n M src/synthetic.c\n?? .ballercade-provider-manifest\n?? .ballercade-provider.patch\n?? include/ballercade.h\n?? src/ballercade_adapter.c\n?? src/machine/machine.c\n?? src/machine/machine_internal.h\n?? src/machine/z80.h")
     if(NOT _status_result EQUAL 0 OR NOT _actual_status STREQUAL _expected_status)
       message(FATAL_ERROR "Ballercade provider overlay has unexpected files or Git state: ${_actual_status}${_status_error}")
     endif()
@@ -427,7 +427,27 @@ if(BUILD_TESTING AND BALLERCADE_LIBFUTURO_PROVIDER)
   set_tests_properties(ballercade_libfuturo_v1_caller PROPERTIES
     LABELS ballercade TIMEOUT 60)
 
+  add_executable(ballercade_libfuturo_v2_consumer
+    tests/libfuturo_v2_consumer.c)
+  add_dependencies(ballercade_libfuturo_v2_consumer ballercade_fixture_files)
+  target_include_directories(ballercade_libfuturo_v2_consumer PRIVATE
+    tests)
+  target_link_libraries(ballercade_libfuturo_v2_consumer PRIVATE
+    libfuturo::libfuturo)
+  target_compile_definitions(ballercade_libfuturo_v2_consumer PRIVATE
+    "BALLERCADE_LIBFUTURO_COMMIT=\"${BALLERCADE_LIBFUTURO_COMMIT}\"")
+  if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(ballercade_libfuturo_v2_consumer PRIVATE
+      -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+  endif()
+  add_test(NAME ballercade_libfuturo_v2_consumer
+    COMMAND ballercade_libfuturo_v2_consumer
+      "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_libfuturo_v2_consumer PROPERTIES
+    LABELS ballercade TIMEOUT 60)
+
   add_custom_target(ballercade_libfuturo_provider_gate
     DEPENDS ballercade_libfuturo_provider_consumer
-      ballercade_libfuturo_v1_caller ballercade_fixture_files libfuturo)
+      ballercade_libfuturo_v1_caller ballercade_libfuturo_v2_consumer
+      ballercade_fixture_files libfuturo)
 endif()

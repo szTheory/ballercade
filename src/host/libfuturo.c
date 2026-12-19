@@ -4,6 +4,7 @@
 #include "machine/machine_internal.h"
 
 #include <limits.h>
+#include <stddef.h>
 #include <string.h>
 
 #ifndef LF_BUILD_ID
@@ -19,11 +20,16 @@ enum {
   LF_BALLERCADE_FRAME_RATE_DENOMINATOR = 238420U,
   LF_BALLERCADE_INPUT_MASK = 3U,
   LF_BALLERCADE_SAMPLE_RATE_NUMERATOR = 384000U,
-  LF_BALLERCADE_MAX_AUDIO_SAMPLES = 800U
+  LF_BALLERCADE_MAX_AUDIO_SAMPLES = 800U,
+  LF_BALLERCADE_DEVICE_DIGITAL_MASK = 1U,
+  LF_BALLERCADE_DIGITAL_BITS = 5U,
+  LF_BALLERCADE_NEUTRAL_ROTARY = 128U
 };
 
 static const char k_ballercade_profile_id[] =
     "ballercade-astrocade-home-v1";
+static const char k_ballercade_profile_id_v2[] =
+    "ballercade-astrocade-home-v2";
 static const char k_ballercade_core_id[] = "ballercade";
 static const char k_ballercade_configuration_id[] = "ballercade-home-default";
 
@@ -35,6 +41,9 @@ struct lf_ballercade_state {
   uint8_t *packed_rgb24;
   int16_t *packed_audio;
   uint32_t pending_buttons;
+  uint8_t pending_ports[4];
+  uint8_t pending_rotary[4];
+  uint32_t pending_keypad;
   uint64_t frames;
   int loaded;
   int v2;
@@ -45,9 +54,26 @@ static int valid_configuration(const char *configuration_id) {
          strcmp(configuration_id, k_ballercade_configuration_id) == 0;
 }
 
+static int ballercade_profile_is_v2(const char *profile_id) {
+  return profile_id != NULL &&
+         strcmp(profile_id, k_ballercade_profile_id_v2) == 0;
+}
+
 static int ballercade_profile_supported(const char *profile_id) {
   return profile_id != NULL &&
-         strcmp(profile_id, k_ballercade_profile_id) == 0;
+         (strcmp(profile_id, k_ballercade_profile_id) == 0 ||
+          strcmp(profile_id, k_ballercade_profile_id_v2) == 0);
+}
+
+/* Returns 1 when the caller's object covers [offset, offset + field_size). */
+static int lf_field_present(size_t struct_size, size_t offset,
+                            size_t field_size) {
+  return struct_size >= offset && struct_size - offset >= field_size;
+}
+
+/* Copies the caller-declared prefix, never more than the local capacity. */
+static size_t lf_prefix_size(size_t struct_size, size_t capacity) {
+  return struct_size < capacity ? struct_size : capacity;
 }
 
 static uint32_t read_u32_le(const uint8_t *bytes) {
@@ -99,37 +125,40 @@ lf_status lf_ballercade_query_profile(const char *profile_id,
   if (!valid_configuration(configuration_id)) {
     return LF_UNSUPPORTED;
   }
-  *out = (lf_profile){
-      .struct_size = sizeof(*out),
-      .profile_id = k_ballercade_profile_id,
-      .core_id = k_ballercade_core_id,
-      .build_id = LF_BUILD_ID,
-      .api_revision = 1U,
-      .behavior_revision = 5U,
-      .input_mask = LF_BALLERCADE_INPUT_MASK,
-      .max_work_units = LF_BALLERCADE_MAX_WORK,
-      .max_guest_units = LF_BALLERCADE_MAX_FRAMES,
-      .atomic_quantum_units = 1U,
-      .max_overshoot_units = 0U,
-      .time_unit = LF_TIME_FRAME,
-      .input_sampling = LF_INPUT_AT_ADVANCE_START,
-      .video_format = LF_VIDEO_RGB24,
-      .audio_encoding = LF_AUDIO_S16_NATIVE,
-      .audio_layout = LF_AUDIO_INTERLEAVED,
-      .video_width = BALLERCADE_VIDEO_WIDTH,
-      .video_height = BALLERCADE_VIDEO_HEIGHT,
-      .video_bytes_per_pixel = 3U,
-      .audio_rate_numerator = LF_BALLERCADE_AUDIO_RATE_NUMERATOR,
-      .audio_rate_denominator = 1U,
-      .audio_channels = 1U,
-      .min_video_stride_bytes = BALLERCADE_VIDEO_STRIDE,
-      .max_audio_samples_per_call = LF_BALLERCADE_MAX_AUDIO_SAMPLES,
-      .media_extent_bytes = 0U,
-      .max_content_bytes = LF_BALLERCADE_ENVELOPE_BYTES,
-      .effective_configuration_id = k_ballercade_configuration_id,
-      .frame_rate_numerator = BALLERCADE_CPU_CLOCK_NUMERATOR,
-      .frame_rate_denominator = LF_BALLERCADE_FRAME_RATE_DENOMINATOR,
-  };
+  {
+    const int v2 = ballercade_profile_is_v2(profile_id);
+    *out = (lf_profile){
+        .struct_size = sizeof(*out),
+        .profile_id = v2 ? k_ballercade_profile_id_v2 : k_ballercade_profile_id,
+        .core_id = k_ballercade_core_id,
+        .build_id = LF_BUILD_ID,
+        .api_revision = v2 ? 2U : 1U,
+        .behavior_revision = v2 ? 6U : 5U,
+        .input_mask = LF_BALLERCADE_INPUT_MASK,
+        .max_work_units = LF_BALLERCADE_MAX_WORK,
+        .max_guest_units = LF_BALLERCADE_MAX_FRAMES,
+        .atomic_quantum_units = 1U,
+        .max_overshoot_units = 0U,
+        .time_unit = LF_TIME_FRAME,
+        .input_sampling = LF_INPUT_AT_ADVANCE_START,
+        .video_format = LF_VIDEO_RGB24,
+        .audio_encoding = LF_AUDIO_S16_NATIVE,
+        .audio_layout = LF_AUDIO_INTERLEAVED,
+        .video_width = BALLERCADE_VIDEO_WIDTH,
+        .video_height = BALLERCADE_VIDEO_HEIGHT,
+        .video_bytes_per_pixel = 3U,
+        .audio_rate_numerator = LF_BALLERCADE_AUDIO_RATE_NUMERATOR,
+        .audio_rate_denominator = 1U,
+        .audio_channels = 1U,
+        .min_video_stride_bytes = BALLERCADE_VIDEO_STRIDE,
+        .max_audio_samples_per_call = LF_BALLERCADE_MAX_AUDIO_SAMPLES,
+        .media_extent_bytes = 0U,
+        .max_content_bytes = LF_BALLERCADE_ENVELOPE_BYTES,
+        .effective_configuration_id = k_ballercade_configuration_id,
+        .frame_rate_numerator = BALLERCADE_CPU_CLOCK_NUMERATOR,
+        .frame_rate_denominator = LF_BALLERCADE_FRAME_RATE_DENOMINATOR,
+    };
+  }
   return LF_OK;
 }
 
@@ -154,6 +183,12 @@ lf_status lf_ballercade_get_capability(const char *profile_id,
     case LF_CAP_AUDIO:
       *supported = 1U;
       return LF_OK;
+    case LF_CAP_DEVICE_INPUT:
+      if (ballercade_profile_is_v2(profile_id)) {
+        *supported = 1U;
+        return LF_OK;
+      }
+      return LF_UNSUPPORTED;
     case LF_CAP_IN_MEMORY_MEDIA_COPY:
     case LF_CAP_SNAPSHOT:
     case LF_CAP_HARDWARE_VIDEO:
@@ -162,6 +197,55 @@ lf_status lf_ballercade_get_capability(const char *profile_id,
     default:
       return LF_INVALID_ARGUMENT;
   }
+}
+
+lf_status lf_ballercade_get_input_devices(const char *profile_id,
+                                          const char *configuration_id,
+                                          lf_input_device *devices,
+                                          size_t capacity, size_t *required) {
+  enum { DEVICE_COUNT = 1 };
+  if (required == NULL) {
+    return LF_INVALID_ARGUMENT;
+  }
+  *required = 0U;
+  if (!ballercade_profile_supported(profile_id)) {
+    return LF_INVALID_ARGUMENT;
+  }
+  if (!valid_configuration(configuration_id)) {
+    return LF_UNSUPPORTED;
+  }
+  if (!ballercade_profile_is_v2(profile_id)) {
+    return LF_UNSUPPORTED;
+  }
+  *required = (size_t)DEVICE_COUNT;
+  if (capacity == 0U) {
+    return LF_OK;
+  }
+  if (devices == NULL) {
+    return LF_INVALID_ARGUMENT;
+  }
+  if (capacity < (size_t)DEVICE_COUNT) {
+    return LF_BUFFER_TOO_SMALL;
+  }
+  for (size_t index = 0U; index < (size_t)DEVICE_COUNT; ++index) {
+    if (devices[index].struct_size < sizeof(lf_input_device)) {
+      return LF_INVALID_ARGUMENT;
+    }
+  }
+  {
+    const lf_input_device device = {
+        .struct_size = sizeof(lf_input_device),
+        .device_id = LF_BALLERCADE_DEVICE_DIGITAL_MASK,
+        .kind = LF_INPUT_DEVICE_DIGITAL_MASK,
+        .value_count = 4U,
+        .value_max = LF_BALLERCADE_DIGITAL_BITS,
+        .neutral = 0U,
+    };
+    memcpy(&devices[0], &device,
+           lf_prefix_size(devices[0].struct_size, sizeof(device)));
+  }
+  *required = (size_t)DEVICE_COUNT;
+  return LF_OK;
 }
 
 lf_status lf_ballercade_create(const char *profile_id,
@@ -185,7 +269,10 @@ lf_status lf_ballercade_create(const char *profile_id,
   state->allocate = allocate;
   state->deallocate = deallocate;
   state->allocator_context = allocator_context;
-  state->v2 = 0;
+  state->v2 = ballercade_profile_is_v2(profile_id) ? 1 : 0;
+  for (size_t port = 0U; port < 4U; ++port) {
+    state->pending_rotary[port] = (uint8_t)LF_BALLERCADE_NEUTRAL_ROTARY;
+  }
 
   state->machine = ballercade_machine_create_with_allocator(
       allocate, deallocate, allocator_context);
@@ -227,13 +314,64 @@ void lf_ballercade_destroy(lf_ballercade_state **owned) {
 
 lf_status lf_ballercade_set_input(lf_ballercade_state *state,
                                   const lf_input *input) {
-  if (state == NULL || input == NULL || input->struct_size != sizeof(*input)) {
+  lf_input local = {0};
+  uint8_t next_ports[4] = {0};
+  uint8_t next_rotary[4] = {
+      (uint8_t)LF_BALLERCADE_NEUTRAL_ROTARY,
+      (uint8_t)LF_BALLERCADE_NEUTRAL_ROTARY,
+      (uint8_t)LF_BALLERCADE_NEUTRAL_ROTARY,
+      (uint8_t)LF_BALLERCADE_NEUTRAL_ROTARY};
+  uint32_t next_keypad = 0U;
+  int digital_seen = 0;
+  int have_tail = 0;
+  if (state == NULL || input == NULL || input->struct_size < LF_INPUT_V1_SIZE) {
     return LF_INVALID_ARGUMENT;
   }
-  if ((input->buttons & ~LF_BALLERCADE_INPUT_MASK) != 0U) {
+  memcpy(&local, input, lf_prefix_size(input->struct_size, sizeof(local)));
+  if ((local.buttons & ~LF_BALLERCADE_INPUT_MASK) != 0U) {
     return LF_INVALID_ARGUMENT;
   }
-  state->pending_buttons = input->buttons;
+  have_tail = lf_field_present(input->struct_size,
+                               offsetof(lf_input, value_count),
+                               sizeof(local.value_count));
+  if (!state->v2) {
+    /* A v1 profile rejects a nonzero device tail rather than dropping it. */
+    if (have_tail && (local.value_count != 0U || local.values != NULL)) {
+      return LF_INVALID_ARGUMENT;
+    }
+    state->pending_buttons = local.buttons;
+    return LF_OK;
+  }
+  if (have_tail) {
+    if (local.value_count > 0U && local.values == NULL) {
+      return LF_INVALID_ARGUMENT;
+    }
+    for (size_t index = 0U; index < local.value_count; ++index) {
+      const lf_input_value *value = &local.values[index];
+      if (value->struct_size < sizeof(*value) || value->values == NULL) {
+        return LF_INVALID_ARGUMENT;
+      }
+      if (value->device_id == LF_BALLERCADE_DEVICE_DIGITAL_MASK) {
+        if (digital_seen != 0 || value->value_count != 4U) {
+          return LF_INVALID_ARGUMENT;
+        }
+        digital_seen = 1;
+        for (size_t port = 0U; port < 4U; ++port) {
+          if ((value->values[port] &
+               ~((UINT32_C(1) << LF_BALLERCADE_DIGITAL_BITS) - 1U)) != 0U) {
+            return LF_INVALID_ARGUMENT;
+          }
+          next_ports[port] = (uint8_t)value->values[port];
+        }
+      } else {
+        return LF_INVALID_ARGUMENT;
+      }
+    }
+  }
+  memcpy(state->pending_ports, next_ports, sizeof(state->pending_ports));
+  memcpy(state->pending_rotary, next_rotary, sizeof(state->pending_rotary));
+  state->pending_keypad = next_keypad;
+  state->pending_buttons = local.buttons;
   return LF_OK;
 }
 
@@ -274,6 +412,11 @@ lf_status lf_ballercade_load(lf_ballercade_state *state,
     return map_machine_status(machine_status);
   }
   state->pending_buttons = 0U;
+  for (size_t port = 0U; port < 4U; ++port) {
+    state->pending_ports[port] = 0U;
+    state->pending_rotary[port] = (uint8_t)LF_BALLERCADE_NEUTRAL_ROTARY;
+  }
+  state->pending_keypad = 0U;
   state->frames = 0U;
   state->loaded = 1;
   *out = (lf_load_result){
@@ -358,10 +501,11 @@ lf_status lf_ballercade_advance(lf_ballercade_state *state,
     return LF_BUFFER_TOO_SMALL;
   }
 
-  input.rotary[0] = 128U;
-  input.rotary[1] = 128U;
-  input.rotary[2] = 128U;
-  input.rotary[3] = 128U;
+  for (size_t port = 0U; port < 4U; ++port) {
+    input.ports[port] = state->pending_ports[port];
+    input.rotary[port] = state->pending_rotary[port];
+  }
+  input.keypad = state->pending_keypad;
   if ((state->pending_buttons & 1U) != 0U) {
     input.ports[0] |= BALLERCADE_PLAYER_RIGHT;
   }
