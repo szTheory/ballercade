@@ -279,7 +279,7 @@ without adding expressiveness.
 | Unknown profile | `LF_INVALID_ARGUMENT` | `*required = 0` |
 | Known profile, unknown configuration | `LF_UNSUPPORTED` | `*required = 0` |
 | Profile does not support this topology | `LF_UNSUPPORTED` | `*required = 0` |
-| `capacity > 0 && out == NULL` | `LF_INVALID_ARGUMENT` | no writes |
+| `capacity > 0 && out == NULL` | `LF_INVALID_ARGUMENT` | no element writes; `*required = 0` |
 | `capacity == 0` | `LF_OK` | `*required` = count |
 | `capacity < *required` | `LF_BUFFER_TOO_SMALL` | `*required` set, no element writes |
 | `capacity >= *required` | `LF_OK` | fill, `*required` set |
