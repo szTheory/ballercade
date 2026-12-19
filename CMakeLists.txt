@@ -209,6 +209,15 @@ if(BUILD_TESTING)
   add_test(NAME ballercade_content_identity_fixtures
     COMMAND ballercade_content_tests --case identity_fixtures --cart "${BALLERCADE_CART_FILE}")
   set_tests_properties(ballercade_content_identity_fixtures PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_sha1
+    COMMAND ballercade_content_tests --case sha1 --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_sha1 PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_identity
+    COMMAND ballercade_content_tests --case identity --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_identity PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_table_provenance
+    COMMAND ballercade_content_tests --case table_provenance --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_table_provenance PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_public_boundary
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_public_boundary.py")
   set_tests_properties(ballercade_public_boundary PROPERTIES LABELS ballercade TIMEOUT 60)

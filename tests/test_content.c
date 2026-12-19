@@ -3,7 +3,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+#include "sha1_vectors.inc"
 
 #undef NDEBUG
 #define REQUIRE(condition) do { if (!(condition)) { \
@@ -29,6 +32,137 @@ static bool read_exact(const char *path, uint8_t *buffer, size_t expected) {
 
 static void fill_pattern(uint8_t *buffer, size_t size) {
     for (size_t i = 0; i < size; i++) buffer[i] = (uint8_t)(i & 0xffu);
+}
+
+static bool is_lower_hex(const char *text, size_t length) {
+    if (strlen(text) != length) return false;
+    for (size_t i = 0; i < length; i++) {
+        char character = text[i];
+        if (!((character >= '0' && character <= '9') ||
+              (character >= 'a' && character <= 'f')))
+            return false;
+    }
+    return true;
+}
+
+static void digest_hex(const uint8_t digest[BALLERCADE_SHA1_BYTES],
+                       char hex[BALLERCADE_SHA1_HEX_CHARS + 1]) {
+    static const char digits[] = "0123456789abcdef";
+    for (size_t i = 0; i < BALLERCADE_SHA1_BYTES; i++) {
+        hex[i * 2u] = digits[digest[i] >> 4u];
+        hex[i * 2u + 1u] = digits[digest[i] & 0x0fu];
+    }
+    hex[BALLERCADE_SHA1_HEX_CHARS] = '\0';
+}
+
+static bool sha1_case(const char *cart_path) {
+    uint8_t digest[BALLERCADE_SHA1_BYTES];
+    char hex[BALLERCADE_SHA1_HEX_CHARS + 1];
+
+    size_t vector_count = sizeof(sha1_vectors) / sizeof(sha1_vectors[0]);
+    for (size_t i = 0; i < vector_count; i++) {
+        const sha1_vector *vector = &sha1_vectors[i];
+        ballercade_sha1((const uint8_t *)vector->message, vector->size, digest);
+        digest_hex(digest, hex);
+        REQUIRE(strcmp(hex, vector->hex) == 0);
+    }
+
+    uint8_t *million = malloc(1000000u);
+    REQUIRE(million != NULL);
+    memset(million, 'a', 1000000u);
+    ballercade_sha1(million, 1000000u, digest);
+    free(million);
+    digest_hex(digest, hex);
+    REQUIRE(strcmp(hex, SHA1_MILLION_A_HEX) == 0);
+
+    uint8_t cart[IMAGE_8K_BYTES];
+    REQUIRE(read_exact(cart_path, cart, sizeof(cart)));
+    ballercade_sha1(cart, sizeof(cart), digest);
+    digest_hex(digest, hex);
+    const ballercade_control_row *row = ballercade_control_find_shortname("generated-cart-v1");
+    REQUIRE(row != NULL);
+    REQUIRE(strcmp(hex, row->sha1_hex) == 0);
+    return true;
+}
+
+static bool identity_case(void) {
+    ballercade_cart_identity identity;
+    REQUIRE(!ballercade_identity_compute((ballercade_span){NULL, 0}, NULL));
+    REQUIRE(!ballercade_identity_compute((ballercade_span){NULL, 1}, &identity));
+    if (sizeof(size_t) > sizeof(uint32_t)) {
+        uint8_t byte = 0;
+        REQUIRE(!ballercade_identity_compute(
+            (ballercade_span){&byte, (size_t)UINT32_MAX + 1u}, &identity));
+    }
+
+    REQUIRE(ballercade_identity_compute((ballercade_span){NULL, 0}, &identity));
+    REQUIRE(identity.size == 0);
+    char hex[BALLERCADE_SHA1_HEX_CHARS + 1];
+    ballercade_identity_hex(&identity, hex);
+    REQUIRE(is_lower_hex(hex, BALLERCADE_SHA1_HEX_CHARS));
+    REQUIRE(strcmp(hex, sha1_vectors[0].hex) == 0);
+
+    uint8_t bytes[64];
+    fill_pattern(bytes, sizeof(bytes));
+    ballercade_cart_identity same;
+    ballercade_cart_identity shorter;
+    REQUIRE(ballercade_identity_compute((ballercade_span){bytes, sizeof(bytes)},
+                                        &identity));
+    REQUIRE(ballercade_identity_compute((ballercade_span){bytes, sizeof(bytes)},
+                                        &same));
+    REQUIRE(ballercade_identity_equal(&identity, &same));
+    REQUIRE(ballercade_identity_compute(
+        (ballercade_span){bytes, sizeof(bytes) - 1u}, &shorter));
+    REQUIRE(!ballercade_identity_equal(&identity, &shorter));
+    REQUIRE(identity.size != shorter.size);
+    REQUIRE(!ballercade_identity_equal(NULL, &identity));
+    REQUIRE(!ballercade_identity_equal(&identity, NULL));
+    return true;
+}
+
+static bool table_provenance(void) {
+    size_t count = ballercade_control_row_count();
+    REQUIRE(count == TABLE_ROWS);
+    size_t clone_rows = 0;
+    size_t generated_rows = 0;
+    for (size_t i = 0; i < count; i++) {
+        const ballercade_control_row *row = ballercade_control_row_at(i);
+        REQUIRE(row != NULL);
+        REQUIRE(is_lower_hex(row->sha1_hex, BALLERCADE_SHA1_HEX_CHARS));
+        REQUIRE(row->shortname != NULL && row->shortname[0] != '\0');
+        REQUIRE(row->preset_id != NULL && strcmp(row->preset_id, "default") == 0);
+        REQUIRE(row->provenance != NULL && row->provenance[0] != '\0');
+        if (strncmp(row->provenance, "mame:148ff819:", 14) == 0) {
+            REQUIRE(strstr(row->provenance, ";assign:") != NULL);
+            if (row->cloneof != NULL) {
+                REQUIRE(row->cloneof[0] != '\0');
+                clone_rows++;
+            }
+        } else if (strncmp(row->provenance, "generated:", 10) == 0) {
+            REQUIRE(row->cloneof == NULL);
+            generated_rows++;
+        } else {
+            REQUIRE(false);
+        }
+        for (size_t j = i + 1u; j < count; j++) {
+            const ballercade_control_row *other = ballercade_control_row_at(j);
+            REQUIRE(other != NULL);
+            REQUIRE(!(row->size == other->size &&
+                      strcmp(row->sha1_hex, other->sha1_hex) == 0));
+        }
+    }
+    /* One of the 26 supported clones, musicmakp2, is an odd-size entry and is
+       filtered out, so the table carries 25 clone rows. */
+    REQUIRE(clone_rows == 25);
+    REQUIRE(generated_rows == 4);
+
+    const ballercade_control_row *zzap = ballercade_control_find_shortname("280zzap");
+    REQUIRE(zzap != NULL);
+    REQUIRE(zzap->size == IMAGE_2K_BYTES);
+    REQUIRE(strncmp(zzap->provenance, "mame:148ff819:", 14) == 0);
+    REQUIRE(ballercade_control_find_shortname("no-such-cart") == NULL);
+    REQUIRE(ballercade_control_find_shortname(NULL) == NULL);
+    return true;
 }
 
 static bool identity_fixtures(const char *cart_path) {
@@ -115,7 +249,10 @@ int main(int argc, char **argv) {
         return 2;
     }
     bool ok = false;
-    if (strcmp(case_name, "identity_fixtures") == 0) ok = identity_fixtures(cart_path);
+    if (strcmp(case_name, "sha1") == 0) ok = sha1_case(cart_path);
+    else if (strcmp(case_name, "identity") == 0) ok = identity_case();
+    else if (strcmp(case_name, "identity_fixtures") == 0) ok = identity_fixtures(cart_path);
+    else if (strcmp(case_name, "table_provenance") == 0) ok = table_provenance();
     else { fprintf(stderr, "unknown test case\n"); return 2; }
     if (!ok) return 1;
     printf("%s: passed\n", case_name);
