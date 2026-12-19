@@ -574,6 +574,9 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     ballercade_preset_reason reason = BALLERCADE_PRESET_REASON_FALLBACK;
     const ballercade_preset *preset = ballercade_preset_resolve(
         &identity, option_value, core.map_entries, core.map_entry_count, &reason);
+    /* Forward guard: unreachable while only the shipped default exists, but
+       this is the boundary where a future per-title preset reaches the
+       evaluator, so a malformed preset must never cross it. */
     if (preset == NULL || !ballercade_preset_validate(preset)) {
         preset = ballercade_preset_default();
         reason = BALLERCADE_PRESET_REASON_FALLBACK;
