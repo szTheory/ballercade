@@ -644,6 +644,7 @@ lf_status lf_ballercade_load(lf_ballercade_state *state,
                              const lf_load_request *request,
                              lf_load_result *out) {
   lf_load_request local = {0};
+  int have_slots = 0;
   int have_tail = 0;
   if (out == NULL || out->struct_size != sizeof(*out)) {
     return LF_INVALID_ARGUMENT;
@@ -657,9 +658,18 @@ lf_status lf_ballercade_load(lf_ballercade_state *state,
   if (!valid_configuration(local.configuration_id)) {
     return LF_UNSUPPORTED;
   }
-  have_tail = lf_field_present(request->struct_size,
+  /* The appended field is one unit: a count whose slots pointer is not fully
+     covered by struct_size must never reach the typed path. */
+  have_slots = lf_field_present(request->struct_size,
+                                offsetof(lf_load_request, slots),
+                                sizeof(local.slots));
+  have_tail = have_slots &&
+              lf_field_present(request->struct_size,
                                offsetof(lf_load_request, slot_count),
                                sizeof(local.slot_count));
+  if (local.slot_count != 0U && !have_slots) {
+    return LF_INVALID_ARGUMENT;
+  }
   if (!have_tail || (local.slot_count == 0U && local.slots == NULL)) {
     if (have_tail && local.slots != NULL) {
       return LF_INVALID_ARGUMENT;

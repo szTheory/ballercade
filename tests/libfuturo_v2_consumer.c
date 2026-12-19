@@ -419,6 +419,34 @@ static int check_partial_input_tail(void) {
   return 0;
 }
 
+static int check_partial_load_tail(void) {
+  lf_instance *instance = NULL;
+  lf_load_result result = {.struct_size = sizeof(result)};
+  lf_status status = lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &instance);
+  check(status == LF_OK && instance != NULL,
+        "create an instance for partial load tails");
+  if (instance == NULL) return 0;
+  for (size_t size = 41U; size <= 47U; ++size) {
+    _Alignas(max_align_t) uint8_t raw[sizeof(lf_load_request)];
+    const size_t slot_count = 1U;
+    char description[112];
+    memset(raw, 0, sizeof(raw));
+    memcpy(raw, &size, sizeof(size));
+    memcpy(raw + offsetof(lf_load_request, slot_count), &slot_count,
+           sizeof(slot_count));
+    raw[offsetof(lf_load_request, slots)] = 1U;
+    result.struct_size = sizeof(result);
+    (void)snprintf(description, sizeof(description),
+                   "refuse a %zu-byte request with a partial slots pointer",
+                   size);
+    check(lf_load(instance, (const lf_load_request *)(const void *)raw,
+                  &result) == LF_INVALID_ARGUMENT,
+          description);
+  }
+  (void)lf_destroy(&instance);
+  return 0;
+}
+
 static int check_media_slots(void) {
   lf_media_slot_info slots[2] = {
       {.struct_size = sizeof(lf_media_slot_info)},
@@ -1067,6 +1095,7 @@ int main(int argc, char **argv) {
   check_capabilities();
   check_devices();
   check_partial_input_tail();
+  check_partial_load_tail();
   check_media_slots();
   check_time_info(boot_image, witness);
   check_bcf1_and_typed(boot_image, witness);
