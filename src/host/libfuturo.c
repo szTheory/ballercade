@@ -475,6 +475,11 @@ lf_status lf_ballercade_set_input(lf_ballercade_state *state,
     return LF_OK;
   }
   if (have_tail) {
+    /* The profile declares exactly three devices; a larger count is a
+       malformed tail, not a request to read further. */
+    if (local.value_count > 3U) {
+      return LF_INVALID_ARGUMENT;
+    }
     if (local.value_count > 0U && local.values == NULL) {
       return LF_INVALID_ARGUMENT;
     }
@@ -586,6 +591,11 @@ static lf_status load_typed_slots(lf_ballercade_state *state,
     return LF_INVALID_ARGUMENT;
   }
   if (request->slot_count == 0U || request->slots == NULL) {
+    return LF_INVALID_ARGUMENT;
+  }
+  /* The profile declares exactly two slots; a larger count is a malformed
+     tail, not a request to read further. */
+  if (request->slot_count > 2U) {
     return LF_INVALID_ARGUMENT;
   }
   for (size_t index = 0U; index < request->slot_count; ++index) {

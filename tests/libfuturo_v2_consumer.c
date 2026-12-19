@@ -447,6 +447,57 @@ static int check_partial_load_tail(void) {
   return 0;
 }
 
+static int check_count_bounds(void) {
+  static const uint32_t one_value = 0U;
+  lf_input_value values[3] = {
+      {.struct_size = sizeof(lf_input_value),
+       .device_id = 1U,
+       .value_count = 4U,
+       .values = &one_value},
+      {.struct_size = sizeof(lf_input_value),
+       .device_id = 2U,
+       .value_count = 4U,
+       .values = &one_value},
+      {.struct_size = sizeof(lf_input_value),
+       .device_id = 3U,
+       .value_count = 1U,
+       .values = &one_value},
+  };
+  lf_input input = {
+      .struct_size = sizeof(input),
+      .buttons = 0U,
+      .value_count = 4U,
+      .values = values,
+  };
+  lf_media_slot slots[2] = {
+      {.struct_size = sizeof(lf_media_slot),
+       .slot_id = "firmware",
+       .data = &one_value,
+       .size_bytes = FIXTURE_BYTES},
+      {.struct_size = sizeof(lf_media_slot),
+       .slot_id = "cart",
+       .data = &one_value,
+       .size_bytes = FIXTURE_BYTES},
+  };
+  lf_load_request request = {
+      .struct_size = sizeof(request),
+      .slot_count = 3U,
+      .slots = slots,
+  };
+  lf_load_result result = {.struct_size = sizeof(result)};
+  lf_instance *instance = NULL;
+  lf_status status = lf_create(BALLERCADE_PROFILE_ID_V2, NULL, &instance);
+  check(status == LF_OK && instance != NULL,
+        "create an instance for count-bound refusals");
+  if (instance == NULL) return 0;
+  check(lf_set_input(instance, &input) == LF_INVALID_ARGUMENT,
+        "refuse more input devices than the topology declares");
+  check(lf_load(instance, &request, &result) == LF_INVALID_ARGUMENT,
+        "refuse more media slots than the topology declares");
+  (void)lf_destroy(&instance);
+  return 0;
+}
+
 static int check_media_slots(void) {
   lf_media_slot_info slots[2] = {
       {.struct_size = sizeof(lf_media_slot_info)},
@@ -1096,6 +1147,7 @@ int main(int argc, char **argv) {
   check_devices();
   check_partial_input_tail();
   check_partial_load_tail();
+  check_count_bounds();
   check_media_slots();
   check_time_info(boot_image, witness);
   check_bcf1_and_typed(boot_image, witness);
