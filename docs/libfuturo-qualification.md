@@ -22,7 +22,9 @@ sh tools/test-libfuturo-provider.sh --sanitizers
 The default command configures and tests the provider from source, installs a
 normal Release SDK under a unique path containing a space, moves that complete
 prefix, removes the producer build and provider overlay, then builds and runs a
-new LF-only consumer against the moved package. The consumer uses the same
+new LF-only consumer against the moved package. Both commands run the whole
+provider CTest set: the source consumer, the v1-sized caller, the v2 consumer,
+the cadence boundary test and the bounded long session. The consumer uses the same
 `tests/libfuturo_provider_consumer.c` scenario and generated fixtures as the
 source route. Both builds also include `tests/graphics_cart.h`, which the script
 copies beside the consumer source. The consumer checks the shared graphics

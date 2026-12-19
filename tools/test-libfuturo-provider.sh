@@ -100,11 +100,7 @@ if ! cmake --build "$build_dir" --verbose --parallel "$parallelism" \
     cat "$tmp_root/source-build.log" >&2
     fail "source provider build failed"
 fi
-if [ "$sanitizers" = ON ]; then
-    provider_filter='^ballercade_libfuturo_'
-else
-    provider_filter='^ballercade_libfuturo_provider_source$'
-fi
+provider_filter='^ballercade_libfuturo_'
 ctest --test-dir "$build_dir" --output-on-failure --stop-on-failure \
     --no-tests=error -R "$provider_filter"
 
