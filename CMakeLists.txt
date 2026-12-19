@@ -66,7 +66,8 @@ target_compile_options(ballercade_machine_debug PRIVATE ${BALLERCADE_WARNING_FLA
 add_library(ballercade_content STATIC
   src/content/sha1.c
   src/content/identity.c
-  src/content/control_table.c)
+  src/content/control_table.c
+  src/content/presets.c)
 set_target_properties(ballercade_content PROPERTIES
   POSITION_INDEPENDENT_CODE ON
   C_VISIBILITY_PRESET hidden)
@@ -160,7 +161,7 @@ if(BALLERCADE_LIBRETRO)
   add_dependencies(ballercade_libretro ballercade_verify_libretro_header)
   target_include_directories(ballercade_libretro PRIVATE include)
   target_include_directories(ballercade_libretro SYSTEM PRIVATE "${BALLERCADE_LIBRETRO_DIR}")
-  target_link_libraries(ballercade_libretro PRIVATE ballercade_machine)
+  target_link_libraries(ballercade_libretro PRIVATE ballercade_machine ballercade_content)
   target_compile_options(ballercade_libretro PRIVATE ${BALLERCADE_WARNING_FLAGS})
   set_target_properties(ballercade_libretro PROPERTIES
     PREFIX ""
@@ -196,6 +197,11 @@ if(BUILD_TESTING)
       "-DCART=${BALLERCADE_CART_FILE}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_runner.cmake")
   set_tests_properties(ballercade_runner PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_identity_once
+    COMMAND "${CMAKE_COMMAND}"
+      "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/src/host/libretro.c"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_identity_once.cmake")
+  set_tests_properties(ballercade_identity_once PROPERTIES LABELS ballercade TIMEOUT 60)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   add_test(NAME ballercade_control_table
     COMMAND "${Python3_EXECUTABLE}" -I
@@ -218,6 +224,12 @@ if(BUILD_TESTING)
   add_test(NAME ballercade_content_table_provenance
     COMMAND ballercade_content_tests --case table_provenance --cart "${BALLERCADE_CART_FILE}")
   set_tests_properties(ballercade_content_table_provenance PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_preset_default
+    COMMAND ballercade_content_tests --case preset_default --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_preset_default PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_preset_validate
+    COMMAND ballercade_content_tests --case preset_validate --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_preset_validate PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_public_boundary
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_public_boundary.py")
   set_tests_properties(ballercade_public_boundary PROPERTIES LABELS ballercade TIMEOUT 60)

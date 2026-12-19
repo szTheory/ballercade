@@ -236,6 +236,193 @@ static bool identity_fixtures(const char *cart_path) {
     return true;
 }
 
+static uint32_t pad_bit(ballercade_pad pad) {
+    return UINT32_C(1) << (unsigned)pad;
+}
+
+static bool check_preset(const ballercade_preset *preset, uint32_t held,
+                         uint8_t start0, uint8_t start1,
+                         uint8_t port0, uint32_t keypad,
+                         uint8_t expected0, uint8_t expected1) {
+    ballercade_input input = {{0u, 0u, 0u, 0u}, {start0, start1, 128u, 128u}, 0u};
+    ballercade_preset_apply(preset, held, &input);
+    ballercade_input expected = {{0u, 0u, 0u, 0u}, {expected0, expected1, 128u, 128u}, 0u};
+    expected.ports[0] = port0;
+    expected.keypad = keypad;
+    REQUIRE(memcmp(&input, &expected, sizeof(input)) == 0);
+    return true;
+}
+
+static bool check_rest(const ballercade_preset *preset, uint32_t held,
+                       uint8_t port0, uint32_t keypad) {
+    return check_preset(preset, held, 128u, 128u, port0, keypad, 128u, 128u);
+}
+
+/* The default preset must reproduce the alpha.4 ballercade_input bytes for the
+   full unbanked, numbers-bank, functions-bank, precedence, rotary and
+   no-latch matrix. */
+static bool preset_default_case(void) {
+    const ballercade_preset *preset = ballercade_preset_default();
+    REQUIRE(preset != NULL);
+    REQUIRE(preset->version == BALLERCADE_PRESET_VERSION);
+    REQUIRE(strcmp(preset->id, BALLERCADE_PRESET_DEFAULT_ID) == 0);
+    REQUIRE(ballercade_preset_validate(preset));
+
+    /* Unbanked play and keypad aliases. */
+    REQUIRE(check_rest(preset, pad_bit(BALLERCADE_PAD_UP), 0x01u, 0u));
+    REQUIRE(check_rest(preset, pad_bit(BALLERCADE_PAD_DOWN), 0x02u, 0u));
+    REQUIRE(check_rest(preset, pad_bit(BALLERCADE_PAD_LEFT), 0x04u, 0u));
+    REQUIRE(check_rest(preset, pad_bit(BALLERCADE_PAD_RIGHT), 0x08u, 0u));
+    REQUIRE(check_rest(preset, pad_bit(BALLERCADE_PAD_A), 0x10u, 0u));
+    REQUIRE(check_rest(preset, pad_bit(BALLERCADE_PAD_X), 0u, UINT32_C(1) << 22));
+    REQUIRE(check_rest(preset, pad_bit(BALLERCADE_PAD_Y), 0u, UINT32_C(1) << 16));
+    REQUIRE(check_rest(preset, pad_bit(BALLERCADE_PAD_B), 0u, UINT32_C(1) << 10));
+
+    const uint32_t start = pad_bit(BALLERCADE_PAD_START);
+    const uint32_t l3 = pad_bit(BALLERCADE_PAD_L3);
+    const uint32_t r3 = pad_bit(BALLERCADE_PAD_R3);
+    const uint32_t up = pad_bit(BALLERCADE_PAD_UP);
+    const uint32_t down = pad_bit(BALLERCADE_PAD_DOWN);
+    const uint32_t left = pad_bit(BALLERCADE_PAD_LEFT);
+    const uint32_t right = pad_bit(BALLERCADE_PAD_RIGHT);
+    const uint32_t a = pad_bit(BALLERCADE_PAD_A);
+    const uint32_t b = pad_bit(BALLERCADE_PAD_B);
+    const uint32_t x = pad_bit(BALLERCADE_PAD_X);
+    const uint32_t y = pad_bit(BALLERCADE_PAD_Y);
+
+    /* Numbers bank directions and faces. */
+    REQUIRE(check_rest(preset, start | up | left, 0u, UINT32_C(1) << 22));
+    REQUIRE(check_rest(preset, start | up | right, 0u, UINT32_C(1) << 10));
+    REQUIRE(check_rest(preset, start | down | left, 0u, UINT32_C(1) << 20));
+    REQUIRE(check_rest(preset, start | down | right, 0u, UINT32_C(1) << 8));
+    REQUIRE(check_rest(preset, start | up, 0u, UINT32_C(1) << 16));
+    REQUIRE(check_rest(preset, start | down, 0u, UINT32_C(1) << 14));
+    REQUIRE(check_rest(preset, start | left, 0u, UINT32_C(1) << 21));
+    REQUIRE(check_rest(preset, start | right, 0u, UINT32_C(1) << 9));
+    REQUIRE(check_rest(preset, start | a, 0u, UINT32_C(1) << 15));
+    REQUIRE(check_rest(preset, start | b, 0u, UINT32_C(1) << 17));
+    REQUIRE(check_rest(preset, start | x, 0u, UINT32_C(1) << 11));
+    REQUIRE(check_rest(preset, start | y, 0u, UINT32_C(1) << 5));
+    /* L3 is the alternate numbers modifier. */
+    REQUIRE(check_rest(preset, l3 | up, 0u, UINT32_C(1) << 16));
+
+    /* Functions bank directions and faces. */
+    REQUIRE(check_rest(preset, r3 | up | left, 0u, UINT32_C(1) << 0));
+    REQUIRE(check_rest(preset, r3 | up | right, 0u, UINT32_C(1) << 2));
+    REQUIRE(check_rest(preset, r3 | down | left, 0u, UINT32_C(1) << 23));
+    REQUIRE(check_rest(preset, r3 | down | right, 0u, UINT32_C(1) << 13));
+    REQUIRE(check_rest(preset, r3 | up, 0u, UINT32_C(1) << 1));
+    REQUIRE(check_rest(preset, r3 | down, 0u, UINT32_C(1) << 19));
+    REQUIRE(check_rest(preset, r3 | left, 0u, UINT32_C(1) << 3));
+    REQUIRE(check_rest(preset, r3 | right, 0u, UINT32_C(1) << 18));
+    REQUIRE(check_rest(preset, r3 | a, 0u, UINT32_C(1) << 4));
+    REQUIRE(check_rest(preset, r3 | b, 0u, UINT32_C(1) << 7));
+    REQUIRE(check_rest(preset, r3 | x, 0u, UINT32_C(1) << 12));
+    REQUIRE(check_rest(preset, r3 | y, 0u, UINT32_C(1) << 6));
+
+    /* Numbers wins when both banks are held. */
+    REQUIRE(check_rest(preset, start | l3 | up, 0u, UINT32_C(1) << 16));
+    REQUIRE(check_rest(preset, start | r3 | up, 0u, UINT32_C(1) << 16));
+    REQUIRE(check_rest(preset, l3 | r3 | up, 0u, UINT32_C(1) << 16));
+
+    /* A modifier alone, three directions and an opposite pair produce no key. */
+    REQUIRE(check_rest(preset, start, 0u, 0u));
+    REQUIRE(check_rest(preset, l3, 0u, 0u));
+    REQUIRE(check_rest(preset, r3, 0u, 0u));
+    REQUIRE(check_rest(preset, start | up | left | right, 0u, 0u));
+    REQUIRE(check_rest(preset, r3 | up | down | left, 0u, 0u));
+    REQUIRE(check_rest(preset, start | up | down, 0u, 0u));
+    REQUIRE(check_rest(preset, r3 | left | right, 0u, 0u));
+
+    /* Rotary: L/R turn player one, L2/R2 player two, clamped to 0..255. */
+    REQUIRE(check_preset(preset, pad_bit(BALLERCADE_PAD_L), 128u, 128u,
+                         0u, 0u, 126u, 128u));
+    REQUIRE(check_preset(preset, pad_bit(BALLERCADE_PAD_R), 128u, 128u,
+                         0u, 0u, 130u, 128u));
+    REQUIRE(check_preset(preset, pad_bit(BALLERCADE_PAD_L2), 128u, 128u,
+                         0u, 0u, 128u, 126u));
+    REQUIRE(check_preset(preset, pad_bit(BALLERCADE_PAD_R2), 128u, 128u,
+                         0u, 0u, 128u, 130u));
+    REQUIRE(check_preset(preset, pad_bit(BALLERCADE_PAD_L), 0u, 128u,
+                         0u, 0u, 0u, 128u));
+    REQUIRE(check_preset(preset, pad_bit(BALLERCADE_PAD_R), 255u, 128u,
+                         0u, 0u, 255u, 128u));
+    /* Rotary also applies while a bank is held. */
+    REQUIRE(check_preset(preset, start | up | pad_bit(BALLERCADE_PAD_L), 128u, 128u,
+                         0u, UINT32_C(1) << 16, 126u, 128u));
+    REQUIRE(check_preset(preset, r3 | a | pad_bit(BALLERCADE_PAD_R2), 128u, 128u,
+                         0u, UINT32_C(1) << 4, 128u, 130u));
+
+    /* Nothing latches: a fresh neutral call produces no key or switch. */
+    ballercade_input first = {{0u, 0u, 0u, 0u}, {128u, 128u, 128u, 128u}, 0u};
+    ballercade_preset_apply(preset, start | up, &first);
+    REQUIRE(first.keypad == (UINT32_C(1) << 16));
+    ballercade_input second = {{0u, 0u, 0u, 0u}, {128u, 128u, 128u, 128u}, 0u};
+    ballercade_preset_apply(preset, 0u, &second);
+    REQUIRE(second.keypad == 0u && second.ports[0] == 0u);
+
+    /* Only the default preset ships: every table row resolves to it. */
+    for (size_t i = 0; i < ballercade_control_row_count(); i++) {
+        const ballercade_control_row *row = ballercade_control_row_at(i);
+        REQUIRE(row != NULL);
+        REQUIRE(strcmp(row->preset_id, preset->id) == 0);
+    }
+    return true;
+}
+
+static const ballercade_binding full_coverage[] = {
+    {BALLERCADE_PAD_UP, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_UP, 0u, 0, NULL},
+    {BALLERCADE_PAD_DOWN, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_DOWN, 0u, 0, NULL},
+    {BALLERCADE_PAD_LEFT, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_LEFT, 0u, 0, NULL},
+    {BALLERCADE_PAD_RIGHT, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_RIGHT, 0u, 0, NULL},
+    {BALLERCADE_PAD_A, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_TRIGGER, 0u, 0, NULL}
+};
+
+static const ballercade_binding missing_right[] = {
+    {BALLERCADE_PAD_UP, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_UP, 0u, 0, NULL},
+    {BALLERCADE_PAD_DOWN, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_DOWN, 0u, 0, NULL},
+    {BALLERCADE_PAD_LEFT, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_LEFT, 0u, 0, NULL},
+    {BALLERCADE_PAD_A, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_TRIGGER, 0u, 0, NULL}
+};
+
+static const ballercade_binding missing_trigger[] = {
+    {BALLERCADE_PAD_UP, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_UP, 0u, 0, NULL},
+    {BALLERCADE_PAD_DOWN, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_DOWN, 0u, 0, NULL},
+    {BALLERCADE_PAD_LEFT, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_LEFT, 0u, 0, NULL},
+    {BALLERCADE_PAD_RIGHT, BALLERCADE_BINDING_DIRECT, 0u, BALLERCADE_PLAYER_RIGHT, 0u, 0, NULL}
+};
+
+static bool preset_validate_case(void) {
+    REQUIRE(ballercade_preset_validate(ballercade_preset_default()));
+    REQUIRE(!ballercade_preset_validate(NULL));
+
+    ballercade_preset preset = {0};
+    preset.id = "test";
+    preset.version = BALLERCADE_PRESET_VERSION;
+
+    preset.bindings = full_coverage;
+    preset.binding_count = sizeof(full_coverage) / sizeof(full_coverage[0]);
+    REQUIRE(ballercade_preset_validate(&preset));
+
+    preset.bindings = missing_right;
+    preset.binding_count = sizeof(missing_right) / sizeof(missing_right[0]);
+    REQUIRE(!ballercade_preset_validate(&preset));
+
+    preset.bindings = missing_trigger;
+    preset.binding_count = sizeof(missing_trigger) / sizeof(missing_trigger[0]);
+    REQUIRE(!ballercade_preset_validate(&preset));
+
+    preset.bindings = NULL;
+    preset.binding_count = 0u;
+    REQUIRE(!ballercade_preset_validate(&preset));
+
+    preset.bindings = full_coverage;
+    preset.binding_count = sizeof(full_coverage) / sizeof(full_coverage[0]);
+    preset.version = (uint16_t)(BALLERCADE_PRESET_VERSION + 1u);
+    REQUIRE(!ballercade_preset_validate(&preset));
+    return true;
+}
+
 int main(int argc, char **argv) {
     const char *case_name = NULL;
     const char *cart_path = NULL;
@@ -253,6 +440,8 @@ int main(int argc, char **argv) {
     else if (strcmp(case_name, "identity") == 0) ok = identity_case();
     else if (strcmp(case_name, "identity_fixtures") == 0) ok = identity_fixtures(cart_path);
     else if (strcmp(case_name, "table_provenance") == 0) ok = table_provenance();
+    else if (strcmp(case_name, "preset_default") == 0) ok = preset_default_case();
+    else if (strcmp(case_name, "preset_validate") == 0) ok = preset_validate_case();
     else { fprintf(stderr, "unknown test case\n"); return 2; }
     if (!ok) return 1;
     printf("%s: passed\n", case_name);

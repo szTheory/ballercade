@@ -1,4 +1,5 @@
 #include "ballercade.h"
+#include "content.h"
 #include "libretro.h"
 
 #include <stdio.h>
@@ -23,6 +24,9 @@ typedef struct libretro_state {
     retro_input_state_t input_state;
     ballercade_machine *machine;
     unsigned controller_device;
+    /* Resolved once per successful load; never recomputed on run or reset. */
+    ballercade_cart_identity identity;
+    bool identity_valid;
     /* Players one and two's dials. They stay where the player left them. */
     uint8_t knobs[2];
     bool initialized;
@@ -191,6 +195,31 @@ static bool refuse_load(const char *reason) {
     return false;
 }
 
+/* Identity is logged exactly once per load. A resolved row names the size, the
+   40-hex identity and its preset id; an unknown cart names only the size, so
+   no digest is invented for owner content. */
+static void log_identity(const ballercade_cart_identity *identity, bool valid) {
+    if (core.environment == NULL) return;
+    struct retro_log_callback logging = {0};
+    if (!core.environment(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &logging) ||
+        logging.log == NULL) return;
+    if (!valid) {
+        logging.log(RETRO_LOG_INFO, "Ballercade: cartridge %u bytes identity=unavailable\n",
+                    (unsigned)identity->size);
+        return;
+    }
+    const ballercade_control_row *row = ballercade_control_lookup(identity);
+    if (row == NULL) {
+        logging.log(RETRO_LOG_INFO, "Ballercade: cartridge %u bytes preset=unknown\n",
+                    (unsigned)identity->size);
+        return;
+    }
+    char hex[BALLERCADE_SHA1_HEX_CHARS + 1];
+    ballercade_identity_hex(identity, hex);
+    logging.log(RETRO_LOG_INFO, "Ballercade: cartridge %u bytes sha1=%s preset=%s\n",
+                (unsigned)identity->size, hex, row->preset_id);
+}
+
 /* Returns why the firmware could not be read, or NULL when it was. */
 static const char *read_firmware(const char *system_directory,
                                  uint8_t firmware[BALLERCADE_FIRMWARE_BYTES]) {
@@ -296,6 +325,8 @@ RETRO_API void retro_deinit(void) {
     core.input_poll = NULL;
     core.input_state = NULL;
     core.controller_device = RETRO_DEVICE_JOYPAD;
+    core.identity_valid = false;
+    memset(&core.identity, 0, sizeof(core.identity));
     core.initialized = false;
 }
 
@@ -432,8 +463,9 @@ RETRO_API void retro_cheat_set(unsigned index, bool enabled, const char *code) {
 RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     if (!core.initialized) return false;
     if (game == NULL || game->data == NULL) return refuse_load("no cartridge data");
-    if (game->size != BALLERCADE_CART_4K_BYTES && game->size != BALLERCADE_CART_BYTES)
-        return refuse_load("cartridge must be 4096 or 8192 bytes");
+    if (game->size != BALLERCADE_CART_2K_BYTES &&
+        game->size != BALLERCADE_CART_4K_BYTES && game->size != BALLERCADE_CART_BYTES)
+        return refuse_load("cartridge must be 2048, 4096 or 8192 bytes");
     if (core.environment == NULL) return false;
     if (!select_xrgb8888()) return refuse_load("the frontend does not support XRGB8888 video");
 
@@ -457,12 +489,19 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         return refuse_load(ballercade_status_string(status));
     }
 
+    ballercade_cart_identity identity = {0};
+    identity.size = (uint32_t)game->size;
+    bool identity_valid = ballercade_identity_compute(cart_span, &identity);
+
     ballercade_machine *previous = core.machine;
     core.machine = candidate;
     core.knobs[0] = KNOB_REST;
     core.knobs[1] = KNOB_REST;
+    core.identity = identity;
+    core.identity_valid = identity_valid;
     if (previous != NULL) ballercade_destroy(previous);
     (void)core.environment(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, input_descriptors);
+    log_identity(&identity, identity_valid);
     return true;
 }
 
@@ -480,6 +519,8 @@ RETRO_API void retro_unload_game(void) {
         ballercade_destroy(core.machine);
         core.machine = NULL;
     }
+    core.identity_valid = false;
+    memset(&core.identity, 0, sizeof(core.identity));
 }
 
 RETRO_API unsigned retro_get_region(void) {

@@ -249,9 +249,10 @@ with the same CPU timing.
 ## Native contract and limits
 
 `ballercade_load` requires the exact profile identifier, a non-null 8 KiB
-firmware span, and a non-null raw 4 KiB or 8 KiB cartridge span. A 4 KiB
-cartridge maps at `0x2000..0x2fff` and reads return `0xff` at
-`0x3000..0x3fff`. The profile metadata reports the full 8 KiB cartridge
+firmware span, and a non-null raw 2 KiB, 4 KiB or 8 KiB cartridge span. A 2 KiB
+cartridge maps at `0x2000..0x27ff` and a 4 KiB cartridge maps at
+`0x2000..0x2fff`; reads return `0xff` above the loaded span, through `0x3fff`.
+The profile metadata reports the full 8 KiB cartridge
 window. The machine copies accepted images into the instance, so the caller
 may release the source spans after a successful load. Refused loads and advances leave
 machine state and output buffers unchanged. A caller-owned RGB24 buffer is
@@ -259,6 +260,11 @@ written only on a completed frame; mono S16 is written only for produced
 samples, and each output span must remain writable for the duration of the
 call. Calls on one instance must be serialized. Separate instances own
 independent CPU, memory, timing, input, video, audio, and trace state.
+
+Cartridge identity is `(size, SHA-1)` over the exact bytes passed to
+`ballercade_load`, before the `0xFF` padding. A filename or display title never
+selects a preset. Phase 17 ships only the `default` preset, so every unverified
+title falls back to it.
 
 The per-call guest-work cap is 29,803 T-states. The optional trace is bounded by
 the caller's record capacity; it reports memory and I/O bus events, interrupt

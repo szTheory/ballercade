@@ -34,7 +34,7 @@ static void usage(FILE *out) {
     fputs("Usage: ballercade-run --firmware FILE --cart FILE --ticks N [--trace]\n"
           "       ballercade-run --firmware FILE --cart FILE --frames N [--dump-state FILE]\n"
           "                      [--dump-magic FILE] [--dump-audio FILE]\n"
-          "Provide 8 KiB of firmware and a raw 4 KiB or 8 KiB cartridge.\n"
+          "Provide 8 KiB of firmware and a raw 2 KiB, 4 KiB or 8 KiB cartridge.\n"
           "--frames N runs N complete frames (1 to 10000) and cannot be combined with\n"
           "--ticks or --trace; --dump-state FILE writes one state block per frame.\n"
           "--dump-magic FILE writes one Magic trace summary per frame.\n"

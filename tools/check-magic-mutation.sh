@@ -39,16 +39,20 @@ cmake --build "$build_dir" --parallel "$parallelism" \
 ctest --test-dir "$build_dir" --output-on-failure --stop-on-failure \
     --no-tests=error -R '^ballercade_(magic|magic_transform|libretro_graphics|port08_dump|intercept|irq_trace)$'
 
-mkdir -p "$source_dir/src/machine" "$source_dir/src/host" "$source_dir/include" \
-    "$source_dir/tests" "$source_dir/tools"
+mkdir -p "$source_dir/src/machine" "$source_dir/src/host" "$source_dir/src/content" \
+    "$source_dir/include" "$source_dir/tests" "$source_dir/tools"
 cp CMakeLists.txt "$source_dir/CMakeLists.txt"
 cp include/ballercade.h "$source_dir/include/ballercade.h"
 cp src/machine/machine.c "$source_dir/src/machine/machine.c"
 cp src/machine/machine_internal.h "$source_dir/src/machine/machine_internal.h"
 cp src/machine/machine_debug.h "$source_dir/src/machine/machine_debug.h"
 cp src/host/libretro.c "$source_dir/src/host/libretro.c"
+cp src/content/content.h src/content/sha1.c src/content/identity.c \
+    src/content/control_table.c src/content/control_table.inc \
+    src/content/presets.c "$source_dir/src/content/"
 cp tests/check_runner.cmake tests/generate_fixture.c tests/test_libretro.c \
-    tests/test_machine.c tests/graphics_cart.h tests/host_compat.h tests/generate_graphics_cart.c \
+    tests/test_machine.c tests/test_content.c tests/sha1_vectors.inc \
+    tests/graphics_cart.h tests/host_compat.h tests/generate_graphics_cart.c \
     tests/check_graphics_cart.cmake "$source_dir/tests/"
 cp tools/ballercade-run.c "$source_dir/tools/ballercade-run.c"
 
