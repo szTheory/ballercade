@@ -1,0 +1,5 @@
+mame_commit: 148ff819fe7d13dde7a208f65566f4e747b5f3c5
+mame_xml_sha256: 64dda6fae85790de881b0e3c4656b59930f9b70bfaacfbd293f10c98866f5e63
+mame_xml_bytes: 56521
+license: CC0-1.0
+source: https://github.com/mamedev/mame/blob/148ff819fe7d13dde7a208f65566f4e747b5f3c5/hash/astrocde.xml
