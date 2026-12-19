@@ -254,3 +254,7 @@ python3 -I -c 'import hashlib,sys; print(hashlib.sha1(open(sys.argv[1],"rb").rea
 Compare the printed value with the MAME-published row for that cart's public
 shortname. Record only the public shortname (or `one authorized cart`) and
 `equal` or `not equal`; never record a filename, a path or a digest inventory.
+
+| Public shortname | Result | Date |
+|------------------|--------|------|
+| `wizard` | equal | 2026-12-19 |
