@@ -729,6 +729,14 @@ static bool control_map_reject_case(void) {
     line[301] = '\0';
     REQUIRE(rejects_one(line));
 
+    /* The bound applies to comments too: an over-long comment is rejected
+       rather than silently ignored. */
+    line[0] = '#';
+    for (size_t i = 1u; i < 300u; i++) line[i] = ' ';
+    line[300] = '\n';
+    line[301] = '\0';
+    REQUIRE(rejects_one(line));
+
     /* A malformed line does not stop the valid lines that follow it. */
     char mixed[512];
     written = snprintf(mixed, sizeof(mixed), "garbage\nsha1 %s default\n", hex);

@@ -47,7 +47,7 @@ size_t ballercade_control_map_parse(char *text, size_t length,
         bool parseable = !blank && !comment;
 
         bool accepted = false;
-        if (parseable && !too_long) {
+        if (!too_long && parseable) {
             size_t token_start[4] = {0u, 0u, 0u, 0u};
             size_t token_end[4] = {0u, 0u, 0u, 0u};
             size_t token_count = 0u;
@@ -85,7 +85,10 @@ size_t ballercade_control_map_parse(char *text, size_t length,
                 }
             }
         }
-        if (parseable && !accepted) rejected++;
+        /* The length bound applies before the comment/blank classification, so
+           an over-long comment or blank line is rejected, not silently
+           ignored. */
+        if (too_long || (parseable && !accepted)) rejected++;
         position = end < length ? end + 1u : length;
     }
 

@@ -135,8 +135,8 @@ sha1 <40-hex> <preset-id>
   `sha1`, a 40-character lowercase hex digest, and a shipped preset id.
 - Lines whose first non-space character is `#` are comments. Blank lines are
   ignored. CRLF line endings are tolerated.
-- A line longer than 256 bytes is rejected. The map is bounded to 64 KiB and
-  256 entries.
+- A line longer than 256 bytes is rejected, including an over-long comment or
+  blank line. The map is bounded to 64 KiB and 256 entries.
 - A duplicate digest is allowed; the last matching line wins.
 - An unknown preset id skips that line. Unknown lines are counted, not fatal.
 
