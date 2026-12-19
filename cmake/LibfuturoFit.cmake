@@ -1,4 +1,5 @@
 include(FetchContent)
+include("${CMAKE_CURRENT_LIST_DIR}/BallercadeProviderVersion.cmake")
 
 set(BALLERCADE_LIBFUTURO_COMMIT
   "3fa087b6faada31427d9fd0e1e80ccf378391a80")
@@ -154,7 +155,6 @@ if(BALLERCADE_LIBFUTURO_PROVIDER)
   # Provenance inputs for the installed package manifest. These are exported so
   # the install-time writer records the same pins the source route verified.
   set(BALLERCADE_PROVIDER_PATCH_SHA256 "${_ballercade_patch_sha256}")
-  set(BALLERCADE_PROVIDER_PACKAGE_VERSION "0.4.1")
   set(BALLERCADE_NESTURBATOR_COMMIT
     "2338608ab184f040620a30d17756f5e06a42d4e3")
   set(BALLERCADE_PROVIDER_PROFILE_IDS
