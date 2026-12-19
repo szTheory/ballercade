@@ -441,7 +441,7 @@ if(BUILD_TESTING AND BALLERCADE_LIBFUTURO_PROVIDER)
     "BALLERCADE_LIBFUTURO_COMMIT=\"${BALLERCADE_LIBFUTURO_COMMIT}\"")
   if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(ballercade_libfuturo_v1_caller PRIVATE
-      -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+      ${BALLERCADE_WARNING_FLAGS})
   endif()
   add_test(NAME ballercade_libfuturo_v1_caller
     COMMAND ballercade_libfuturo_v1_caller
@@ -460,7 +460,7 @@ if(BUILD_TESTING AND BALLERCADE_LIBFUTURO_PROVIDER)
     "BALLERCADE_LIBFUTURO_COMMIT=\"${BALLERCADE_LIBFUTURO_COMMIT}\"")
   if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(ballercade_libfuturo_v2_consumer PRIVATE
-      -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+      ${BALLERCADE_WARNING_FLAGS})
   endif()
   add_test(NAME ballercade_libfuturo_v2_consumer
     COMMAND ballercade_libfuturo_v2_consumer
@@ -477,7 +477,7 @@ if(BUILD_TESTING AND BALLERCADE_LIBFUTURO_PROVIDER)
     "BALLERCADE_LIBFUTURO_COMMIT=\"${BALLERCADE_LIBFUTURO_COMMIT}\"")
   if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(ballercade_libfuturo_long_session PRIVATE
-      -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+      ${BALLERCADE_WARNING_FLAGS})
   endif()
   add_test(NAME ballercade_libfuturo_long_session
     COMMAND ballercade_libfuturo_long_session
