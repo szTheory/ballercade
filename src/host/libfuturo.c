@@ -37,11 +37,17 @@ struct lf_ballercade_state {
   uint32_t pending_buttons;
   uint64_t frames;
   int loaded;
+  int v2;
 };
 
 static int valid_configuration(const char *configuration_id) {
   return configuration_id == NULL ||
          strcmp(configuration_id, k_ballercade_configuration_id) == 0;
+}
+
+static int ballercade_profile_supported(const char *profile_id) {
+  return profile_id != NULL &&
+         strcmp(profile_id, k_ballercade_profile_id) == 0;
 }
 
 static uint32_t read_u32_le(const uint8_t *bytes) {
@@ -80,12 +86,16 @@ static lf_status map_machine_status(ballercade_status status) {
   }
 }
 
-lf_status lf_ballercade_query_profile(const char *configuration_id,
+lf_status lf_ballercade_query_profile(const char *profile_id,
+                                      const char *configuration_id,
                                       lf_profile *out) {
   if (out == NULL || out->struct_size != sizeof(*out)) {
     return LF_INVALID_ARGUMENT;
   }
   *out = (lf_profile){.struct_size = sizeof(*out)};
+  if (!ballercade_profile_supported(profile_id)) {
+    return LF_UNSUPPORTED;
+  }
   if (!valid_configuration(configuration_id)) {
     return LF_UNSUPPORTED;
   }
@@ -123,13 +133,17 @@ lf_status lf_ballercade_query_profile(const char *configuration_id,
   return LF_OK;
 }
 
-lf_status lf_ballercade_get_capability(const char *configuration_id,
+lf_status lf_ballercade_get_capability(const char *profile_id,
+                                       const char *configuration_id,
                                        lf_capability capability,
                                        uint32_t *supported) {
   if (supported == NULL) {
     return LF_INVALID_ARGUMENT;
   }
   *supported = 0U;
+  if (!ballercade_profile_supported(profile_id)) {
+    return LF_UNSUPPORTED;
+  }
   if (!valid_configuration(configuration_id)) {
     return LF_UNSUPPORTED;
   }
@@ -150,7 +164,8 @@ lf_status lf_ballercade_get_capability(const char *configuration_id,
   }
 }
 
-lf_status lf_ballercade_create(lf_allocate_fn allocate,
+lf_status lf_ballercade_create(const char *profile_id,
+                               lf_allocate_fn allocate,
                                lf_deallocate_fn deallocate,
                                void *allocator_context,
                                lf_ballercade_state **out) {
@@ -159,6 +174,9 @@ lf_status lf_ballercade_create(lf_allocate_fn allocate,
     return LF_INVALID_ARGUMENT;
   }
   *out = NULL;
+  if (!ballercade_profile_supported(profile_id)) {
+    return LF_UNSUPPORTED;
+  }
   state = allocate(allocator_context, sizeof(*state));
   if (state == NULL) {
     return LF_RESOURCE_EXHAUSTED;
@@ -167,6 +185,7 @@ lf_status lf_ballercade_create(lf_allocate_fn allocate,
   state->allocate = allocate;
   state->deallocate = deallocate;
   state->allocator_context = allocator_context;
+  state->v2 = 0;
 
   state->machine = ballercade_machine_create_with_allocator(
       allocate, deallocate, allocator_context);
