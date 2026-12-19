@@ -458,10 +458,23 @@ done
 ctest --test-dir "$consumer_build" --build-config Release \
     --output-on-failure --stop-on-failure --no-tests=error \
     -R '^ballercade_libfuturo_'
-cmp "$tmp_root/source.report" "$tmp_root/moved.report" >/dev/null ||
-    fail "the moved consumer report differs from the source report"
+[ -s "$tmp_root/moved.report" ] || fail "the moved consumer did not write its report"
+grep -Fx 'format=ballercade-libfuturo-source-v1' "$tmp_root/moved.report" >/dev/null ||
+    fail "the moved report has an unexpected format"
+grep -Fx "source_commit=$libfuturo_pin" "$tmp_root/moved.report" >/dev/null ||
+    fail "the moved report does not identify the pinned SDK"
+grep -Fx 'profile=ballercade-astrocade-home-v1' "$tmp_root/moved.report" >/dev/null ||
+    fail "the moved report is missing the Ballercade profile"
+grep -Fx 'configuration=ballercade-home-default' "$tmp_root/moved.report" >/dev/null ||
+    fail "the moved report is missing the effective configuration"
+grep -Fx 'api_revision=1' "$tmp_root/moved.report" >/dev/null ||
+    fail "the moved report is missing API revision 1"
 grep -Fx 'behavior_revision=5' "$tmp_root/moved.report" >/dev/null ||
     fail "the moved report is missing behavior revision 5"
+grep '^canonical_trace_bytes=[1-9][0-9]*$' "$tmp_root/moved.report" >/dev/null ||
+    fail "the moved report is missing its full canonical trace length"
+cmp "$tmp_root/source.report" "$tmp_root/moved.report" >/dev/null ||
+    fail "the moved consumer report differs from the source report"
 
 find "$moved_prefix" -type f -print > "$tmp_root/installed-files"
 installed_file_count=$(wc -l < "$tmp_root/installed-files" | tr -d ' ')
@@ -514,6 +527,15 @@ installed_libfuturo_sha=$(sha256_file "$libfuturo_archive")
 [ "$installed_libfuturo_sha" = "$libfuturo_archive_sha" ] ||
     fail "the moved LibFuturo archive digest changed during the consumer build"
 
+manifest_sha=$(sha256_file "$moved_manifest")
+manifest_key_inventory=$(printf '%s\n' "$manifest_keys" | tr '\n' ',' | sed 's/,$//')
+if [ -z "$symbol_duplicates" ]; then
+    symbol_duplicate_count=0
+else
+    symbol_duplicate_count=$(printf '%s\n' "$symbol_duplicates" | wc -l | tr -d ' ')
+fi
+report_equality=identical
+
 receipt="$tmp_root/receipt.md"
 {
     printf '%s\n\n' '### Ballercade LibFuturo relocated qualification'
@@ -533,6 +555,16 @@ receipt="$tmp_root/receipt.md"
     printf 'Archive SHA-256: LibFuturo `%s`, Nesturbator `%s`\n' \
         "$libfuturo_archive_sha" "$nesturbator_archive_sha"
     printf 'Source/moved canonical report SHA-256: `%s`\n' "$trace_sha"
+    printf 'Package: `libfuturo %s` (Ballercade provider); marker `%s`, manifest `%s`\n' \
+        "$package_version" 'share/libfuturo/ballercade-provider.marker' \
+        'share/libfuturo/provider-manifest.txt'
+    printf 'Package manifest SHA-256: `%s`; keys: %s\n' \
+        "$manifest_sha" "$manifest_key_inventory"
+    printf 'Provider archive symbols: %s unique `ballercade_*`, %s duplicates\n' \
+        "$symbol_count" "$symbol_duplicate_count"
+    printf 'Installed files path-scanned: %s; producer-path matches: 0\n' \
+        "$installed_file_count"
+    printf 'Source/moved report equality: %s\n' "$report_equality"
     if [ "$archive_members_identical" = yes ]; then
         printf 'Source/staged LibFuturo archives: hashes differ (`%s` / `%s`) after Darwin `ranlib`; ordered member names and every member byte match\n' \
             "$source_archive_sha" "$staged_archive_sha"
