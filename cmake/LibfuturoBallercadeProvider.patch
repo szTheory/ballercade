@@ -142,6 +142,94 @@ index 4f98144..847c077 100644
  /* Snapshot bytes are opaque, caller-owned spans. Ordinary validity is limited
     to the same live instance, profile/effective configuration, core build,
     native state format, and successful-load session. Serialize calls on one
+diff --git a/src/cogmaster_adapter.c b/src/cogmaster_adapter.c
+index c40c193..76c747d 100644
+--- a/src/cogmaster_adapter.c
++++ b/src/cogmaster_adapter.c
+@@ -529,7 +529,7 @@ lf_status lf_cogmaster_load(lf_cogmaster_state *state,
+   *out = (lf_load_result){.struct_size = sizeof(*out)};
+   fill_load_result(state, out);
+   if (state == NULL || request == NULL ||
+-      request->struct_size != sizeof(*request) || request->content_data == NULL ||
++      request->struct_size < LF_LOAD_REQUEST_V1_SIZE || request->content_data == NULL ||
+       request->content_size_bytes == 0U) {
+     return LF_INVALID_ARGUMENT;
+   }
+@@ -635,7 +635,7 @@ lf_status lf_cogmaster_load(lf_cogmaster_state *state,
+ lf_status lf_cogmaster_set_input(lf_cogmaster_state *state,
+                                  const lf_input *input) {
+   if (state == NULL || input == NULL ||
+-      input->struct_size != sizeof(*input) ||
++      input->struct_size < LF_INPUT_V1_SIZE ||
+       state->profile == NULL ||
+       (input->buttons & ~state->profile->input_mask) != 0U) {
+     return LF_INVALID_ARGUMENT;
+diff --git a/src/colecoloco_adapter.c b/src/colecoloco_adapter.c
+index c9f73ec..abef492 100644
+--- a/src/colecoloco_adapter.c
++++ b/src/colecoloco_adapter.c
+@@ -129,7 +129,7 @@ lf_status lf_colecoloco_load(lf_colecoloco_state *state,
+     return LF_INVALID_ARGUMENT;
+   }
+   *out = (lf_load_result){.struct_size = sizeof(*out)};
+-  if (request == NULL || request->struct_size != sizeof(*request) ||
++  if (request == NULL || request->struct_size < LF_LOAD_REQUEST_V1_SIZE ||
+       request->content_data == NULL) {
+     return LF_INVALID_ARGUMENT;
+   }
+@@ -182,7 +182,7 @@ lf_status lf_colecoloco_load(lf_colecoloco_state *state,
+ 
+ lf_status lf_colecoloco_set_input(lf_colecoloco_state *state,
+                                  const lf_input *input) {
+-  if (input == NULL || input->struct_size != sizeof(*input) ||
++  if (input == NULL || input->struct_size < LF_INPUT_V1_SIZE ||
+       (input->buttons & ~COLECO_INPUT_MASK) != 0U) {
+     return LF_INVALID_ARGUMENT;
+   }
+diff --git a/src/gabbaboy_adapter.c b/src/gabbaboy_adapter.c
+index 2e51526..eece48f 100644
+--- a/src/gabbaboy_adapter.c
++++ b/src/gabbaboy_adapter.c
+@@ -446,7 +446,7 @@ lf_status lf_gabbaboy_load(lf_gabbaboy_state *state,
+   if (state == NULL) {
+     return LF_INVALID_ARGUMENT;
+   }
+-  if (request == NULL || request->struct_size != sizeof(*request) ||
++  if (request == NULL || request->struct_size < LF_LOAD_REQUEST_V1_SIZE ||
+       request->content_data == NULL || request->content_size_bytes == 0U) {
+     return LF_INVALID_ARGUMENT;
+   }
+@@ -561,7 +561,7 @@ lf_status lf_gabbaboy_load(lf_gabbaboy_state *state,
+ lf_status lf_gabbaboy_set_input(lf_gabbaboy_state *state,
+                                 const lf_input *input) {
+   if (state == NULL || input == NULL ||
+-      input->struct_size != sizeof(*input) ||
++      input->struct_size < LF_INPUT_V1_SIZE ||
+       (input->buttons & ~LF_GABBABOY_INPUT_MASK) != 0U) {
+     return LF_INVALID_ARGUMENT;
+   }
+diff --git a/src/genewhip_adapter.c b/src/genewhip_adapter.c
+index d7eb590..210aa07 100644
+--- a/src/genewhip_adapter.c
++++ b/src/genewhip_adapter.c
+@@ -451,7 +451,7 @@ lf_status lf_genewhip_load(lf_genewhip_state *state,
+   }
+   fill_load_result(out, 0U, 0U, NULL);
+   if (state == NULL || request == NULL ||
+-      request->struct_size != sizeof(*request) ||
++      request->struct_size < LF_LOAD_REQUEST_V1_SIZE ||
+       request->content_data == NULL || request->content_size_bytes == 0U) {
+     return LF_INVALID_ARGUMENT;
+   }
+@@ -534,7 +534,7 @@ lf_status lf_genewhip_load(lf_genewhip_state *state,
+ lf_status lf_genewhip_set_input(lf_genewhip_state *state,
+                                 const lf_input *input) {
+   if (state == NULL || input == NULL ||
+-      input->struct_size != sizeof(*input) ||
++      input->struct_size < LF_INPUT_V1_SIZE ||
+       (input->buttons & ~UINT32_C(0x0000ffff)) != 0U) {
+     return LF_INVALID_ARGUMENT;
+   }
 diff --git a/src/libfuturo_internal.h b/src/libfuturo_internal.h
 index 16ddf86..abf0a70 100644
 --- a/src/libfuturo_internal.h
@@ -205,8 +293,52 @@ index 16ddf86..abf0a70 100644
  #if defined(LF_HAS_GABBABOY)
  typedef struct lf_gabbaboy_state lf_gabbaboy_state;
  #endif
+diff --git a/src/muhtari_adapter.c b/src/muhtari_adapter.c
+index cacc1f3..6f83f7f 100644
+--- a/src/muhtari_adapter.c
++++ b/src/muhtari_adapter.c
+@@ -573,7 +573,7 @@ lf_status lf_muhtari_load(lf_muhtari_state *state,
+   if (state == NULL) {
+     return LF_INVALID_ARGUMENT;
+   }
+-  if (request == NULL || request->struct_size != sizeof(*request) ||
++  if (request == NULL || request->struct_size < LF_LOAD_REQUEST_V1_SIZE ||
+       request->content_data == NULL || request->content_size_bytes == 0U) {
+     return LF_INVALID_ARGUMENT;
+   }
+@@ -672,7 +672,7 @@ lf_status lf_muhtari_set_input(lf_muhtari_state *state,
+                                         state->profile, state->configuration)
+                                   : 0U;
+   if (state == NULL || input == NULL ||
+-      input->struct_size != sizeof(*input) ||
++      input->struct_size < LF_INPUT_V1_SIZE ||
+       (input->buttons & ~input_mask) != 0U) {
+     return LF_INVALID_ARGUMENT;
+   }
+diff --git a/src/nesturbator_adapter.c b/src/nesturbator_adapter.c
+index ea12414..97a27d8 100644
+--- a/src/nesturbator_adapter.c
++++ b/src/nesturbator_adapter.c
+@@ -405,7 +405,7 @@ lf_status lf_nesturbator_load(lf_nesturbator_state *state,
+   if (state == NULL) {
+     return LF_INVALID_ARGUMENT;
+   }
+-  if (request == NULL || request->struct_size != sizeof(*request) ||
++  if (request == NULL || request->struct_size < LF_LOAD_REQUEST_V1_SIZE ||
+       request->content_data == NULL || request->content_size_bytes == 0U) {
+     return LF_INVALID_ARGUMENT;
+   }
+@@ -453,7 +453,7 @@ lf_status lf_nesturbator_load(lf_nesturbator_state *state,
+ lf_status lf_nesturbator_set_input(lf_nesturbator_state *state,
+                                    const lf_input *input) {
+   if (state == NULL || input == NULL ||
+-      input->struct_size != sizeof(*input) ||
++      input->struct_size < LF_INPUT_V1_SIZE ||
+       (input->buttons & ~LF_NESTURBATOR_INPUT_MASK) != 0U) {
+     return LF_INVALID_ARGUMENT;
+   }
 diff --git a/src/synthetic.c b/src/synthetic.c
-index 6113bed..db999f5 100644
+index 6113bed..7f13c21 100644
 --- a/src/synthetic.c
 +++ b/src/synthetic.c
 @@ -64,7 +64,10 @@ typedef enum lf_owner_kind {
@@ -258,6 +390,24 @@ index 6113bed..db999f5 100644
        return LF_UNSUPPORTED;
    }
    return LF_INVALID_ARGUMENT;
+@@ -375,7 +394,7 @@ static void synthetic_release(lf_instance *instance) {
+ 
+ static lf_status synthetic_set_input(lf_instance *instance,
+                                      const lf_input *input) {
+-  if (input->struct_size != sizeof(*input) ||
++  if (input->struct_size < LF_INPUT_V1_SIZE ||
+       (input->buttons & ~LF_SYNTHETIC_INPUT_MASK) != 0U) {
+     return LF_INVALID_ARGUMENT;
+   }
+@@ -387,7 +406,7 @@ static lf_status synthetic_load(lf_instance *instance,
+                                 const lf_load_request *request,
+                                 lf_load_result *out) {
+   *out = (lf_load_result){.struct_size = sizeof(*out)};
+-  if (request == NULL || request->struct_size != sizeof(*request) ||
++  if (request == NULL || request->struct_size < LF_LOAD_REQUEST_V1_SIZE ||
+       request->content_data == NULL || request->content_size_bytes == 0U) {
+     return LF_INVALID_ARGUMENT;
+   }
 @@ -994,6 +1013,108 @@ static lf_status cogmaster_sms_import_media(lf_instance *instance,
  }
  #endif
@@ -483,3 +633,25 @@ index 6113bed..db999f5 100644
  lf_status lf_create(const char *profile_id, const lf_create_options *options,
                      lf_instance **out) {
    const lf_profile_descriptor *descriptor = NULL;
+diff --git a/src/twentysixhundo_adapter.c b/src/twentysixhundo_adapter.c
+index 3ff5fc2..6cc50e1 100644
+--- a/src/twentysixhundo_adapter.c
++++ b/src/twentysixhundo_adapter.c
+@@ -411,7 +411,7 @@ lf_status lf_twentysixhundo_load(lf_twentysixhundo_state *state,
+     *out = (lf_load_result){.struct_size = sizeof(*out)};
+   }
+   if (state == NULL || request == NULL || out == NULL ||
+-      request->struct_size != sizeof(*request) ||
++      request->struct_size < LF_LOAD_REQUEST_V1_SIZE ||
+       out->struct_size != sizeof(*out) || request->content_data == NULL) {
+     return LF_INVALID_ARGUMENT;
+   }
+@@ -447,7 +447,7 @@ lf_status lf_twentysixhundo_load(lf_twentysixhundo_state *state,
+ 
+ lf_status lf_twentysixhundo_set_input(lf_twentysixhundo_state *state,
+                                       const lf_input *input) {
+-  if (state == NULL || input == NULL || input->struct_size != sizeof(*input) ||
++  if (state == NULL || input == NULL || input->struct_size < LF_INPUT_V1_SIZE ||
+       (input->buttons & ~LF_TWENTYSIXHUNDO_INPUT_MASK) != 0U) {
+     return LF_INVALID_ARGUMENT;
+   }

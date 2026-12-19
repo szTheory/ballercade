@@ -247,7 +247,7 @@ if(BALLERCADE_LIBFUTURO_PROVIDER)
       RESULT_VARIABLE _status_result OUTPUT_VARIABLE _actual_status
       OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_VARIABLE _status_error)
     set(_expected_status
-      " M CMakeLists.txt\n M include/libfuturo/libfuturo.h\n M src/libfuturo_internal.h\n M src/synthetic.c\n?? .ballercade-provider-manifest\n?? .ballercade-provider.patch\n?? include/ballercade.h\n?? src/ballercade_adapter.c\n?? src/ballercade_cadence.h\n?? src/machine/machine.c\n?? src/machine/machine_internal.h\n?? src/machine/z80.h")
+      " M CMakeLists.txt\n M include/libfuturo/libfuturo.h\n M src/cogmaster_adapter.c\n M src/colecoloco_adapter.c\n M src/gabbaboy_adapter.c\n M src/genewhip_adapter.c\n M src/libfuturo_internal.h\n M src/muhtari_adapter.c\n M src/nesturbator_adapter.c\n M src/synthetic.c\n M src/twentysixhundo_adapter.c\n?? .ballercade-provider-manifest\n?? .ballercade-provider.patch\n?? include/ballercade.h\n?? src/ballercade_adapter.c\n?? src/ballercade_cadence.h\n?? src/machine/machine.c\n?? src/machine/machine_internal.h\n?? src/machine/z80.h")
     if(NOT _status_result EQUAL 0 OR NOT _actual_status STREQUAL _expected_status)
       message(FATAL_ERROR "Ballercade provider overlay has unexpected files or Git state: ${_actual_status}${_status_error}")
     endif()

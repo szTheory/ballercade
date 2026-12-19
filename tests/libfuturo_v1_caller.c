@@ -342,6 +342,37 @@ int main(int argc, char **argv) {
     }
   }
 
+  {
+    /* The v1 promise covers every provider profile, not only Ballercade. */
+    static const uint8_t synthetic_content[4] = {'L', 'F', 'T', '1'};
+    lf_instance *synthetic = NULL;
+    lf_input_v1 synthetic_input = {.struct_size = sizeof(lf_input_v1),
+                                   .buttons = 0U};
+    lf_load_request_v1 synthetic_request = {0};
+    lf_load_result synthetic_load = {.struct_size = sizeof(synthetic_load)};
+
+    check(lf_create("synthetic-v1", NULL, &synthetic) == LF_OK &&
+              synthetic != NULL,
+          "create an existing profile with v1-sized options");
+    if (synthetic != NULL) {
+      synthetic_request.struct_size = sizeof(synthetic_request);
+      synthetic_request.content_data = synthetic_content;
+      synthetic_request.content_size_bytes = sizeof(synthetic_content);
+      synthetic_request.configuration_id = NULL;
+      check(lf_load(synthetic,
+                    (const lf_load_request *)(const void *)&synthetic_request,
+                    &synthetic_load) == LF_OK &&
+                synthetic_load.loaded == 1U,
+            "load an existing profile through a 32-byte request");
+      check(lf_set_input(synthetic,
+                         (const lf_input *)(const void *)&synthetic_input) ==
+                LF_OK,
+            "set a 16-byte input on an existing profile");
+      check(lf_destroy(&synthetic) == LF_OK && synthetic == NULL,
+            "destroy the existing-profile instance");
+    }
+  }
+
   check(lf_destroy(&instance) == LF_OK && instance == NULL,
         "destroy the v1 caller instance");
 

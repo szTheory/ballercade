@@ -27,7 +27,8 @@ API revision 1 has three gaps that block a real native host:
 Revision 2 closes those gaps additively. It appends to the two input structs,
 adds three new output structs behind three new queries, adds one time unit and
 three capability values, and leaves every existing output struct at its v0.4.0
-size. No existing provider writer changes.
+size. Every existing provider's `lf_input` and `lf_load_request` dispatch check
+changes only to accept the v1 prefix; no provider reads an appended field.
 
 Out of scope: a stable binary ABI beyond an exact-version static archive, a
 dynamic provider or plugin loader, and a second content envelope.
@@ -41,7 +42,10 @@ A caller compiled against the v0.4.0 header keeps working unchanged:
    prefix of every struct keeps its v0.4.0 offset.
 2. **Appended fields are gated.** A provider reads an appended field only when
    `struct_size` covers it. A 16-byte `lf_input` and a 32-byte
-   `lf_load_request` are valid inputs and select v1 behavior.
+   `lf_load_request` are valid inputs and select v1 behavior. Every provider's
+   dispatch check accepts the v1 prefix (`struct_size >= LF_INPUT_V1_SIZE` and
+   `struct_size >= LF_LOAD_REQUEST_V1_SIZE`), so a v1-sized caller works on
+   every profile, not only profiles that opt in to revision 2.
 3. **Writers never write beyond the caller's size.** A provider that writes an
    output struct copies at most `min(out->struct_size, sizeof(local))` bytes
    from a local. It never assigns a whole struct into a caller buffer that may
