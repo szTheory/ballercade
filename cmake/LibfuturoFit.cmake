@@ -408,7 +408,26 @@ if(BUILD_TESTING AND BALLERCADE_LIBFUTURO_PROVIDER)
       "${CMAKE_CURRENT_BINARY_DIR}/ballercade-libfuturo-source.report")
   set_tests_properties(ballercade_libfuturo_provider_source PROPERTIES
     LABELS ballercade TIMEOUT 60)
+
+  add_executable(ballercade_libfuturo_v1_caller
+    tests/libfuturo_v1_caller.c)
+  add_dependencies(ballercade_libfuturo_v1_caller ballercade_fixture_files)
+  target_include_directories(ballercade_libfuturo_v1_caller PRIVATE include)
+  target_link_libraries(ballercade_libfuturo_v1_caller PRIVATE
+    libfuturo::libfuturo)
+  target_compile_definitions(ballercade_libfuturo_v1_caller PRIVATE
+    "BALLERCADE_LIBFUTURO_COMMIT=\"${BALLERCADE_LIBFUTURO_COMMIT}\"")
+  if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(ballercade_libfuturo_v1_caller PRIVATE
+      -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+  endif()
+  add_test(NAME ballercade_libfuturo_v1_caller
+    COMMAND ballercade_libfuturo_v1_caller
+      "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_libfuturo_v1_caller PROPERTIES
+    LABELS ballercade TIMEOUT 60)
+
   add_custom_target(ballercade_libfuturo_provider_gate
-    DEPENDS ballercade_libfuturo_provider_consumer ballercade_fixture_files
-      libfuturo)
+    DEPENDS ballercade_libfuturo_provider_consumer
+      ballercade_libfuturo_v1_caller ballercade_fixture_files libfuturo)
 endif()
