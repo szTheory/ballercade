@@ -136,6 +136,10 @@ typedef struct lf_input {
 The topology query returns one `lf_input_device` per accepted device. The host
 supplies one `lf_input_value` per device it drives. A provider validates every
 value before committing any of them, so a rejected call changes no input state.
+A valid call replaces the whole pending device state: a device omitted from
+`values`, and every device when `value_count == 0`, is reset to its topology
+`neutral` value. A host that drives one device per call must therefore include
+the other devices' current values in each call.
 
 ### Media slots
 
