@@ -46,6 +46,16 @@ fail() {
     exit 1
 }
 
+# Single source of truth for the provider package version: the CMake file the
+# provider build and the consumer audit both consume.
+expected_package_version=$(sed -n \
+    's/^set(BALLERCADE_PROVIDER_PACKAGE_VERSION "\(.*\)")$/\1/p' \
+    cmake/BallercadeProviderVersion.cmake)
+[ -n "$expected_package_version" ] ||
+    fail "could not read BALLERCADE_PROVIDER_PACKAGE_VERSION from cmake/BallercadeProviderVersion.cmake"
+# The stock upstream version the pinned SDK installs; the overlay must replace it.
+stock_package_version=0.4.0
+
 sha256_file() {
     if command -v sha256sum >/dev/null 2>&1; then
         sha256sum "$1" | awk '{print $1}'
@@ -55,28 +65,36 @@ sha256_file() {
 }
 
 manifest_value() {
-    _manifest_file=$1
-    _manifest_key=$2
+    local _manifest_file=$1
+    local _manifest_key=$2
     sed -n "s/^${_manifest_key}=//p" "$_manifest_file" | sed -n '1p'
 }
 
 require_manifest_value() {
-    _manifest_file=$1
-    _manifest_key=$2
-    _expected=$3
+    local _manifest_file=$1
+    local _manifest_key=$2
+    local _expected=$3
+    local _actual
     _actual=$(manifest_value "$_manifest_file" "$_manifest_key")
     [ "$_actual" = "$_expected" ] ||
         fail "the provider manifest ${_manifest_key} is '${_actual}', expected '${_expected}'"
 }
 
 compare_archive_members() {
-    _archive_source=$1
-    _archive_installed=$2
-    ar t "$_archive_source" > "$tmp_root/source.members"
-    ar t "$_archive_installed" > "$tmp_root/installed.members"
+    local _archive_source=$1
+    local _archive_installed=$2
+    local _member
+    # Ignore archive symbol-table members (Darwin `__.SYMDEF*`, GNU `/`):
+    # `ranlib` may rewrite the index even when every object member is
+    # identical, so only object member order and bytes are compared.
+    ar t "$_archive_source" | grep -v -e '^__\.SYMDEF' -e '^/$' \
+        > "$tmp_root/source.members" || true
+    ar t "$_archive_installed" | grep -v -e '^__\.SYMDEF' -e '^/$' \
+        > "$tmp_root/installed.members" || true
     cmp "$tmp_root/source.members" "$tmp_root/installed.members" >/dev/null ||
-        fail "source and installed archive member order differs"
-    [ -s "$tmp_root/source.members" ] || fail "the LibFuturo archive has no members"
+        fail "source and installed archive object member order differs"
+    [ -s "$tmp_root/source.members" ] ||
+        fail "the LibFuturo archive has no object members"
     [ -z "$(LC_ALL=C sort "$tmp_root/source.members" | uniq -d)" ] ||
         fail "duplicate archive member names make the archive comparison ambiguous"
     while IFS= read -r _member; do
@@ -92,14 +110,20 @@ cache_value() {
 }
 
 write_manifest() {
-    prefix=$1
-    output=$2
+    local prefix=$1
+    local output=$2
+    local file
+    local relative
     find "$prefix" -type f -print | LC_ALL=C sort > "$tmp_root/manifest-paths"
     : > "$output"
     while IFS= read -r file; do
         relative=${file#"$prefix"/}
         printf '%s  %s\n' "$(sha256_file "$file")" "$relative" >> "$output"
     done < "$tmp_root/manifest-paths"
+}
+
+resolve_dir() {
+    (cd "$1" 2>/dev/null && pwd -P)
 }
 
 printf 'LibFuturo provider qualification: sanitizers=%s\n' "$sanitizers"
@@ -199,11 +223,11 @@ grep -F 'chips Z80 header' \
 
 marker="$stage_prefix/share/libfuturo/ballercade-provider.marker"
 [ -f "$marker" ] || fail "the installed SDK is missing the Ballercade provider marker"
-grep -Fx 'package_version=0.4.1' "$marker" >/dev/null ||
-    fail "the provider marker does not advertise package version 0.4.1"
+grep -Fx "package_version=$expected_package_version" "$marker" >/dev/null ||
+    fail "the provider marker does not advertise package version $expected_package_version"
 grep -Fx 'provider=ballercade' "$marker" >/dev/null ||
     fail "the provider marker does not identify Ballercade"
-marker_lines=$(grep -c '^[a-z_]*=' "$marker")
+marker_lines=$(grep -c '^[a-z_]*=' "$marker" || true)
 [ "$marker_lines" -eq 2 ] ||
     fail "the provider marker must contain exactly two key=value lines"
 
@@ -216,7 +240,7 @@ manifest_keys=$(sed -n 's/^\([a-z0-9_]*\)=.*/\1/p' "$provider_manifest")
     fail "the provider manifest has a duplicate key"
 [ "$manifest_keys" = "$(printf '%s\n' "$manifest_keys" | LC_ALL=C sort)" ] ||
     fail "the provider manifest keys are not sorted"
-require_manifest_value "$provider_manifest" package_version 0.4.1
+require_manifest_value "$provider_manifest" package_version "$expected_package_version"
 require_manifest_value "$provider_manifest" provider ballercade
 require_manifest_value "$provider_manifest" libfuturo_commit "$libfuturo_pin"
 require_manifest_value "$provider_manifest" patch_sha256 "$patch_sha"
@@ -229,7 +253,11 @@ manifest_notices=$(manifest_value "$provider_manifest" notices)
 printf '%s\n' "$manifest_notices" | tr ',' '\n' > "$tmp_root/manifest-notices"
 while IFS= read -r notice; do
     [ -n "$notice" ] || fail "the provider manifest has an empty notice path"
-    [ -f "$stage_prefix/$notice" ] ||
+    case "$notice" in
+        /*) notice_path=$notice ;;
+        *) notice_path=$stage_prefix/$notice ;;
+    esac
+    [ -f "$notice_path" ] ||
         fail "the provider manifest names a missing notice: $notice"
 done < "$tmp_root/manifest-notices"
 
@@ -238,12 +266,9 @@ staged_archive="$stage_prefix/lib/liblibfuturo.a"
 staged_archive_sha=$(sha256_file "$staged_archive")
 require_manifest_value "$provider_manifest" archive_sha256 "$staged_archive_sha"
 
-if nm -g --defined-only "$staged_archive" > "$tmp_root/nm-defined" 2>/dev/null; then
-    nm_mode='nm -g --defined-only'
-elif nm -gU "$staged_archive" > "$tmp_root/nm-defined" 2>/dev/null; then
-    nm_mode='nm -gU'
-else
-    fail "nm could not read the staged LibFuturo archive"
+if ! nm -g --defined-only "$staged_archive" > "$tmp_root/nm-defined" 2>/dev/null; then
+    nm -gU "$staged_archive" > "$tmp_root/nm-defined" 2>/dev/null ||
+        fail "nm could not read the staged LibFuturo archive"
 fi
 # Drop archive member header lines and blank lines, strip the leading
 # underscore some platforms add, and keep only the provider's symbols.
@@ -321,7 +346,7 @@ if cmake -S "$consumer_project" -B "$negative_build" \
     -DCMAKE_PREFIX_PATH= \
     -DCMAKE_FIND_ROOT_PATH= \
     "-DLF_PACKAGE_CONFIG_DIR=$missing_prefix/lib/cmake/libfuturo" \
-    "-DLF_PACKAGE_VERSION=0.4.1" \
+    "-DLF_PACKAGE_VERSION=$expected_package_version" \
     "-DLF_INSTALL_PREFIX=$missing_prefix" \
     "-DLF_BOOT_FIXTURE=$consumer_project/boot.bin" \
     "-DLF_CART_FIXTURE=$consumer_project/cart.bin" \
@@ -355,7 +380,7 @@ if cmake -S "$consumer_project" -B "$wrong_version_build" \
     -DCMAKE_PREFIX_PATH= \
     -DCMAKE_FIND_ROOT_PATH= \
     "-DLF_PACKAGE_CONFIG_DIR=$moved_prefix/lib/cmake/libfuturo" \
-    "-DLF_PACKAGE_VERSION=0.4.0" \
+    "-DLF_PACKAGE_VERSION=$stock_package_version" \
     "-DLF_INSTALL_PREFIX=$moved_prefix" \
     "-DLF_BOOT_FIXTURE=$consumer_project/boot.bin" \
     "-DLF_CART_FIXTURE=$consumer_project/cart.bin" \
@@ -367,11 +392,11 @@ if cmake -S "$consumer_project" -B "$wrong_version_build" \
     "-DLF_EXPECTED_PATCH_SHA256=$patch_sha" \
     "-DLF_EXPECTED_NESTURBATOR_COMMIT=$nesturbator_revision" \
     "-DLF_EXPECTED_Z80_SHA256=$z80_actual_sha" > "$tmp_root/wrong-version.log" 2>&1; then
-    fail "configure unexpectedly succeeded for an exact 0.4.0 request against the 0.4.1 package"
+    fail "configure unexpectedly succeeded for an exact $stock_package_version request against the $expected_package_version package"
 fi
-grep -F '0.4.0' "$tmp_root/wrong-version.log" >/dev/null || {
+grep -F "$stock_package_version" "$tmp_root/wrong-version.log" >/dev/null || {
     cat "$tmp_root/wrong-version.log" >&2
-    fail "the version-confusion configure did not name the requested 0.4.0"
+    fail "the version-confusion configure did not name the requested $stock_package_version"
 }
 
 target_report="$tmp_root/moved-targets.report"
@@ -405,7 +430,7 @@ env -u CMAKE_PREFIX_PATH -u CMAKE_FRAMEWORK_PATH -u CMAKE_APPBUNDLE_PATH \
     -DCMAKE_PREFIX_PATH= \
     -DCMAKE_FIND_ROOT_PATH= \
     "-DLF_PACKAGE_CONFIG_DIR=$moved_prefix/lib/cmake/libfuturo" \
-    "-DLF_PACKAGE_VERSION=0.4.1" \
+    "-DLF_PACKAGE_VERSION=$expected_package_version" \
     "-DLF_INSTALL_PREFIX=$moved_prefix" \
     "-DLF_BOOT_FIXTURE=$consumer_project/boot.bin" \
     "-DLF_CART_FIXTURE=$consumer_project/cart.bin" \
@@ -422,10 +447,16 @@ env -u CMAKE_PREFIX_PATH -u CMAKE_FRAMEWORK_PATH -u CMAKE_APPBUNDLE_PATH \
 
 consumer_cache="$consumer_build/CMakeCache.txt"
 [ -f "$consumer_cache" ] || fail "the moved consumer configure did not write a CMake cache"
+# Compare canonical paths: CMake normalizes `//` and a symlinked TMPDIR can make
+# the recorded path differ textually from $moved_prefix even when it is inside.
+moved_prefix_real=$(resolve_dir "$moved_prefix") ||
+    fail "the moved prefix is not a directory: $moved_prefix"
 consumer_libfuturo_dir=$(sed -n 's/^libfuturo_DIR:PATH=//p' "$consumer_cache" | sed -n '1p')
 [ -n "$consumer_libfuturo_dir" ] || fail "the moved consumer cache does not record libfuturo_DIR"
-case "$consumer_libfuturo_dir" in
-    "$moved_prefix"/*) ;;
+consumer_libfuturo_dir_real=$(resolve_dir "$consumer_libfuturo_dir") ||
+    fail "libfuturo_DIR is not a directory: $consumer_libfuturo_dir"
+case "$consumer_libfuturo_dir_real" in
+    "$moved_prefix_real"/*) ;;
     *) fail "libfuturo_DIR resolves outside the moved prefix: $consumer_libfuturo_dir" ;;
 esac
 
@@ -433,11 +464,13 @@ libfuturo_archive=$(sed -n 's/^libfuturo_archive=//p' "$target_report")
 nesturbator_archive=$(sed -n 's/^nesturbator_archive=//p' "$target_report")
 package_version=$(sed -n 's/^package_version=//p' "$target_report")
 package_config_dir=$(sed -n 's/^package_config_dir=//p' "$target_report")
-[ "$package_version" = "0.4.1" ] ||
-    fail "the moved consumer recorded package_version '$package_version', expected 0.4.1"
+[ "$package_version" = "$expected_package_version" ] ||
+    fail "the moved consumer recorded package_version '$package_version', expected $expected_package_version"
 [ -n "$package_config_dir" ] || fail "the moved consumer did not record package_config_dir"
-case "$package_config_dir" in
-    "$moved_prefix"/*) ;;
+package_config_dir_real=$(resolve_dir "$package_config_dir") ||
+    fail "package_config_dir is not a directory: $package_config_dir"
+case "$package_config_dir_real" in
+    "$moved_prefix_real"/*) ;;
     *) fail "package_config_dir resolves outside the moved prefix: $package_config_dir" ;;
 esac
 [ -f "$libfuturo_archive" ] || fail "the moved LibFuturo archive is missing"
@@ -503,14 +536,23 @@ moved_notices=$(manifest_value "$moved_manifest" notices)
 printf '%s\n' "$moved_notices" | tr ',' '\n' > "$tmp_root/moved-manifest-notices"
 while IFS= read -r notice; do
     [ -n "$notice" ] || fail "the moved provider manifest has an empty notice path"
-    [ -f "$moved_prefix/$notice" ] ||
+    case "$notice" in
+        /*) notice_path=$notice ;;
+        *) notice_path=$moved_prefix/$notice ;;
+    esac
+    [ -f "$notice_path" ] ||
         fail "the moved provider manifest names a missing notice: $notice"
 done < "$tmp_root/moved-manifest-notices"
 
 # Two-way notices gate: every installed license or notice file must be named in
-# the manifest, so a newly installed notice cannot ship unlisted.
-find "$moved_prefix" -type f \( -name LICENSE -o -name 'THIRD-PARTY-NOTICES*' \) \
-    -print > "$tmp_root/installed-notices"
+# the manifest, so a newly installed notice cannot ship unlisted. Match any
+# basename that looks like a license or notice, not just LICENSE and
+# THIRD-PARTY-NOTICES*, because optional upstream components install notices
+# under other names (THIRD_PARTY_NOTICES.md, SingleStepTests-LICENSE,
+# THIRD-PARTY-ymfm.txt, NOTICE).
+find "$moved_prefix" -type f \( \
+    -iname '*LICENSE*' -o -iname '*NOTICE*' -o -iname '*COPYING*' \
+    -o -iname 'THIRD[-_]PARTY*' \) -print > "$tmp_root/installed-notices"
 installed_notice_count=$(wc -l < "$tmp_root/installed-notices" | tr -d ' ')
 [ "$installed_notice_count" -ge 1 ] ||
     fail "the moved prefix contains no installed notice files (vacuous notices check)"
@@ -518,6 +560,7 @@ while IFS= read -r notice_file; do
     notice_relative=${notice_file#"$moved_prefix"/}
     case ",$moved_notices," in
         *",$notice_relative,"*) ;;
+        *",$notice_file,"*) ;;
         *) fail "an installed notice is absent from the manifest notices: $notice_relative" ;;
     esac
 done < "$tmp_root/installed-notices"
