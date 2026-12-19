@@ -155,21 +155,85 @@ static int check_profile(void) {
 }
 
 static int check_devices(void) {
-  lf_input_device device = {.struct_size = sizeof(device)};
+  lf_input_device devices[3] = {
+      {.struct_size = sizeof(lf_input_device)},
+      {.struct_size = sizeof(lf_input_device)},
+      {.struct_size = sizeof(lf_input_device)},
+  };
+  lf_input_device short_devices[2] = {
+      {.struct_size = sizeof(lf_input_device)},
+      {.struct_size = sizeof(lf_input_device)},
+  };
+  lf_input_device bad_element[3] = {
+      {.struct_size = sizeof(lf_input_device)},
+      {.struct_size = sizeof(lf_input_device) - 1U},
+      {.struct_size = sizeof(lf_input_device)},
+  };
+  uint8_t before[sizeof(short_devices)];
+  uint8_t before_bad[sizeof(bad_element)];
   size_t required = 99U;
   lf_status status = lf_get_input_devices(BALLERCADE_PROFILE_ID_V2, NULL, NULL,
                                           0U, &required);
-  check(status == LF_OK && required == 1U,
-        "count one v2 input device with a capacity of zero");
-  status = lf_get_input_devices(BALLERCADE_PROFILE_ID_V2, NULL, &device, 1U,
+  check(status == LF_OK && required == 3U,
+        "count three v2 input devices with a capacity of zero");
+  status = lf_get_input_devices(BALLERCADE_PROFILE_ID_V2, NULL, devices, 3U,
                                 &required);
-  check(status == LF_OK && required == 1U,
-        "fill one v2 input device");
-  check(device.device_id == 1U &&
-            device.kind == LF_INPUT_DEVICE_DIGITAL_MASK &&
-            device.value_count == 4U && device.value_max == 5U &&
-            device.neutral == 0U,
+  check(status == LF_OK && required == 3U, "fill three v2 input devices");
+  check(devices[0].device_id == 1U &&
+            devices[0].kind == LF_INPUT_DEVICE_DIGITAL_MASK &&
+            devices[0].value_count == 4U && devices[0].value_max == 5U &&
+            devices[0].neutral == 0U,
         "report the digital-mask topology exactly");
+  check(devices[1].device_id == 2U &&
+            devices[1].kind == LF_INPUT_DEVICE_ABSOLUTE &&
+            devices[1].value_count == 4U && devices[1].value_max == 255U &&
+            devices[1].neutral == 128U,
+        "report the absolute topology exactly");
+  check(devices[2].device_id == 3U &&
+            devices[2].kind == LF_INPUT_DEVICE_BITMAP &&
+            devices[2].value_count == 1U && devices[2].value_max == 24U &&
+            devices[2].neutral == 0U,
+        "report the bitmap topology exactly");
+
+  required = 99U;
+  status = lf_get_input_devices("unknown-profile", NULL, NULL, 0U, &required);
+  check(status == LF_INVALID_ARGUMENT && required == 0U,
+        "refuse an unknown profile with a zero count");
+  required = 99U;
+  status = lf_get_input_devices(BALLERCADE_PROFILE_ID_V2, "wrong-configuration",
+                                NULL, 0U, &required);
+  check(status == LF_UNSUPPORTED && required == 0U,
+        "refuse an unknown configuration with a zero count");
+  required = 99U;
+  status = lf_get_input_devices(BALLERCADE_PROFILE_ID_V1, NULL, NULL, 0U,
+                                &required);
+  check(status == LF_UNSUPPORTED && required == 0U,
+        "refuse the v1 profile topology");
+  status = lf_get_input_devices(BALLERCADE_PROFILE_ID_V2, NULL, NULL, 3U,
+                                &required);
+  check(status == LF_INVALID_ARGUMENT,
+        "refuse a nonzero capacity with a NULL array");
+
+  memset(short_devices, 0x5a, sizeof(short_devices));
+  memcpy(before, short_devices, sizeof(before));
+  required = 99U;
+  status = lf_get_input_devices(BALLERCADE_PROFILE_ID_V2, NULL, short_devices,
+                                2U, &required);
+  check(status == LF_BUFFER_TOO_SMALL && required == 3U &&
+            memcmp(short_devices, before, sizeof(before)) == 0,
+        "report a short buffer without writing any element");
+
+  memset(bad_element, 0x5a, sizeof(bad_element));
+  bad_element[0].struct_size = sizeof(lf_input_device);
+  bad_element[1].struct_size = sizeof(lf_input_device) - 1U;
+  bad_element[2].struct_size = sizeof(lf_input_device);
+  memcpy(before_bad, bad_element, sizeof(before_bad));
+  required = 99U;
+  status = lf_get_input_devices(BALLERCADE_PROFILE_ID_V2, NULL, bad_element,
+                                3U, &required);
+  check(status == LF_INVALID_ARGUMENT &&
+            memcmp(bad_element, before_bad, sizeof(before_bad)) == 0,
+        "refuse an undersized element without writing any element");
   return 0;
 }
 
@@ -179,19 +243,35 @@ static int check_digital_input(const uint8_t *boot, const uint8_t *witness,
   static uint8_t video[VIDEO_BYTES];
   static int16_t audio[MAX_AUDIO_SAMPLES];
   static const uint32_t ports[4] = {0x08U, 0x10U, 0x01U, 0x00U};
+  static const uint32_t rotary[4] = {0x80U, 0x81U, 0xFFU, 0x00U};
+  const uint32_t keypad = UINT32_C(0x2A5C3F);
   lf_instance *instance = NULL;
   lf_status status = LF_OK;
-  lf_input_value value = {
-      .struct_size = sizeof(value),
-      .device_id = 1U,
-      .value_count = 4U,
-      .values = ports,
+  lf_input_value values[3] = {
+      {
+          .struct_size = sizeof(lf_input_value),
+          .device_id = 1U,
+          .value_count = 4U,
+          .values = ports,
+      },
+      {
+          .struct_size = sizeof(lf_input_value),
+          .device_id = 2U,
+          .value_count = 4U,
+          .values = rotary,
+      },
+      {
+          .struct_size = sizeof(lf_input_value),
+          .device_id = 3U,
+          .value_count = 1U,
+          .values = &keypad,
+      },
   };
   lf_input input = {
       .struct_size = sizeof(input),
       .buttons = 0U,
-      .value_count = 1U,
-      .values = &value,
+      .value_count = 3U,
+      .values = values,
   };
   lf_load_request request = {.struct_size = sizeof(request)};
   lf_load_result load = {.struct_size = sizeof(load)};
@@ -205,7 +285,7 @@ static int check_digital_input(const uint8_t *boot, const uint8_t *witness,
   status = lf_load(instance, &request, &load);
   check(status == LF_OK && load.loaded == 1U, "load the BCF1 witness envelope");
   status = lf_set_input(instance, &input);
-  check(status == LF_OK, "accept one digital-mask device");
+  check(status == LF_OK, "accept all three device kinds");
   for (unsigned frame = 1U; frame <= 2U; ++frame) {
     lf_run_result result = {.struct_size = sizeof(result)};
     char description[64];
@@ -220,6 +300,21 @@ static int check_digital_input(const uint8_t *boot, const uint8_t *witness,
       (void)snprintf(description, sizeof(description),
                      "frame %u renders digital port %u", frame, index);
       check(decoded == (int)(ports[index] & 0xffU), description);
+    }
+    for (unsigned index = 0U; index < 4U; ++index) {
+      const size_t offset = input_witness_cart_port_offset(4U + index);
+      const int decoded = decode_screen_byte(video, offset);
+      const unsigned expected = (keypad >> (6U * index)) & 0x3fU;
+      (void)snprintf(description, sizeof(description),
+                     "frame %u renders keypad column %u", frame, index);
+      check(decoded == (int)expected, description);
+    }
+    for (unsigned index = 0U; index < 4U; ++index) {
+      const size_t offset = input_witness_cart_port_offset(8U + index);
+      const int decoded = decode_screen_byte(video, offset);
+      (void)snprintf(description, sizeof(description),
+                     "frame %u renders rotary channel %u", frame, index);
+      check(decoded == (int)rotary[index], description);
     }
   }
   check(lf_destroy(&instance) == LF_OK && instance == NULL,

@@ -22,7 +22,11 @@ enum {
   LF_BALLERCADE_SAMPLE_RATE_NUMERATOR = 384000U,
   LF_BALLERCADE_MAX_AUDIO_SAMPLES = 800U,
   LF_BALLERCADE_DEVICE_DIGITAL_MASK = 1U,
+  LF_BALLERCADE_DEVICE_ABSOLUTE = 2U,
+  LF_BALLERCADE_DEVICE_BITMAP = 3U,
   LF_BALLERCADE_DIGITAL_BITS = 5U,
+  LF_BALLERCADE_ABSOLUTE_MAX = 255U,
+  LF_BALLERCADE_BITMAP_BITS = 24U,
   LF_BALLERCADE_NEUTRAL_ROTARY = 128U
 };
 
@@ -203,7 +207,7 @@ lf_status lf_ballercade_get_input_devices(const char *profile_id,
                                           const char *configuration_id,
                                           lf_input_device *devices,
                                           size_t capacity, size_t *required) {
-  enum { DEVICE_COUNT = 1 };
+  enum { DEVICE_COUNT = 3 };
   if (required == NULL) {
     return LF_INVALID_ARGUMENT;
   }
@@ -233,16 +237,36 @@ lf_status lf_ballercade_get_input_devices(const char *profile_id,
     }
   }
   {
-    const lf_input_device device = {
-        .struct_size = sizeof(lf_input_device),
-        .device_id = LF_BALLERCADE_DEVICE_DIGITAL_MASK,
-        .kind = LF_INPUT_DEVICE_DIGITAL_MASK,
-        .value_count = 4U,
-        .value_max = LF_BALLERCADE_DIGITAL_BITS,
-        .neutral = 0U,
+    const lf_input_device topology[DEVICE_COUNT] = {
+        {
+            .struct_size = sizeof(lf_input_device),
+            .device_id = LF_BALLERCADE_DEVICE_DIGITAL_MASK,
+            .kind = LF_INPUT_DEVICE_DIGITAL_MASK,
+            .value_count = 4U,
+            .value_max = LF_BALLERCADE_DIGITAL_BITS,
+            .neutral = 0U,
+        },
+        {
+            .struct_size = sizeof(lf_input_device),
+            .device_id = LF_BALLERCADE_DEVICE_ABSOLUTE,
+            .kind = LF_INPUT_DEVICE_ABSOLUTE,
+            .value_count = 4U,
+            .value_max = LF_BALLERCADE_ABSOLUTE_MAX,
+            .neutral = LF_BALLERCADE_NEUTRAL_ROTARY,
+        },
+        {
+            .struct_size = sizeof(lf_input_device),
+            .device_id = LF_BALLERCADE_DEVICE_BITMAP,
+            .kind = LF_INPUT_DEVICE_BITMAP,
+            .value_count = 1U,
+            .value_max = LF_BALLERCADE_BITMAP_BITS,
+            .neutral = 0U,
+        },
     };
-    memcpy(&devices[0], &device,
-           lf_prefix_size(devices[0].struct_size, sizeof(device)));
+    for (size_t index = 0U; index < (size_t)DEVICE_COUNT; ++index) {
+      memcpy(&devices[index], &topology[index],
+             lf_prefix_size(devices[index].struct_size, sizeof(topology[0])));
+    }
   }
   *required = (size_t)DEVICE_COUNT;
   return LF_OK;
@@ -323,6 +347,8 @@ lf_status lf_ballercade_set_input(lf_ballercade_state *state,
       (uint8_t)LF_BALLERCADE_NEUTRAL_ROTARY};
   uint32_t next_keypad = 0U;
   int digital_seen = 0;
+  int absolute_seen = 0;
+  int bitmap_seen = 0;
   int have_tail = 0;
   if (state == NULL || input == NULL || input->struct_size < LF_INPUT_V1_SIZE) {
     return LF_INVALID_ARGUMENT;
@@ -363,6 +389,25 @@ lf_status lf_ballercade_set_input(lf_ballercade_state *state,
           }
           next_ports[port] = (uint8_t)value->values[port];
         }
+      } else if (value->device_id == LF_BALLERCADE_DEVICE_ABSOLUTE) {
+        if (absolute_seen != 0 || value->value_count != 4U) {
+          return LF_INVALID_ARGUMENT;
+        }
+        absolute_seen = 1;
+        for (size_t port = 0U; port < 4U; ++port) {
+          if (value->values[port] > LF_BALLERCADE_ABSOLUTE_MAX) {
+            return LF_INVALID_ARGUMENT;
+          }
+          next_rotary[port] = (uint8_t)value->values[port];
+        }
+      } else if (value->device_id == LF_BALLERCADE_DEVICE_BITMAP) {
+        if (bitmap_seen != 0 || value->value_count != 1U ||
+            value->values[0] >
+                ((UINT32_C(1) << LF_BALLERCADE_BITMAP_BITS) - 1U)) {
+          return LF_INVALID_ARGUMENT;
+        }
+        bitmap_seen = 1;
+        next_keypad = value->values[0];
       } else {
         return LF_INVALID_ARGUMENT;
       }
