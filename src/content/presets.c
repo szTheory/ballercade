@@ -22,10 +22,10 @@ static const ballercade_binding default_bindings[] = {
     {BALLERCADE_PAD_Y, BALLERCADE_BINDING_KEYPAD_ALIAS, 0u, 0u, 16u, 0, "Keypad 2"},
     {BALLERCADE_PAD_B, BALLERCADE_BINDING_KEYPAD_ALIAS, 0u, 0u, 10u, 0, "Keypad 3"},
     /* Rotary applies in both banked and unbanked frames. */
-    {BALLERCADE_PAD_L, BALLERCADE_BINDING_ROTARY, 0u, 0u, 0u, -2, "Knob Down"},
-    {BALLERCADE_PAD_R, BALLERCADE_BINDING_ROTARY, 0u, 0u, 0u, 2, "Knob Up"},
-    {BALLERCADE_PAD_L2, BALLERCADE_BINDING_ROTARY, 1u, 0u, 0u, -2, "Player 2 Knob Down"},
-    {BALLERCADE_PAD_R2, BALLERCADE_BINDING_ROTARY, 1u, 0u, 0u, 2, "Player 2 Knob Up"}
+    {BALLERCADE_PAD_L, BALLERCADE_BINDING_ROTARY, 0u, 0u, 0u, -BALLERCADE_KNOB_STEP, "Knob Down"},
+    {BALLERCADE_PAD_R, BALLERCADE_BINDING_ROTARY, 0u, 0u, 0u, BALLERCADE_KNOB_STEP, "Knob Up"},
+    {BALLERCADE_PAD_L2, BALLERCADE_BINDING_ROTARY, 1u, 0u, 0u, -BALLERCADE_KNOB_STEP, "Player 2 Knob Down"},
+    {BALLERCADE_PAD_R2, BALLERCADE_BINDING_ROTARY, 1u, 0u, 0u, BALLERCADE_KNOB_STEP, "Player 2 Knob Up"}
 };
 
 static const ballercade_bank_entry default_numbers_directions[] = {
