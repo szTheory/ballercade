@@ -80,10 +80,31 @@ name = sys.argv[2]
 # occur exactly once, so a drifted source fails the harness instead of silently
 # applying a different edit.
 edits = {
+    "hash_ignored": [
+        ("src/content/control_table.c",
+         "        if (rows[i].size == identity->size && strcmp(rows[i].sha1_hex, hex) == 0)\n",
+         "        if (rows[i].size == identity->size)\n"),
+    ],
+    "option_key_renamed": [
+        ("src/content/content.h",
+         '#define BALLERCADE_CONTROL_OPTION_KEY "ballercade_control_preset"\n',
+         '#define BALLERCADE_CONTROL_OPTION_KEY "ballercade_control_preset_renamed"\n'),
+    ],
     "keypad_x_bit_wrong": [
         ("src/content/presets.c",
          "    {BALLERCADE_PAD_X, BALLERCADE_BINDING_KEYPAD_ALIAS, 0u, 0u, 22u, 0},\n",
          "    {BALLERCADE_PAD_X, BALLERCADE_BINDING_KEYPAD_ALIAS, 0u, 0u, 21u, 0},\n"),
+    ],
+    "map_override_broken": [
+        ("src/content/control_map.c",
+         "            if (strcmp(entries[i].sha1_hex, hex) != 0) continue;\n",
+         "            if (strcmp(entries[i].sha1_hex, hex) != 0) break;\n"),
+    ],
+    "cart_size_2k_refused": [
+        ("src/host/libretro.c",
+         "    if (game->size != BALLERCADE_CART_2K_BYTES &&\n"
+         "        game->size != BALLERCADE_CART_4K_BYTES && game->size != BALLERCADE_CART_BYTES)\n",
+         "    if (game->size != BALLERCADE_CART_4K_BYTES && game->size != BALLERCADE_CART_BYTES)\n"),
     ],
 }
 
@@ -132,7 +153,11 @@ check_mutant() {
 cmake -S "$source_dir" -B "$mutant_build" -DBALLERCADE_LIBRETRO=ON \
     -DBALLERCADE_SANITIZERS="$sanitizers"
 
+check_mutant hash_ignored ballercade_content_identity_fixtures CONTROL_HASH_ORACLE
+check_mutant option_key_renamed ballercade_libretro_options CONTROL_PRESET_KEY_ORACLE
 check_mutant keypad_x_bit_wrong ballercade_content_preset_default CONTROL_KEYPAD_ORACLE
+check_mutant map_override_broken ballercade_content_control_resolve CONTROL_OVERRIDE_ORACLE
+check_mutant cart_size_2k_refused ballercade_libretro_boundaries CONTROL_SIZE_ORACLE
 
 printf 'Control mutation check passed: clean oracles passed; every single-rule mutant failed at its intended assertion (sanitizers=%s).\n' \
     "$sanitizers"

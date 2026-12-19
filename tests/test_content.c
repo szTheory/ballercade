@@ -188,15 +188,6 @@ static bool identity_fixtures(const char *cart_path) {
     uint8_t cart[IMAGE_8K_BYTES];
     REQUIRE(read_exact(cart_path, cart, sizeof(cart)));
 
-    ballercade_cart_identity cart_identity;
-    REQUIRE(ballercade_identity_compute((ballercade_span){cart, sizeof(cart)},
-                                        &cart_identity));
-    const ballercade_control_row *cart_row = ballercade_control_lookup(&cart_identity);
-    REQUIRE(cart_row != NULL);
-    REQUIRE(strcmp(cart_row->shortname, "generated-cart-v1") == 0);
-    REQUIRE(cart_row->size == IMAGE_8K_BYTES);
-    REQUIRE(strcmp(cart_row->preset_id, "default") == 0);
-
     uint8_t image_2k[IMAGE_2K_BYTES];
     uint8_t image_4k[IMAGE_4K_BYTES];
     uint8_t image_8k_prefix[IMAGE_8K_BYTES];
@@ -208,10 +199,13 @@ static bool identity_fixtures(const char *cart_path) {
     fill_pattern(image_8k_padded, IMAGE_2K_BYTES);
     memset(image_8k_padded + IMAGE_2K_BYTES, 0xff, IMAGE_8K_BYTES - IMAGE_2K_BYTES);
 
+    ballercade_cart_identity cart_identity;
     ballercade_cart_identity id_2k;
     ballercade_cart_identity id_4k;
     ballercade_cart_identity id_8k;
     ballercade_cart_identity id_padded;
+    REQUIRE(ballercade_identity_compute((ballercade_span){cart, sizeof(cart)},
+                                        &cart_identity));
     REQUIRE(ballercade_identity_compute((ballercade_span){image_2k, sizeof(image_2k)},
                                         &id_2k));
     REQUIRE(ballercade_identity_compute((ballercade_span){image_4k, sizeof(image_4k)},
@@ -220,6 +214,17 @@ static bool identity_fixtures(const char *cart_path) {
         (ballercade_span){image_8k_prefix, sizeof(image_8k_prefix)}, &id_8k));
     REQUIRE(ballercade_identity_compute(
         (ballercade_span){image_8k_padded, sizeof(image_8k_padded)}, &id_padded));
+
+    /* Padding a 2 KiB image to 8 KiB must not resolve to the 2 KiB row. This
+       marked lookup is the first table assertion on purpose: a size-only match
+       would hit the first 8 KiB row here and fail with the intended marker. */
+    REQUIRE_MARKED(CONTROL_HASH_ORACLE, ballercade_control_lookup(&id_padded) == NULL);
+
+    const ballercade_control_row *cart_row = ballercade_control_lookup(&cart_identity);
+    REQUIRE(cart_row != NULL);
+    REQUIRE(strcmp(cart_row->shortname, "generated-cart-v1") == 0);
+    REQUIRE(cart_row->size == IMAGE_8K_BYTES);
+    REQUIRE(strcmp(cart_row->preset_id, "default") == 0);
 
     const ballercade_control_row *row_2k = ballercade_control_lookup(&id_2k);
     const ballercade_control_row *row_4k = ballercade_control_lookup(&id_4k);
@@ -234,9 +239,6 @@ static bool identity_fixtures(const char *cart_path) {
     REQUIRE(memcmp(image_4k, image_8k_prefix, IMAGE_4K_BYTES) == 0);
     REQUIRE(!ballercade_identity_equal(&id_4k, &id_8k));
     REQUIRE(row_4k != row_8k);
-
-    /* Padding a 2 KiB image to 8 KiB must not resolve to the 2 KiB row. */
-    REQUIRE(ballercade_control_lookup(&id_padded) == NULL);
 
     size_t count = ballercade_control_row_count();
     REQUIRE(count == TABLE_ROWS);
@@ -798,7 +800,7 @@ static bool control_resolve_case(const char *cart_path) {
     preset = ballercade_preset_resolve(&cart_identity, BALLERCADE_CONTROL_OPTION_AUTO,
                                        entries, 2u, &reason);
     REQUIRE(preset != NULL);
-    REQUIRE(reason == BALLERCADE_PRESET_REASON_MAP);
+    REQUIRE_MARKED(CONTROL_OVERRIDE_ORACLE, reason == BALLERCADE_PRESET_REASON_MAP);
 
     /* Without a map match the shipped table supplies the preset. */
     preset = ballercade_preset_resolve(&cart_identity, NULL, entries, 1u, &reason);
@@ -824,6 +826,21 @@ static bool control_resolve_case(const char *cart_path) {
     preset = ballercade_preset_resolve(&unknown_identity, "default", NULL, 0u, &reason);
     REQUIRE(preset != NULL);
     REQUIRE(reason == BALLERCADE_PRESET_REASON_OPTION);
+
+    /* Negative control: an unknown 4 KiB cart has no shipped row and resolves
+       to the safe default with the fallback reason. Every expected value is a
+       literal or a NULL, never a value produced by the module. */
+    uint8_t unknown_4k[IMAGE_4K_BYTES];
+    memset(unknown_4k, 0xa5, sizeof(unknown_4k));
+    ballercade_cart_identity unknown_4k_identity;
+    REQUIRE(ballercade_identity_compute((ballercade_span){unknown_4k, sizeof(unknown_4k)},
+                                        &unknown_4k_identity));
+    REQUIRE_MARKED(CONTROL_FALLBACK_ORACLE,
+                   ballercade_control_lookup(&unknown_4k_identity) == NULL);
+    preset = ballercade_preset_resolve(&unknown_4k_identity, NULL, NULL, 0u, &reason);
+    REQUIRE_MARKED(CONTROL_FALLBACK_ORACLE,
+                   preset != NULL && strcmp(preset->id, "default") == 0);
+    REQUIRE_MARKED(CONTROL_FALLBACK_ORACLE, reason == BALLERCADE_PRESET_REASON_FALLBACK);
 
     /* NULL inputs and a NULL reason pointer are safe. */
     preset = ballercade_preset_resolve(NULL, NULL, NULL, 0u, &reason);
