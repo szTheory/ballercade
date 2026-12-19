@@ -205,9 +205,9 @@ unique `ballercade_*` symbols and no duplicates. A second gate scans every file
 under the moved prefix for the staged prefix, the producer build directory and
 the Ballercade checkout path, and fails when the scan finds no files. The
 standalone audit repeats that scan over the installed files, including the
-exported CMake files, headers and the archive. In sanitizer mode the binary
-archives are skipped there, because ASan/UBSan metadata embeds source paths;
-the archive digest and symbol gates still cover them, and every text file is
+exported CMake files, headers and the archive. In sanitizer mode both scans
+skip binary archives, because ASan/UBSan metadata embeds source paths; the
+archive digest and symbol gates still cover them, and every text file is
 scanned in both modes. The package carries only commits, digests, relative
 paths and constants.
 

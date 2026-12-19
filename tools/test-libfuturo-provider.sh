@@ -514,8 +514,13 @@ installed_file_count=$(wc -l < "$tmp_root/installed-files" | tr -d ' ')
 [ "$installed_file_count" -ge 1 ] ||
     fail "the moved prefix contains no installed files (vacuous path scan)"
 while IFS= read -r installed_file; do
+    if [ "$sanitizers" = ON ] && ! grep -Iq . "$installed_file" 2>/dev/null; then
+        # ASan/UBSan metadata embeds source paths in the instrumented archive.
+        # It is not a shipped artifact; the digest and symbol gates cover it.
+        continue
+    fi
     for forbidden in "$stage_prefix" "$build_dir" "$root"; do
-        if grep -F -- "$forbidden" "$installed_file" >/dev/null 2>&1; then
+        if grep -a -F -- "$forbidden" "$installed_file" >/dev/null 2>&1; then
             fail "an installed file refers to a removed producer path: ${installed_file#"$moved_prefix"/}"
         fi
     done
