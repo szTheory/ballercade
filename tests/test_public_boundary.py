@@ -78,6 +78,12 @@ class GitCase(unittest.TestCase):
         path.write_text("synthetic\n")
         self.git("add", "-f", relative, repo=repo)
 
+    def add_text(self, relative: str, text: str, repo: Path | None = None) -> None:
+        path = (repo or self.repo) / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        self.git("add", "-f", relative, repo=repo)
+
 
 
 class PublicTreeGuard(GitCase):
@@ -263,6 +269,70 @@ class PublicTreeGuard(GitCase):
         path.write_text("see /Users/example/file.bin (1999)\n")
         self.git("add", "docs/other.md")
         self.git("commit", "-q", "-m", "other")
+        self.assertTrue(self.accepts("--index"))
+        self.assertTrue(self.accepts("--history", "HEAD"))
+
+    def test_unprovenanced_identity_literals_are_refused(self) -> None:
+        cases = {
+            "sha1-src": ("src/host/example.c", "a" * 40),
+            "sha256-tests": ("tests/example.c", "b" * 64),
+            "sha1-data": ("data/example.tsv", "c" * 40),
+            "uppercase": ("src/host/upper.c", "A" * 40),
+        }
+        for number, (label, (relative, literal)) in enumerate(cases.items()):
+            with self.subTest(label):
+                repo = self.new_repo(f"hex-leak-{number}")
+                self.add_text(relative, f"note={literal}\n", repo)
+                self.assertFalse(self.accepts("--index", repo=repo))
+                self.git("commit", "-q", "-m", "leak", repo=repo)
+                self.assertFalse(self.accepts("--history", "HEAD", repo=repo))
+
+    def test_allow_listed_identity_literals_are_accepted(self) -> None:
+        paths = (
+            "data/mame/astrocde.xml",
+            "data/mame/PIN.txt",
+            "data/controls/generated_fixtures.tsv",
+            "src/content/control_table.inc",
+            "tests/sha1_vectors.inc",
+        )
+        for number, relative in enumerate(paths):
+            with self.subTest(relative):
+                repo = self.new_repo(f"hex-allowed-{number}")
+                self.add_text(relative, f"note={'d' * 40}\n", repo)
+                self.assertTrue(self.accepts("--index", repo=repo))
+                self.git("commit", "-q", "-m", "allowed", repo=repo)
+                self.assertTrue(self.accepts("--history", "HEAD", repo=repo))
+
+    def test_identity_literals_outside_scope_and_near_misses_are_accepted(self) -> None:
+        cases = {
+            "docs": ("docs/example.md", "e" * 40),
+            "39": ("src/host/near.c", "f" * 39),
+            "41": ("src/host/near.c", "a" * 41),
+            "48": ("src/host/near.c", "b" * 48),
+            "63": ("src/host/near.c", "c" * 63),
+            "65": ("src/host/near.c", "d" * 65),
+        }
+        for number, (label, (relative, literal)) in enumerate(cases.items()):
+            with self.subTest(label):
+                repo = self.new_repo(f"hex-ok-{number}")
+                self.add_text(relative, f"note={literal}\n", repo)
+                self.assertTrue(self.accepts("--index", repo=repo))
+                self.git("commit", "-q", "-m", "ok", repo=repo)
+                self.assertTrue(self.accepts("--history", "HEAD", repo=repo))
+
+    def test_identity_literal_added_then_removed_is_refused_in_history(self) -> None:
+        self.add_text("src/host/example.c", f"note={'a' * 40}\n")
+        self.git("commit", "-q", "-m", "leak")
+        self.add_text("src/host/example.c", "note=clean\n")
+        self.git("commit", "-q", "-m", "clean")
+        self.assertTrue(self.accepts("--index"))
+        self.assertFalse(self.accepts("--history", "HEAD"))
+
+    def test_allow_listed_identity_literal_added_then_removed_is_accepted(self) -> None:
+        self.add_text("src/content/control_table.inc", f"note={'a' * 40}\n")
+        self.git("commit", "-q", "-m", "allowed")
+        self.add_text("src/content/control_table.inc", "note=clean\n")
+        self.git("commit", "-q", "-m", "clean")
         self.assertTrue(self.accepts("--index"))
         self.assertTrue(self.accepts("--history", "HEAD"))
 
