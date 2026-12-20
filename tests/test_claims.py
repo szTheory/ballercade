@@ -5,6 +5,7 @@ Run: python3 -I tests/test_claims.py
 """
 
 import hashlib
+import importlib.util
 import os
 import subprocess
 import sys
@@ -15,6 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CLAIM = ROOT / "tools/reference/check-claim.py"
 REGISTRY = ROOT / "tools/reference/references.tsv"
+README = ROOT / "docs/reference-evidence/README.md"
 SCOPE = (
     "Reference-verified only: screen RAM, palette and port 0x08 value equal the "
     "pinned reference at the compared points of the named generated program."
@@ -25,6 +27,7 @@ INTERRUPT_SCOPE = (
     "of the shared graphics cart."
 )
 EXCLUSIONS = "audio,retail-interrupt-timing,hardware"
+HEADER = "name\tcommit\tdelivers\tlimits"
 
 
 def registry_rows() -> list[tuple[str, str, str, str]]:
@@ -34,6 +37,10 @@ def registry_rows() -> list[tuple[str, str, str, str]]:
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def row(name: str, commit: str, delivers: str = "delivers", limits: str = "limits") -> str:
+    return "\t".join((name, commit, delivers, limits))
 
 
 class ClaimCase(unittest.TestCase):
@@ -92,64 +99,177 @@ class ClaimCase(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn(fragment, result.stderr)
 
+    def validator_with(self, registry_text: str) -> Path:
+        """A validator copy beside a synthetic registry, since REGISTRY is __file__-relative."""
+        directory = Path(tempfile.mkdtemp(dir=self.scratch))
+        validator = directory / "check-claim.py"
+        validator.write_bytes(CLAIM.read_bytes())
+        (directory / "references.tsv").write_text(registry_text, encoding="ascii")
+        return validator
 
-class EndToEnd(ClaimCase):
-    def artifacts(self) -> tuple[Path, Path, str, str]:
-        candidate = self.scratch / "candidate-bytes"
-        program = self.scratch / "program-bytes"
-        candidate.write_bytes(b"candidate\n")
-        program.write_bytes(b"program\n")
-        return candidate, program, sha256(candidate.read_bytes()), sha256(program.read_bytes())
 
-    def test_matching_artifacts_are_accepted(self) -> None:
-        candidate, program, candidate_sha, program_sha = self.artifacts()
-        result = self.claim(self.lines(candidate_sha, program_sha),
-                            candidate=candidate, program=program)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("valid:", result.stdout)
+class Registry(ClaimCase):
+    def test_first_and_second_rows_are_the_pins(self) -> None:
+        rows = registry_rows()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0][0], "mame-bb68346")
+        self.assertEqual(rows[1][0], "mame-148ff81")
+        for name, commit, delivers, limits in rows:
+            self.assertRegex(commit, r"^[0-9a-f]{40}$")
+            self.assertTrue(delivers)
+            self.assertTrue(limits)
 
-    def test_mutated_candidate_is_refused(self) -> None:
-        candidate, program, candidate_sha, program_sha = self.artifacts()
-        candidate.write_bytes(candidate.read_bytes() + b"x")
+    def test_undeclared_name_is_refused(self) -> None:
         self.assert_refused(
-            self.claim(self.lines(candidate_sha, program_sha),
-                       candidate=candidate, program=program),
-            "candidate_sha256",
-        )
-
-    def test_mutated_program_is_refused(self) -> None:
-        candidate, program, candidate_sha, program_sha = self.artifacts()
-        program.write_bytes(program.read_bytes() + b"x")
-        self.assert_refused(
-            self.claim(self.lines(candidate_sha, program_sha),
-                       candidate=candidate, program=program),
-            "program_sha256",
-        )
-
-    def test_undeclared_reference_name_is_refused(self) -> None:
-        candidate, program, candidate_sha, program_sha = self.artifacts()
-        self.assert_refused(
-            self.claim(self.lines(candidate_sha, program_sha,
-                                  reference_name="example-reference")),
+            self.claim(self.lines("cd" * 32, "12" * 32, reference_name="example-reference")),
             "reference_name",
         )
 
-    def test_mismatched_reference_commit_is_refused(self) -> None:
-        candidate, program, candidate_sha, program_sha = self.artifacts()
+    def test_mismatched_row_commit_is_refused(self) -> None:
         self.assert_refused(
-            self.claim(self.lines(candidate_sha, program_sha,
-                                  reference_commit="0" * 40)),
+            self.claim(self.lines("cd" * 32, "12" * 32, reference_commit="0" * 40)),
             "reference_commit",
         )
 
-    def test_missing_artifacts_file_is_refused(self) -> None:
-        candidate, program, candidate_sha, program_sha = self.artifacts()
+    def synthetic(self, registry_text: str, *, reference_name: str = "mame-x",
+                  reference_commit: str = "a" * 40) -> subprocess.CompletedProcess:
+        validator = self.validator_with(registry_text)
+        return self.claim(
+            self.lines("cd" * 32, "12" * 32, reference_name=reference_name,
+                       reference_commit=reference_commit),
+            validator=validator,
+        )
+
+    def test_duplicate_row_is_refused(self) -> None:
+        registry = "\n".join((
+            HEADER,
+            row("mame-x", "a" * 40),
+            row("mame-x", "b" * 40),
+        )) + "\n"
+        self.assert_refused(self.synthetic(registry), "repeats the name")
+
+    def test_malformed_column_count_is_refused(self) -> None:
+        registry = HEADER + "\n" + "mame-x\t" + "a" * 40 + "\tdelivers\n"
+        self.assert_refused(self.synthetic(registry), "four tab-separated columns")
+
+    def test_non_hex_commit_is_refused(self) -> None:
+        registry = HEADER + "\n" + row("mame-x", "g" * 40) + "\n"
+        self.assert_refused(self.synthetic(registry), "commit is not 40 lowercase hex")
+
+    def test_missing_header_is_refused(self) -> None:
+        registry = row("mame-x", "a" * 40) + "\n"
+        self.assert_refused(self.synthetic(registry), "header")
+
+
+class Format(ClaimCase):
+    def record(self, **kwargs) -> list[str]:
+        return self.lines("cd" * 32, "12" * 32, **kwargs)
+
+    def test_magic_corpus_is_accepted(self) -> None:
+        result = self.claim(self.record())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("valid:", result.stdout)
+
+    def test_interrupt_comparison_is_accepted(self) -> None:
+        result = self.claim(self.record(claim_kind="interrupt-comparison", scope=INTERRUPT_SCOPE))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_missing_claim_kind_is_refused(self) -> None:
+        lines = self.record()
+        del lines[1]
+        self.assert_refused(self.claim(lines), "claim_kind")
+
+    def test_unknown_claim_kind_is_refused(self) -> None:
+        lines = self.record()
+        lines[1] = "claim_kind=other"
+        self.assert_refused(self.claim(lines), "claim_kind")
+
+    def test_claim_kind_out_of_order_is_refused(self) -> None:
+        lines = self.record()
+        lines[1], lines[2] = lines[2], lines[1]
+        self.assert_refused(self.claim(lines), "claim_kind")
+
+    def test_magic_scope_with_interrupt_sentence_is_refused(self) -> None:
+        self.assert_refused(self.claim(self.record(scope=INTERRUPT_SCOPE)), "scope")
+
+    def test_interrupt_scope_with_magic_sentence_is_refused(self) -> None:
+        self.assert_refused(
+            self.claim(self.record(claim_kind="interrupt-comparison", scope=SCOPE)),
+            "scope",
+        )
+
+    def test_magic_sentence_is_preserved_verbatim(self) -> None:
+        sys.dont_write_bytecode = True
+        spec = importlib.util.spec_from_file_location("check_claim", CLAIM)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(module.SCOPE, SCOPE)
+        self.assertEqual(module.SCOPES["magic-corpus"], SCOPE)
+        self.assertEqual(module.EXCLUSIONS, EXCLUSIONS)
+        scope_lines = [line for line in README.read_text().split("\n") if line.startswith("scope=")]
+        self.assertEqual(scope_lines, ["scope=" + SCOPE])
+
+    def test_interrupt_sentence_names_the_counter_and_claims_no_hardware(self) -> None:
+        self.assertEqual(SCOPE, (
+            "Reference-verified only: screen RAM, palette and port 0x08 value equal the "
+            "pinned reference at the compared points of the named generated program."
+        ))
+        self.assertIn("0x4003", INTERRUPT_SCOPE)
+        lowered = INTERRUPT_SCOPE.lower()
+        self.assertNotIn("hardware-verified", lowered)
+        self.assertNotIn("hardware verified", lowered)
+
+
+class Digests(ClaimCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.candidate = self.scratch / "candidate"
+        self.candidate.write_bytes(b"candidate\n")
+        self.program = self.scratch / "program"
+        self.program.write_bytes(b"program\n")
+        self.candidate_sha = sha256(self.candidate.read_bytes())
+        self.program_sha = sha256(self.program.read_bytes())
+
+    def record(self, **kwargs) -> list[str]:
+        return self.lines(self.candidate_sha, self.program_sha, **kwargs)
+
+    def artifacts(self) -> Path:
         directory = self.scratch / "artifacts"
         directory.mkdir()
-        (directory / "candidate").write_bytes(candidate.read_bytes())
+        (directory / "candidate").write_bytes(self.candidate.read_bytes())
+        (directory / "program").write_bytes(self.program.read_bytes())
+        return directory
+
+    def test_candidate_alone_is_accepted(self) -> None:
+        result = self.claim(self.record(), candidate=self.candidate)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_program_alone_is_accepted(self) -> None:
+        result = self.claim(self.record(), program=self.program)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_both_together_are_accepted(self) -> None:
+        result = self.claim(self.record(), candidate=self.candidate, program=self.program)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_artifacts_directory_with_both_names_is_accepted(self) -> None:
+        result = self.claim(self.record(), artifacts=self.artifacts())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_artifacts_directory_missing_program_is_refused(self) -> None:
+        directory = self.artifacts()
+        (directory / "program").unlink()
+        self.assert_refused(self.claim(self.record(), artifacts=directory), "program_sha256")
+
+    def test_artifacts_directory_missing_candidate_is_refused(self) -> None:
+        directory = self.artifacts()
+        (directory / "candidate").unlink()
+        self.assert_refused(self.claim(self.record(), artifacts=directory), "candidate_sha256")
+
+    def test_artifacts_combined_with_candidate_is_refused(self) -> None:
         self.assert_refused(
-            self.claim(self.lines(candidate_sha, program_sha), artifacts=directory),
-            "program_sha256",
+            self.claim(self.record(), artifacts=self.artifacts(), candidate=self.candidate),
+            "--artifacts",
         )
 
 

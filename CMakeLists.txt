@@ -242,6 +242,9 @@ if(BUILD_TESTING)
     COMMAND "${Python3_EXECUTABLE}" -I
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_control_table_generator.py")
   set_tests_properties(ballercade_control_table_generator PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_claims
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_claims.py")
+  set_tests_properties(ballercade_claims PROPERTIES LABELS ballercade TIMEOUT 180)
   add_test(NAME ballercade_content_identity_fixtures
     COMMAND ballercade_content_tests --case identity_fixtures --cart "${BALLERCADE_CART_FILE}")
   set_tests_properties(ballercade_content_identity_fixtures PROPERTIES LABELS ballercade TIMEOUT 60)
