@@ -392,6 +392,25 @@ class Writer(ClaimCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertFalse((self.out / self.name).exists())
 
+    def test_writer_refuses_a_path_like_program_name(self) -> None:
+        # The program name becomes a path component; a separator, "..", or an
+        # absolute path must be refused before any file is staged or written.
+        for program_name in ("../../../../tmp/bc_pwn", "/tmp/bc_abs",
+                             "generated/example", "..", "."):
+            with self.subTest(program_name=program_name):
+                result = self.write("--program-name", program_name)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("--program-name", result.stderr)
+                self.assertFalse((self.out / self.name).exists())
+
+    def test_writer_refuses_a_source_sha_that_is_not_40_hex(self) -> None:
+        for source_sha in ("ab/ab", "AB" * 20, "ab" * 19 + "a", "ab" * 21):
+            with self.subTest(source_sha=source_sha):
+                result = self.write("--source-sha", source_sha)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("--source-sha", result.stderr)
+                self.assertFalse((self.out / self.name).exists())
+
     def test_written_digests_match_the_supplied_artifacts(self) -> None:
         self.assertEqual(self.write().returncode, 0)
         values = dict(

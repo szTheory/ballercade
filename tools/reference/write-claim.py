@@ -17,6 +17,7 @@ Usage: python3 -I tools/reference/write-claim.py
 import argparse
 import hashlib
 import importlib.util
+import re
 import subprocess
 import sys
 import tempfile
@@ -88,7 +89,20 @@ def main(argv: list | None = None) -> int:
               file=sys.stderr)
         return 1
 
+    # The program name and source SHA become a path component below, so reject a
+    # separator, "..", or an absolute path before any path is constructed. The
+    # shapes match the validator's program and source_sha rules.
+    if not re.fullmatch(r"generated-[a-z0-9][a-z0-9_-]{0,53}|graphics-cart",
+                        args.program_name):
+        print("write-claim: refused: invalid --program-name", file=sys.stderr)
+        return 1
+    if not re.fullmatch(r"[0-9a-f]{40}", args.source_sha):
+        print("write-claim: refused: --source-sha must be 40 lowercase hex",
+              file=sys.stderr)
+        return 1
+
     name = f"{args.program_name}-{args.source_sha[:7]}.claim"
+    assert name == Path(name).name, "the record name must be a bare file name"
     target = args.out / name
     if target.exists() and not args.force:
         print(f"write-claim: refused: {target} exists; pass --force to overwrite",
@@ -128,7 +142,11 @@ def main(argv: list | None = None) -> int:
 
     with tempfile.TemporaryDirectory() as temporary:
         staged = Path(temporary) / name
-        staged.write_bytes(payload)
+        try:
+            staged.write_bytes(payload)
+        except OSError as error:
+            print(f"write-claim: error: cannot stage {staged}: {error}", file=sys.stderr)
+            return 2
         result = subprocess.run(
             [sys.executable, "-I", str(VALIDATOR),
              "--candidate", str(args.candidate), "--program", str(args.program),
