@@ -1372,10 +1372,28 @@ static bool test_boundaries(const char *module_path,
     CHECK(negotiated_pixel_format == RETRO_PIXEL_FORMAT_XRGB8888);
     accept_pixel_format = true;
 
-    /* An unsupported controller device refuses the load visibly. */
+    /* An unsupported controller device refuses the load visibly. The mapping
+       witness cart is active so refusal_frame can read the neutral input back
+       from the rendered screen. */
+    uint8_t mapping_cart[BALLERCADE_CART_BYTES] = {0};
+    memcpy(mapping_cart, mapping_program, sizeof(mapping_program));
+    struct retro_game_info mapping_game = {.data = mapping_cart, .size = sizeof(mapping_cart)};
+    CHECK(api.load_game(&mapping_game));
     api.set_controller_port_device(0u, RETRO_DEVICE_NONE);
     CHECK(refused_load_says(&api, &game, "unsupported controller device"));
+    /* The refused load already armed the refusal, so the next run must not
+       repeat the message for the same unchanged device. */
+    CHECK(refusal_frame(&api, 0u, 0u, 1u, 1u));
+    /* A later supported load re-arms the refusal for a new device change. */
     api.set_controller_port_device(0u, RETRO_DEVICE_JOYPAD);
+    CHECK(api.load_game(&mapping_game));
+    screen_messages = 0u;
+    log_errors = 0u;
+    api.set_controller_port_device(0u, RETRO_DEVICE_NONE);
+    CHECK(refusal_frame(&api, 0u, 0u, 1u, 1u));
+    api.set_controller_port_device(0u, RETRO_DEVICE_JOYPAD);
+    /* Restore the standard cart for the frame comparisons that follow. */
+    CHECK(api.load_game(&game));
 
     uint32_t witness = UINT32_MAX;
     CHECK(run_and_compare_frame(&api, baseline, false, false, false, false,

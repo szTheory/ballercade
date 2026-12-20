@@ -532,10 +532,14 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         game->size != BALLERCADE_CART_4K_BYTES && game->size != BALLERCADE_CART_BYTES)
         return refuse_load("cartridge must be 2048, 4096 or 8192 bytes");
     if (core.environment == NULL) return false;
-    core.controller_refused = false;
+    /* Check the device before touching the refusal flag. A refused load leaves
+       the previous machine active, so the flag must stay armed or the next
+       retro_run repeats the message for the same unchanged device. */
     if (core.controller_device != RETRO_DEVICE_JOYPAD &&
-        core.controller_device != RETRO_DEVICE_KEYBOARD)
+        core.controller_device != RETRO_DEVICE_KEYBOARD) {
+        core.controller_refused = true;
         return refuse_load("unsupported controller device");
+    }
     register_control_option();
     if (!select_xrgb8888()) return refuse_load("the frontend does not support XRGB8888 video");
 
@@ -600,6 +604,8 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
     (void)core.environment(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
 
     log_identity(&identity, preset, reason_name);
+    /* A supported, successful load re-arms the refusal for a later change. */
+    core.controller_refused = false;
     return true;
 }
 
