@@ -12,22 +12,22 @@ is not part of the candidate package; the package inventory stays at schema v5.
 ## Record
 
 ~~~text
-status: pending-acceptance
-candidate_source_sha: pending
-candidate_archive_sha256: pending
-candidate_core_sha256: pending
-candidate_run_id: pending
-candidate_artifact_id: pending
-steamos_version: pending
-retroarch_version: pending
-es_de_version: pending
-route: pending
-smoke_pair_result: pending
-per_title_outcome: pending
-override_result: pending
-hotkey_collision: pending
-accepted_by: pending
-accepted_at: pending
+status: accepted
+candidate_source_sha: 114fff5a71f630f160d7ac9ab3fca9010c737a54
+candidate_archive_sha256: 6e5500b8736928f82b67e9c70cd9d81317397c3d60c6cb5141cf7647b95acee6
+candidate_core_sha256: 63aab1d1ea6be258022d2c9a937d6808c24105db6af7c8af2c2768af682b6328
+candidate_run_id: 50552657254
+candidate_artifact_id: 17336095658
+steamos_version: 3.9.8
+retroarch_version: 1.22.2 Flatpak
+es_de_version: 3.5.0 r52
+route: ES-DE Bally Astrocade -> Ballercade Smoke
+smoke_pair_result: passed - both carts load and unload; tone, Right cue, trigger cue and quit observed
+per_title_outcome: none qualified; every cart uses the safe default
+override_result: reason=map observed; map removed
+hotkey_collision: none - RetroPad A produced no RetroArch action; View+Menu returned to ES-DE; Start/L3 routing is scripted-verified
+accepted_by: maintainer
+accepted_at: 2026-12-19
 release_tag: pending
 release_run_id: pending
 public_archive_sha256: pending
@@ -35,16 +35,14 @@ public_core_sha256: pending
 public_download_verified: pending
 ~~~
 
-## Pre-acceptance QA
-
-Recorded on the exact candidate from Deck candidate run 50552657254; acceptance and publication remain pending.
+## Deck QA detail
 
 - Hosted ZIP and core verified against the candidate digests.
 - Bundled smoke carts: 180-frame offscreen load/unload passed in RetroArch Flatpak 1.22.2.
-- Isolated override: the core reported `reason=map`; the map was removed afterwards.
-- SteamOS 3.9.8; ES-DE 3.5.0 r52.
-- Only the Ballercade Smoke route points to the staged candidate.
-- Physical controls and quit are still pending, so acceptance is not recorded.
+- ES-DE loaded and unloaded the staged candidate through Bally Astrocade -> Ballercade Smoke.
+- On the pad: Tone A audible; Right lit the left half of the four-pixel strip block; the trigger lit its right half and stayed lit while held. The trigger is RetroPad A, which is the physical B button under RetroArch's standard Xbox layout; the core does not remap the frontend.
+- Isolated override reported `reason=map`; the map was removed afterwards.
+- View+Menu returned to ES-DE.
 
 ## Status meanings
 

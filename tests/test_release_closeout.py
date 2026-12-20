@@ -206,8 +206,13 @@ class EvidenceRecord(unittest.TestCase):
     def test_record_has_exactly_the_expected_fields(self) -> None:
         self.assertEqual(sorted(self.fields), sorted(FIELD_KEYS))
 
-    def test_record_is_pending_acceptance(self) -> None:
-        self.assertEqual(self.fields["status"], "pending-acceptance")
+    def test_record_state_is_valid(self) -> None:
+        # The record advances pending-acceptance -> accepted -> published; each
+        # state has its own required fields, so validate the state it is in
+        # rather than pinning one. The transition matrix itself is covered by
+        # EvidenceTransitions below.
+        self.assertIn(
+            self.fields["status"], ("pending-acceptance", "accepted", "published"))
         self.assertEqual(transition_errors(self.fields), [])
 
     def test_record_has_no_private_data_or_unapproved_hex(self) -> None:
