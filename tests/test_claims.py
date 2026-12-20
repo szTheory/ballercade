@@ -487,6 +487,20 @@ class CommittedRecordDigests(unittest.TestCase):
             "the stale Magic record must be deleted, not left beside its replacement",
         )
 
+    def test_every_committed_record_has_a_digest_gate(self) -> None:
+        # Fail closed: a record this suite cannot regenerate must not pass the
+        # public gate with only a well-shaped digest. Add a regeneration mapping
+        # (and its digest test) for a new program, or remove the record.
+        verified = {
+            self.record("generated-magic-04-*.claim").name,
+            self.record("graphics-cart-*.claim").name,
+        }
+        committed = {path.name for path in EVIDENCE.glob("*.claim")}
+        self.assertEqual(
+            committed - verified, set(),
+            "a committed claim has no digest gate",
+        )
+
     def test_magic_record_digest_matches_the_regenerated_program(self) -> None:
         result = self.validate(self.record("generated-magic-04-*.claim"), self.regenerate_magic())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
