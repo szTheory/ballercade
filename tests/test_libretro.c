@@ -1023,6 +1023,79 @@ static bool test_input_mapping(const retro_api *api) {
     return true;
 }
 
+/* Builds a cart identity from a table row's public 40-hex digest and size. */
+static bool identity_from_row(const ballercade_control_row *row,
+                              ballercade_cart_identity *identity) {
+    if (row == NULL || row->sha1_hex == NULL || identity == NULL) return false;
+    if (strlen(row->sha1_hex) != BALLERCADE_SHA1_HEX_CHARS) return false;
+    for (size_t byte = 0; byte < BALLERCADE_SHA1_BYTES; byte++) {
+        unsigned value = 0u;
+        for (unsigned half = 0u; half < 2u; half++) {
+            char hex = row->sha1_hex[2u * byte + half];
+            unsigned digit;
+            if (hex >= '0' && hex <= '9') digit = (unsigned)(hex - '0');
+            else if (hex >= 'a' && hex <= 'f') digit = (unsigned)(hex - 'a') + 10u;
+            else return false;
+            value = value * 16u + digit;
+        }
+        identity->sha1[byte] = (uint8_t)value;
+    }
+    /* The table matches on (size, sha1), so the size must come from the row. */
+    identity->size = row->size;
+    return true;
+}
+
+/* The Wizard row names the safe default and its MAME-published digest resolves
+   to that preset by identity. X, Y and B reach keypad 1, 2 and 3 unbanked. An
+   identity with no table row still falls back to the same preset and reaches
+   the same keys. */
+static bool wizard_qualified_on_default(void) {
+    const ballercade_control_row *row = ballercade_control_find_shortname("wizard");
+    REQUIRE(row != NULL);
+    REQUIRE(row->preset_id != NULL && strcmp(row->preset_id, "default") == 0);
+    REQUIRE(row->provenance != NULL && strstr(row->provenance, ";assign:default") != NULL);
+
+    ballercade_cart_identity identity;
+    REQUIRE(identity_from_row(row, &identity));
+    ballercade_preset_reason reason = BALLERCADE_PRESET_REASON_OPTION;
+    const ballercade_preset *preset =
+        ballercade_preset_resolve(&identity, NULL, NULL, 0u, &reason);
+    REQUIRE(preset != NULL && preset->id != NULL);
+    REQUIRE(strcmp(preset->id, "default") == 0);
+    REQUIRE(reason == BALLERCADE_PRESET_REASON_IDENTITY);
+
+    const uint32_t aliases = (UINT32_C(1) << BALLERCADE_PAD_X) |
+                             (UINT32_C(1) << BALLERCADE_PAD_Y) |
+                             (UINT32_C(1) << BALLERCADE_PAD_B);
+    const uint32_t expected_keypad = (UINT32_C(1) << 22) |
+                                     (UINT32_C(1) << 16) |
+                                     (UINT32_C(1) << 10);
+    ballercade_input input = {{0u, 0u, 0u, 0u}, {128u, 128u, 128u, 128u}, 0u};
+    ballercade_preset_apply_for_port(preset, aliases, 0u, &input);
+    REQUIRE(input.keypad == expected_keypad);
+    REQUIRE(input.ports[0] == 0u);
+
+    /* Negative control: an unassigned 4 KiB image has no table row and resolves
+       by fallback, yet reaches the same unbanked keypad digits. */
+    uint8_t unassigned[4096];
+    memset(unassigned, 0xa5, sizeof(unassigned));
+    ballercade_cart_identity unknown;
+    REQUIRE(ballercade_identity_compute(
+        (ballercade_span){unassigned, sizeof(unassigned)}, &unknown));
+    REQUIRE(ballercade_control_lookup(&unknown) == NULL);
+    reason = BALLERCADE_PRESET_REASON_OPTION;
+    const ballercade_preset *fallback =
+        ballercade_preset_resolve(&unknown, NULL, NULL, 0u, &reason);
+    REQUIRE(fallback != NULL && fallback->id != NULL);
+    REQUIRE(strcmp(fallback->id, "default") == 0);
+    REQUIRE(reason == BALLERCADE_PRESET_REASON_FALLBACK);
+    ballercade_input fallback_input = {{0u, 0u, 0u, 0u}, {128u, 128u, 128u, 128u}, 0u};
+    ballercade_preset_apply_for_port(fallback, aliases, 0u, &fallback_input);
+    REQUIRE(fallback_input.keypad == expected_keypad);
+    REQUIRE(fallback_input.ports[0] == 0u);
+    return true;
+}
+
 /* A refused load delivers no frame and, when the frontend can hear it, says
    why exactly once on screen and in the log. A null reason expects silence. */
 static bool refused_load_says(const retro_api *api, const struct retro_game_info *game,
@@ -1486,6 +1559,7 @@ static bool test_success(const char *module_path,
     CHECK(active_witness == UINT32_C(0x00ffffff));
     CHECK(active_witness != neutral_witness);
     CHECK(test_input_mapping(&api));
+    CHECK(wizard_qualified_on_default());
     CHECK(test_identity_logging(&api, cart));
     success = true;
 

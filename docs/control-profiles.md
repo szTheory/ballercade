@@ -8,10 +8,10 @@ what the project can honestly claim about title coverage.
 
 The only shipped preset is `default`, which is byte-identical to the alpha.4
 banked layout. The qualified-title list is generated below from the same inputs
-as the shipped table. No per-title preset ships in this release because no
-playtest or rights-cleared fixture verifies a per-title binding yet. Every
-cartridge, including a table row that names `default`, resolves to the same safe
-layout.
+as the shipped table. The Incredible Wizard is the first qualified title on the
+safe `default`, verified by `observer:ballercade_control_wizard`; every other
+title is unverified and falls back to `default`. Every cartridge, including a
+table row that names `default`, resolves to the same safe layout.
 
 Two pads play under the active preset. Player two reaches guest ports 1–3 with
 its own port-1 descriptors, while the keypad is shared and the knobs stay on
@@ -21,11 +21,13 @@ neutral.
 
 Title coverage has two parts:
 
-- **PRESET-05 is vacuous while the qualified list is empty.** It constrains the
-  preset of each *qualified* title to reach keypad digits without a bank
-  modifier. No title is qualified, so no preset is required to satisfy it. The
-  `default` preset's Start/L3/R3 bank modifiers are compatibility behavior and
-  are not presented as PRESET-05 compliance.
+- **PRESET-05 is satisfied for Wizard.** It constrains the preset of each
+  *qualified* title to reach keypad digits without a bank modifier. Wizard
+  qualifies on `default`, where X, Y and B are keypad 1, 2 and 3 unbanked, and
+  the headless observer proves those bits. Every other title remains
+  unqualified, so no other preset is required. The `default` preset's
+  Start/L3/R3 bank modifiers are compatibility behavior and are not presented as
+  PRESET-05 compliance.
 - **PRESET-06 and PRESET-07 are substantively satisfied by `default`.** The
   L/R/L2/R2 shoulder bindings reach the rotary knob in every preset
   (PRESET-06), and no shipped per-title preset requires Start, Select, L3 or R3,
