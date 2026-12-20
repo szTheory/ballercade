@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GUARD = ROOT / "tools/check-public-tree.sh"
 VERIFIER = ROOT / "tools/verify-deck-candidate.py"
 CLAIM = ROOT / "tools/reference/check-claim.py"
+REGISTRY = ROOT / "tools/reference/references.tsv"
 README = ROOT / "docs/reference-evidence/README.md"
 SCOPE = (
     "Reference-verified only: screen RAM, palette and port 0x08 value equal the "
@@ -392,6 +393,7 @@ class PublicTreeGuard(GitCase):
             "docs/release-evidence-v1.5.md",
             "docs/stock-home.md",
             "tools/reference/README.md",
+            "tools/reference/references.tsv",
             "tools/reference/test-oracle-guards.sh",
             "tools/run-reference-compare.sh",
             "tools/test-libfuturo-provider.sh",
@@ -438,15 +440,26 @@ class PublicTreeGuard(GitCase):
         self.assertTrue(self.accepts("--history", "HEAD"))
 
 
+def registry_row() -> tuple[str, str]:
+    """The first registry data row, so no test pastes a 40-hex literal."""
+    for line in REGISTRY.read_text(encoding="ascii").split("\n")[1:]:
+        if line:
+            name, commit = line.split("\t")[:2]
+            return name, commit
+    raise AssertionError("the reference registry has no data row")
+
+
 def record_lines(sha: str = "ab" * 20, program: str = "generated-example") -> list[str]:
+    name, commit = registry_row()
     return [
-        "format=ballercade-claim-1",
+        "format=ballercade-claim-2",
+        "claim_kind=magic-corpus",
         f"source_sha={sha}",
         "source_state=clean",
         "candidate_kind=native-build",
         "candidate_sha256=" + "cd" * 32,
-        "reference_name=example-reference",
-        "reference_commit=" + "ef" * 20,
+        "reference_name=" + name,
+        "reference_commit=" + commit,
         f"program={program}",
         "program_sha256=" + "12" * 32,
         "frames=60",
@@ -486,7 +499,7 @@ class ClaimRecordFormat(ClaimRunner):
 
     def test_marker_alignment_is_accepted(self) -> None:
         lines = record_lines()
-        lines[10] = "alignment=marker:0x1a2b"
+        lines[11] = "alignment=marker:0x1a2b"
         self.assertEqual(self.claim("\n".join(lines) + "\n").returncode, 0)
 
     def test_no_argument_is_a_usage_error(self) -> None:
@@ -495,16 +508,16 @@ class ClaimRecordFormat(ClaimRunner):
 
     def test_scope_with_one_word_changed(self) -> None:
         lines = record_lines()
-        lines[12] = lines[12].replace("equal", "close")
+        lines[13] = lines[13].replace("equal", "close")
         self.refused(lines, "scope")
 
     def test_hardware_wording(self) -> None:
         lines = record_lines()
-        lines[12] = "scope=Hardware-Verified: all equal"
+        lines[13] = "scope=Hardware-Verified: all equal"
         self.refused(lines, "hardware-verified")
         lines = record_lines()
-        lines[4] = "candidate_sha256=" + "cd" * 32
-        lines[5] = "reference_name=hardware verified"
+        lines[5] = "candidate_sha256=" + "cd" * 32
+        lines[6] = "reference_name=hardware verified"
         self.refused(lines, "hardware-verified")
 
     def test_program_outside_the_generated_allow_list(self) -> None:
@@ -521,22 +534,22 @@ class ClaimRecordFormat(ClaimRunner):
 
     def test_exclusions_missing_audio(self) -> None:
         lines = record_lines()
-        lines[13] = "exclusions=retail-interrupt-timing,hardware"
+        lines[14] = "exclusions=retail-interrupt-timing,hardware"
         self.refused(lines, "exclusions")
 
     def test_exclusions_reordered(self) -> None:
         lines = record_lines()
-        lines[13] = "exclusions=hardware,audio,retail-interrupt-timing"
+        lines[14] = "exclusions=hardware,audio,retail-interrupt-timing"
         self.refused(lines, "exclusions")
 
     def test_result_difference(self) -> None:
         lines = record_lines()
-        lines[11] = "result=difference"
+        lines[12] = "result=difference"
         self.refused(lines, "result")
 
     def test_dirty_source_state(self) -> None:
         lines = record_lines()
-        lines[2] = "source_state=dirty"
+        lines[3] = "source_state=dirty"
         self.refused(lines, "source_state")
 
     def test_short_source_sha(self) -> None:
@@ -547,7 +560,7 @@ class ClaimRecordFormat(ClaimRunner):
 
     def test_missing_key(self) -> None:
         lines = record_lines()
-        del lines[3]
+        del lines[4]
         self.refused(lines, "candidate_kind")
 
     def test_extra_key(self) -> None:
@@ -555,7 +568,7 @@ class ClaimRecordFormat(ClaimRunner):
 
     def test_swapped_keys(self) -> None:
         lines = record_lines()
-        lines[3], lines[4] = lines[4], lines[3]
+        lines[4], lines[5] = lines[5], lines[4]
         self.refused(lines, "candidate_kind")
 
     def test_trailing_blank_line(self) -> None:
@@ -572,7 +585,7 @@ class ClaimRecordFormat(ClaimRunner):
 
     def test_non_ascii(self) -> None:
         lines = record_lines()
-        lines[5] = "reference_name=caf\u00e9"
+        lines[6] = "reference_name=caf\u00e9"
         self.refused(lines, "ASCII")
 
     def test_readme_states_the_validator_constants(self) -> None:
