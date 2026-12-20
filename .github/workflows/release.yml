@@ -24,19 +24,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  linux:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - run: tools/check-public-tree.sh --history HEAD
-      - run: sh tools/test-public.sh
-      - run: sh tools/test-public.sh --sanitizers
-      - run: sh tools/test-libfuturo-provider.sh
-      - run: sh tools/test-libfuturo-provider.sh --sanitizers
+  # The same gates a pull request runs, on the exact tagged commit.
+  gates:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
 
   platforms:
     uses: ./.github/workflows/platforms.yml
@@ -47,20 +39,20 @@ jobs:
   publish:
     # Runs even after a failure, then an explicit check: a skipped platform job must fail the release.
     if: ${{ !cancelled() }}
-    needs: [linux, platforms]
+    needs: [gates, platforms]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
       actions: read
     env:
-      LINUX: ${{ needs.linux.result }}
+      GATES: ${{ needs.gates.result }}
       PLATFORMS: ${{ needs.platforms.result }}
       TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Require every platform
-        run: test "$LINUX" = success && test "$PLATFORMS" = success
+        run: test "$GATES" = success && test "$PLATFORMS" = success
       - name: Require a run from the tag itself
         run: test "$GITHUB_REF" = "refs/tags/$TAG"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

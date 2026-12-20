@@ -358,6 +358,9 @@ class ReleaseWorkflow(unittest.TestCase):
     def test_publishes_from_a_tag_push(self) -> None:
         self.assertRegex(self.text, r"on:\s*\n\s*push:\s*\n\s*tags: \[\"v\*\"\]")
 
+    def test_runs_the_same_gates_as_a_pull_request(self) -> None:
+        self.assertIn("uses: ./.github/workflows/ci.yml", self.text)
+
     def test_downloads_the_immutable_candidate_artifact(self) -> None:
         self.assertIn("actions/artifacts/$artifact_id/zip", self.text)
         self.assertIn('echo "$archive_sha  $package" | sha256sum --check --strict', self.text)

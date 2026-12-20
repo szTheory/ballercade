@@ -910,7 +910,7 @@ class WorkflowHygiene(unittest.TestCase):
         release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
         platforms = (ROOT / ".github/workflows/platforms.yml").read_text(encoding="utf-8")
         self.assertEqual(self.timeout(deck, "candidate"), 10)
-        self.assertEqual(self.timeout(release, "linux"), 15)
+        self.assertIn("uses: ./.github/workflows/ci.yml", release)
         self.assertEqual(self.timeout(release, "publish"), 10)
         self.assertEqual(self.timeout(platforms, "macos"), 10)
         self.assertEqual(self.timeout(platforms, "windows"), 10)
