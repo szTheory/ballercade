@@ -69,7 +69,8 @@ restore_sources() {
 }
 
 apply_mutant() {
-    python3 - "$source_dir" "$1" <<'PY'
+    # -I: never let the checkout or an inherited PYTHONPATH shadow a stdlib module.
+    python3 -I - "$source_dir" "$1" <<'PY'
 from pathlib import Path
 import sys
 

@@ -45,6 +45,11 @@ jobs:
     needs: [linux, platforms]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # One publication per tag: two dispatches with different digests must not
+    # interleave the download and the edit.
+    concurrency:
+      group: release-${{ inputs.tag }}
+      cancel-in-progress: false
     permissions:
       contents: write
     env:
@@ -73,5 +78,14 @@ jobs:
           test "$built" = "$GITHUB_SHA"
       - name: Require the tracked release notes
         run: test -s docs/release-notes-v1.5.md
+      - name: Require an accepted evidence record for this exact source
+        run: |
+          set -eu
+          record=docs/release-evidence-v1.5.md
+          test -s "$record"
+          status="$(sed -n 's/^status: *//p' "$record" | head -1)"
+          test "$status" = accepted
+          sha="$(sed -n 's/^candidate_source_sha: *//p' "$record" | head -1)"
+          test "$sha" = "$GITHUB_SHA"
       - name: Publish the draft
         run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --notes-file docs/release-notes-v1.5.md

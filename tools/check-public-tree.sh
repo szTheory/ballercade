@@ -73,7 +73,9 @@ hex_err=$(mktemp) || scan_failed
 trap 'rm -f "$hex_err"' 0
 
 if [ "$mode" = --index ]; then
-    if hex_files=$(git grep --cached -I -l -E -e "$hex_pattern" -- \
+    # No -I: a binary tracked file under these paths can carry an ASCII 40-hex
+    # run, and skipping binary files would let that literal through.
+    if hex_files=$(git grep --cached -l -E -e "$hex_pattern" -- \
         src tests data include docs tools "$hex_exclude" 2>"$hex_err"); then
         # A match in any readable file makes git grep exit 0 even when another
         # tracked blob could not be read; that error reaches only stderr. One
@@ -87,8 +89,25 @@ if [ "$mode" = --index ]; then
     for file in $hex_files; do
         hex_allowed "$file" || hex_leak=1
     done
+    # git grep's ERE cannot match across a NUL, and a non-ASCII byte after the
+    # run can defeat the boundary classes, so a literal inside a binary blob
+    # slips through even with --text. Give every scoped file a second pass with
+    # NULs removed and other non-printable bytes blanked, keeping the boundary
+    # classes so a 41- or 65-hex near miss still passes.
+    scoped_files=$(git -c core.quotepath=off ls-files -- \
+        src tests data include docs tools "$hex_exclude") || scan_failed
+    for file in $scoped_files; do
+        hex_allowed "$file" && continue
+        git show ":$file" 2>/dev/null | LC_ALL=C tr -d '\000' | LC_ALL=C tr -c '[:print:]\n' ' ' |
+            LC_ALL=C grep -Eq -- "$hex_pattern" && hex_leak=1 || {
+            _grep_status=$?
+            [ "$_grep_status" -eq 1 ] || scan_failed
+        }
+    done
 else
-    if hex_patch=$(git log --full-history -m -p --no-ext-diff --no-textconv --format= \
+    # --text: without it git prints "Binary files ... differ" instead of the
+    # content, so a literal added inside a binary blob would never be tested.
+    if hex_patch=$(git log --full-history -m -p --no-ext-diff --no-textconv --text --format= \
         "$revision" -- src tests data include docs tools "$hex_exclude" 2>"$hex_err"); then
         if [ -s "$hex_err" ]; then scan_failed; fi
     else
@@ -96,13 +115,23 @@ else
     fi
     # The path parse assumes no spaces in tracked paths, matching the evidence
     # scan below; only added content lines inside a hunk are tested.
-    hex_added=$(printf '%s\n' "$hex_patch" | awk -v allowed="$hex_allowed_list" '
+    # Strip NULs BEFORE awk: BWK awk ends a record at NUL, so a binary line
+    # would otherwise reach the pattern check truncated to its leading "+".
+    hex_added=$(printf '%s\n' "$hex_patch" | LC_ALL=C tr -d '\000' | LC_ALL=C awk -v allowed="$hex_allowed_list" '
         /^diff --git / { file=$4; sub(/^b\//,"",file);
             skip=(index(allowed, " " file " ") > 0); h=0; next }
         /^@@/ { h=1; next }
         h && /^\+/ && !skip { print }
     ')
-    if printf '%s\n' "$hex_added" | grep -Eq -- "$hex_pattern"; then hex_leak=1; fi
+    # Non-printable bytes are blanked so a binary line's surrounding bytes
+    # cannot defeat the boundary classes; the classes stay, so a 41- or 65-hex
+    # near miss still passes.
+    # grep exits 2 on an error; that is "could not look", never "no leak".
+    # The && / || form keeps errexit inert and still captures grep's status.
+    printf '%s\n' "$hex_added" | LC_ALL=C tr -c '[:print:]\n' ' ' | LC_ALL=C grep -Eq -- "$hex_pattern" && hex_leak=1 || {
+        _grep_status=$?
+        [ "$_grep_status" -eq 1 ] || scan_failed
+    }
 fi
 
 if [ "$hex_leak" -ne 0 ]; then
@@ -134,12 +163,18 @@ bad_name() {
 }
 
 if [ "$mode" = --index ]; then
-    files=$(git -c core.quotepath=off ls-files -- "$evidence" ":(exclude)$evidence/README.md")
+    files=$(git -c core.quotepath=off ls-files -- "$evidence" ":(exclude)$evidence/README.md") || scan_failed
     for file in $files; do
         content=$(git show ":$file") || scan_failed
-        if bad_name "$file" || printf '%s\n' "$content" | grep -Eiq -- "$leak_text"; then
+        if bad_name "$file"; then
             evidence_leak=1
+            continue
         fi
+        # grep exits 2 on an error; that is "could not look", never "no leak".
+        printf '%s\n' "$content" | grep -Eiq -- "$leak_text" && evidence_leak=1 || {
+            _grep_status=$?
+            [ "$_grep_status" -eq 1 ] || scan_failed
+        }
     done
 else
     names=$(git -c core.quotepath=off log --full-history -m --format= --name-only "$revision" -- "$evidence" ":(exclude)$evidence/README.md") || scan_failed
@@ -152,9 +187,10 @@ else
     # Only lines inside a hunk are content. A header "+++ b/path" is not, and a
     # content line that itself begins "++" must still be tested.
     added=$(printf '%s\n' "$patch" | awk '/^diff /{h=0} /^@@/{h=1; next} h && /^\+/')
-    if printf '%s\n' "$added" | grep -Eiq -- "$leak_text"; then
-        evidence_leak=1
-    fi
+    printf '%s\n' "$added" | grep -Eiq -- "$leak_text" && evidence_leak=1 || {
+        _grep_status=$?
+        [ "$_grep_status" -eq 1 ] || scan_failed
+    }
 fi
 
 if [ "$evidence_leak" -ne 0 ]; then

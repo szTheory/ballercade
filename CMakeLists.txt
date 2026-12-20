@@ -273,8 +273,10 @@ if(BUILD_TESTING)
     COMMAND ballercade_content_tests --case control_resolve --cart "${BALLERCADE_CART_FILE}")
   set_tests_properties(ballercade_content_control_resolve PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_public_boundary
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_public_boundary.py")
-  set_tests_properties(ballercade_public_boundary PROPERTIES LABELS ballercade TIMEOUT 60)
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_public_boundary.py")
+  # The boundary suite builds and inspects several temporary repositories; it
+  # measured ~55 s on a warm machine, so a 60 s ceiling timed out under load.
+  set_tests_properties(ballercade_public_boundary PROPERTIES LABELS ballercade TIMEOUT 180)
   add_test(NAME ballercade_release_closeout
     COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_release_closeout.py")
   set_tests_properties(ballercade_release_closeout PROPERTIES LABELS ballercade TIMEOUT 60)

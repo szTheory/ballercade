@@ -76,13 +76,37 @@ PRIVACY = (
         re.I)),
 )
 
+# Affirmative universal-support shapes. A fixed phrase list let "supports every
+# game" and "fully compatible with all games" through, so match the shape:
+# a universal quantifier, then a title noun, then a support verb (or the verb
+# before the quantifier, as in "supports all games").
+_UNIVERSAL = r"(?:all|every|any|each|universal(?:ly)?)"
+_TITLE = r"(?:games?|titles?|cartridges?|carts?|software|programs?)"
+_SUPPORT = r"(?:support(?:s|ed)?|compatible|compatibility|work(?:s|ing)?|play(?:s|able)?|run(?:s)?)"
 OVERCLAIMS = (
-    "supports all games",
-    "all games are supported",
-    "is fully compatible",
-    "provides full compatibility",
-    "works with every game",
+    re.compile(
+        rf"\b{_UNIVERSAL}\b[^.\n]{{0,40}}\b{_TITLE}\b[^.\n]{{0,40}}\b{_SUPPORT}\b",
+        re.I),
+    re.compile(
+        rf"\b{_SUPPORT}\b[^.\n]{{0,40}}\b{_UNIVERSAL}\b[^.\n]{{0,40}}\b{_TITLE}\b",
+        re.I),
+    re.compile(r"\b(?:fully|completely|complete|100%)\s+compatib(?:le|ility)\b", re.I),
+    re.compile(r"\bfull(?:y)?\s+compatib(?:le|ility)\b", re.I),
 )
+# A disclaimer such as "does not claim universal game support" is the opposite
+# of an overclaim, so a match preceded by a negation is not a hit.
+_NEGATION = re.compile(r"\b(?:not|no|never|none|nothing|n't)\b", re.I)
+
+
+def overclaim_hits(text: str) -> list[str]:
+    hits = []
+    for pattern in OVERCLAIMS:
+        for match in pattern.finditer(text):
+            prefix = text[max(0, match.start() - 40):match.start()]
+            if _NEGATION.search(prefix):
+                continue
+            hits.append(match.group(0))
+    return hits
 
 
 def record_fields(text: str) -> dict[str, str]:
@@ -188,10 +212,22 @@ class ReleaseNotes(unittest.TestCase):
         self.section("What is not claimed")
 
     def test_no_universal_support_overclaim(self) -> None:
-        lowered = self.text.lower()
-        for phrase in OVERCLAIMS:
+        self.assertEqual(overclaim_hits(self.text), [])
+
+    def test_overclaim_matcher_catches_paraphrases(self) -> None:
+        for phrase in ("supports all games", "supports every game",
+                       "all titles work", "works with every cartridge",
+                       "is fully compatible", "provides full compatibility",
+                       "universal game support", "any cart runs"):
             with self.subTest(phrase=phrase):
-                self.assertNotIn(phrase, lowered)
+                self.assertTrue(overclaim_hits(phrase), phrase)
+
+    def test_overclaim_matcher_allows_a_disclaimer(self) -> None:
+        for phrase in ("does not claim universal game support",
+                       "no claim of complete compatibility",
+                       "it is not fully compatible with all games"):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(overclaim_hits(phrase), [])
 
     def test_notes_have_no_private_data_or_unapproved_hex(self) -> None:
         self.assertEqual(privacy_errors(self.text), [])
@@ -318,6 +354,19 @@ class ReleaseWorkflow(unittest.TestCase):
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, self.text)
+
+    def test_requires_an_accepted_record_for_the_published_source(self) -> None:
+        # A pending or mismatched record must not reach publication: the record
+        # names the source the acceptance was taken on, and that source is the
+        # one the release tag and package must match.
+        self.assertIn("docs/release-evidence-v1.5.md", self.text)
+        self.assertRegex(self.text, r"s/\^status: \*/")
+        self.assertRegex(self.text, r'test "\$status" = accepted')
+        self.assertRegex(self.text, r"s/\^candidate_source_sha: \*/")
+        self.assertRegex(self.text, r'test "\$sha" = "\$GITHUB_SHA"')
+
+    def test_publish_job_is_serialized_per_tag(self) -> None:
+        self.assertRegex(self.text, r"concurrency:\s*\n\s*group: release-\$\{\{ inputs\.tag \}\}")
 
 
 class PublicTreeAllowList(unittest.TestCase):

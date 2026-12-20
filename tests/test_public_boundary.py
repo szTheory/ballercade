@@ -336,6 +336,18 @@ class PublicTreeGuard(GitCase):
                 self.git("commit", "-q", "-m", "leak", repo=repo)
                 self.assertFalse(self.accepts("--history", "HEAD", repo=repo))
 
+    def test_identity_literal_in_a_binary_file_is_refused(self) -> None:
+        # A tracked binary under the scanned paths can carry an ASCII 40-hex run.
+        # git grep -I and a binary diff both skipped it, so the literal passed.
+        repo = self.new_repo("binary-leak")
+        blob = repo / "data" / "blob.bin"
+        blob.parent.mkdir(parents=True, exist_ok=True)
+        blob.write_bytes(b"\x00\x01" + ("cafe" * 10).encode() + b"\x00\xff")
+        self.git("add", "-f", "data/blob.bin", repo=repo)
+        self.git("commit", "-q", "-m", "binary", repo=repo)
+        self.assertFalse(self.accepts("--index", repo=repo))
+        self.assertFalse(self.accepts("--history", "HEAD", repo=repo))
+
     def test_allow_listed_identity_literals_are_accepted(self) -> None:
         paths = (
             "data/mame/astrocde.xml",
