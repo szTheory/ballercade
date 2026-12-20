@@ -87,7 +87,7 @@ fixed-point RGB offsets derived from the pinned MAME Astrocade model. Pink
 intensity give RGB values (255, 29, 193), (173, 172, 0), (0, 242, 78), and
 (98, 99, 255), respectively. The conversion is a digital approximation.
 Original-hardware color accuracy remains open.
-[Pinned MAME palette model](https://github.com/mamedev/mame/blob/148ff819fe7d13dde7a208f65566f4e747b5f3c5/src/mame/bally/astrocde_v.cpp#L92)
+[Pinned MAME palette model](https://github.com/mamedev/mame/blob/bb68346ee05ff4a68122459a8704ed89fff862b0/src/mame/bally/astrocde_v.cpp#L92)
 
 Port `0x0a` selects the first blank raster line in home coordinates. In
 low-resolution mode each output row samples the first of its two raster
@@ -99,7 +99,7 @@ registers at frame delivery. Mid-frame palette and blanking transitions
 remain outside the renderer. Screen RAM is sampled at the same moment, at the
 raster wrap, after the bottom blank period. A program that changes visible
 rows during that period, for example from a scanline interrupt, has the change
-shown one scanout earlier than a raster display would show it. [MAME Astrocade video model](https://github.com/mamedev/mame/blob/148ff819fe7d13dde7a208f65566f4e747b5f3c5/src/mame/bally/astrocde_v.cpp#L274)
+shown one scanout earlier than a raster display would show it. [MAME Astrocade video model](https://github.com/mamedev/mame/blob/bb68346ee05ff4a68122459a8704ed89fff862b0/src/mame/bally/astrocde_v.cpp#L274)
 
 Port `0x0b` writes the same eight color registers as the direct ports. The
 low three bits of the Z80 I/O address's high byte select the register.
@@ -110,7 +110,7 @@ Ports decode from the whole low byte of the I/O address. The high byte selects a
 register only for the block ports `0x0b` and `0x18`. Ports without a listed
 function, including `0x20..0xff`, ignore writes and read `0xff`. This follows
 the pinned
-[MAME home I/O map](https://github.com/mamedev/mame/blob/148ff819fe7d13dde7a208f65566f4e747b5f3c5/src/mame/bally/astrohome.cpp#L85);
+[MAME home I/O map](https://github.com/mamedev/mame/blob/bb68346ee05ff4a68122459a8704ed89fff862b0/src/mame/bally/astrohome.cpp#L85);
 `0xff` is this profile's open-bus value.
 
 The machine advances one Z80 T-state at a time and services the returned memory
@@ -129,7 +129,7 @@ until the CPU reaches its first instruction boundary that can see it. The CPU
 takes it there if interrupts are enabled, including from HALT, and the request
 is discarded otherwise. The boundary that ends `EI` counts as one where
 interrupts are disabled. The pinned
-[MAME Astrocade video model](https://github.com/mamedev/mame/blob/148ff819fe7d13dde7a208f65566f4e747b5f3c5/src/mame/bally/astrocde_v.cpp#L441)
+[MAME Astrocade video model](https://github.com/mamedev/mame/blob/bb68346ee05ff4a68122459a8704ed89fff862b0/src/mame/bally/astrocde_v.cpp#L441)
 describes this mode as asserting for one instruction; exact hardware pulse
 timing is unverified.
 Lightpen interrupts are outside the stock subset.
@@ -150,7 +150,7 @@ Four absolute rotary bytes and a separate 24-key bitmap are part of the native
 input value; reads at `0x1c..0x1f` return the rotary bytes, while keypad columns
 occupy `0x14..0x17`. Keypad bit `b` appears at port `0x14 + b/6`, bit `b%6`.
 The pinned
-[MAME Astrocade keypad model](https://github.com/mamedev/mame/blob/148ff819fe7d13dde7a208f65566f4e747b5f3c5/src/mame/bally/astrohome.cpp#L126-L160)
+[MAME Astrocade keypad model](https://github.com/mamedev/mame/blob/bb68346ee05ff4a68122459a8704ed89fff862b0/src/mame/bally/astrohome.cpp#L126-L160)
 lists the calculator legend and the BASIC legends for the unshifted and shifted
 keypads. The combined table below gives all 24 bits:
 
@@ -287,7 +287,7 @@ interrupts and other hardware variants remain outside this profile.
   Magic XOR, player port bits, and Tone A/master/volume register behavior.
 - The [Bally Professional Arcade service manual](https://ballyalley.com/documentation/misc_hardware_docs/Bally/full_size/bally_service_manual.pdf)
   identifies the 14.31818 MHz crystal and stock 8 KiB ROM / 4 KiB RAM hardware.
-- The pinned [MAME Astrocade sound model](https://github.com/mamedev/mame/blob/148ff819fe7d13dde7a208f65566f4e747b5f3c5/src/devices/sound/astrocde.cpp)
+- The pinned [MAME Astrocade sound model](https://github.com/mamedev/mame/blob/bb68346ee05ff4a68122459a8704ed89fff862b0/src/devices/sound/astrocde.cpp)
   is a behavioral cross-check for the tone, noise and modulation counters and 4-bit
   channel-volume sum. It is not the hardware authority for this profile.
 - The pinned [floooh/chips Z80 header](https://github.com/floooh/chips/blob/7ef8776f637a6424ac615da64de6b968b06de791/chips/z80.h)

@@ -97,8 +97,13 @@ runs MAME.
 ## Reference oracle (local only)
 
 The reference is MAME, named here by identity only: MAME built at commit
-148ff819fe7d13dde7a208f65566f4e747b5f3c5. A differently built MAME, including
+bb68346ee05ff4a68122459a8704ed89fff862b0. A differently built MAME, including
 the older Homebrew release, is refused.
+
+`--reference NAME` selects a row in `tools/reference/references.tsv`. The
+default is the current pin, `mame-bb68346`. The selected row supplies the
+commit the local pin note must match, an undeclared name is refused before any
+run, and `run-info.txt` records the selected reference as its `reference=` line.
 
 The one command is `sh tools/run-reference-compare.sh`. In order it: finds the
 ignored local reference directory and refuses an unsafe one; checks the pin
@@ -126,10 +131,12 @@ Alignment is on the polled cart's done marker, `marker:0x4004` (value 0xa5),
 with one block per dump. The recorded boot offset between the two sides is one
 frame (MAME frame 0, candidate frame 1). No-alignment is never a pass.
 
-`--cart interrupt` is accepted only with `--candidate-only`: the pinned MAME
-home driver does not deliver the interrupt vector a cart programs through
-register 0x0D, so the interrupt cart cannot be compared at this pin. The
-default comparison uses the polled cart (`--cart polled`).
+`--cart interrupt` is accepted for every declared reference. The current pin
+delivers the interrupt vector a cart programs through register 0x0D via the Z80
+IRQ acknowledge callback and aligns on the cart's counter at `marker:0x4003`;
+the superseded row runs the same cart and must return the no-alignment result.
+An undeclared reference is still refused. The default comparison uses the
+polled cart (`--cart polled`).
 
 For the full Magic corpus, generate the carts and their control/address map
 into a local directory, then run the oracle for each cart.

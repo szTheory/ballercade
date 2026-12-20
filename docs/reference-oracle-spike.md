@@ -3,7 +3,11 @@
 This note records a smoke spike of the local reference oracle. It is not a
 claim record.
 
-Oracle: MAME at commit 148ff819fe7d13dde7a208f65566f4e747b5f3c5
+Oracle: MAME at commit bb68346ee05ff4a68122459a8704ed89fff862b0
+
+Superseded note: this spike was first recorded at MAME commit
+148ff819fe7d13dde7a208f65566f4e747b5f3c5. That pin is retained only as the
+negative control; it never delivers a programmed interrupt vector.
 
 | N | result | what was observed | fallback |
 |---|--------|-------------------|----------|
@@ -34,7 +38,7 @@ from one run and input to Phase 12, not a claim. Capture validity and
 agreement with the hand derivation were judged separately, and any recorded
 disagreement is a Phase 12 finding; none was recorded.
 
-Interrupt finding: the pinned MAME home driver does not deliver the interrupt vector a cart programs through register 0x0D, so interrupt-driven carts cannot be compared at this pin and the comparison uses a straight-line cart aligned on a done marker.
+Interrupt finding: the pinned MAME home driver delivers the interrupt vector a cart programs through register 0x0D via the Z80 IRQ acknowledge callback, so interrupt-driven carts can be compared at this pin. The superseded pin does not deliver that vector, so an interrupt cart run against it yields no alignment.
 
 Unclaimed: audio, retail interrupt timing, hardware, owner titles, and any
 difference found.
