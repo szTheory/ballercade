@@ -158,6 +158,12 @@ def parse(record: Path) -> dict:
         values[name] = value
     if len(lines) < len(KEYS):
         raise Refused(f"missing key {KEYS[len(lines)][0]}; the record has exactly {len(KEYS)} lines")
+    # The scope sentence is selected by claim_kind, so the kind and the program
+    # must agree with the pairing docs/reference-evidence/README.md states.
+    if values["claim_kind"] == "interrupt-comparison" and values["program"] != "graphics-cart":
+        raise Refused("interrupt-comparison must name the shared graphics-cart")
+    if values["claim_kind"] == "magic-corpus" and not values["program"].startswith("generated-"):
+        raise Refused("magic-corpus must name a generated program")
     expected = f"{values['program']}-{values['source_sha'][:7]}.claim"
     if record.name != expected:
         raise Refused("file name must be <program>-<first 7 of source_sha>.claim")

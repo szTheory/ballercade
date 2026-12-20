@@ -218,8 +218,22 @@ class Format(ClaimCase):
         self.assertIn("valid:", result.stdout)
 
     def test_interrupt_comparison_is_accepted(self) -> None:
-        result = self.claim(self.record(claim_kind="interrupt-comparison", scope=INTERRUPT_SCOPE))
+        result = self.claim(self.record(claim_kind="interrupt-comparison",
+                                       scope=INTERRUPT_SCOPE, program="graphics-cart"))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_interrupt_comparison_naming_a_generated_program_is_refused(self) -> None:
+        self.assert_refused(
+            self.claim(self.record(claim_kind="interrupt-comparison",
+                                   scope=INTERRUPT_SCOPE, program="generated-example")),
+            "graphics-cart",
+        )
+
+    def test_magic_corpus_naming_the_graphics_cart_is_refused(self) -> None:
+        self.assert_refused(
+            self.claim(self.record(program="graphics-cart")),
+            "generated program",
+        )
 
     def test_missing_claim_kind_is_refused(self) -> None:
         lines = self.record()

@@ -454,11 +454,12 @@ def registry_row() -> tuple[str, str]:
     raise AssertionError("the reference registry has no data row")
 
 
-def record_lines(sha: str = "ab" * 20, program: str = "generated-example") -> list[str]:
+def record_lines(sha: str = "ab" * 20, program: str = "generated-example",
+                 claim_kind: str = "magic-corpus", scope: str = SCOPE) -> list[str]:
     name, commit = registry_row()
     return [
         "format=ballercade-claim-2",
-        "claim_kind=magic-corpus",
+        f"claim_kind={claim_kind}",
         f"source_sha={sha}",
         "source_state=clean",
         "candidate_kind=native-build",
@@ -470,7 +471,7 @@ def record_lines(sha: str = "ab" * 20, program: str = "generated-example") -> li
         "frames=60",
         "alignment=frame",
         "result=equal",
-        "scope=" + SCOPE,
+        "scope=" + scope,
         "exclusions=" + EXCLUSIONS,
     ]
 
@@ -532,10 +533,25 @@ class ClaimRecordFormat(ClaimRunner):
                 self.refused(lines, "program", name=f"{program}-abababa.claim")
 
     def test_generated_and_shared_cart_programs_are_accepted(self) -> None:
-        for program in ("generated-x", "generated-graphics_cart-2", "graphics-cart"):
+        for program in ("generated-x", "generated-graphics_cart-2"):
             with self.subTest(program):
                 result = self.claim("\n".join(record_lines(program=program)) + "\n")
                 self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.claim("\n".join(record_lines(
+            program="graphics-cart", claim_kind="interrupt-comparison",
+            scope=INTERRUPT_SCOPE)) + "\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_claim_kind_and_program_must_agree(self) -> None:
+        cases = {
+            "interrupt-generated": record_lines(program="generated-example",
+                                                claim_kind="interrupt-comparison",
+                                                scope=INTERRUPT_SCOPE),
+            "magic-graphics": record_lines(program="graphics-cart"),
+        }
+        for label, lines in cases.items():
+            with self.subTest(label):
+                self.refused(lines, "must name")
 
     def test_exclusions_missing_audio(self) -> None:
         lines = record_lines()
