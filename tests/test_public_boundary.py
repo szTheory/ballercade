@@ -911,20 +911,28 @@ class WorkflowHygiene(unittest.TestCase):
         platforms = (ROOT / ".github/workflows/platforms.yml").read_text(encoding="utf-8")
         self.assertEqual(self.timeout(deck, "candidate"), 10)
         self.assertEqual(self.timeout(release, "linux"), 15)
-        self.assertEqual(self.timeout(release, "publish"), 5)
+        self.assertEqual(self.timeout(release, "publish"), 10)
         self.assertEqual(self.timeout(platforms, "macos"), 10)
         self.assertEqual(self.timeout(platforms, "windows"), 10)
         self.assertEqual(self.timeout(platforms, "changed"), 5)
         self.assertEqual(self.timeout(platforms, "passed"), 5)
 
     def test_release_publish_requires_the_tested_digests(self) -> None:
+        # The tested digests come from the tracked record, and the tag push is
+        # the approval step; no hand-typed dispatch input can substitute them.
         release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
         for marker in (
-            "archive_sha256:", "core_sha256:", "inputs.archive_sha256", "inputs.core_sha256",
-            '--archive-sha "$ARCHIVE_SHA256"', '--core-sha "$CORE_SHA256"',
+            "push:", 'tags: ["v*"]',
+            "field candidate_archive_sha256", "field candidate_core_sha256",
+            '--archive-sha "$archive_sha"', '--core-sha "$core_sha"',
+            "actions/artifacts/$artifact_id/zip",
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, release)
+
+    def test_release_publish_job_timeout_allows_the_artifact_download(self) -> None:
+        release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertGreaterEqual(self.timeout(release, "publish"), 10)
 
 
 class TrackedLocalMap(unittest.TestCase):
