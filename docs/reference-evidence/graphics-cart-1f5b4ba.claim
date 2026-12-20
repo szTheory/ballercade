@@ -1,0 +1,15 @@
+format=ballercade-claim-2
+claim_kind=interrupt-comparison
+source_sha=1f5b4ba39776f764f6b5187a2d643d587ebef966
+source_state=clean
+candidate_kind=native-build
+candidate_sha256=16a0bdfbf2828857b5d3e1e9d6304b9aa6308595401d70355af74935bc417b55
+reference_name=mame-bb68346
+reference_commit=bb68346ee05ff4a68122459a8704ed89fff862b0
+program=graphics-cart
+program_sha256=c67a2901f4bf1a7084f7138e0bf5bcd18acbb1e00473f1a3334919a295993bf9
+frames=3
+alignment=marker:0x4003
+result=equal
+scope=Reference-verified only: the interrupt counter at screen address 0x4003 and the screen RAM and palette equal the pinned reference at the compared points of the shared graphics cart.
+exclusions=audio,retail-interrupt-timing,hardware
