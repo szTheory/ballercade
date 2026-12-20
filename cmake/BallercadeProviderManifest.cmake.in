@@ -7,18 +7,30 @@
 # Every install directory and archive prefix/suffix below is substituted at
 # configure time, so only the prefix itself is a runtime reference. No producer,
 # build, staging or checkout path is ever recorded. An absolute
-# CMAKE_INSTALL_LIBDIR/DATADIR is substituted without the install prefix.
+# CMAKE_INSTALL_LIBDIR/DATADIR is substituted without the install prefix; a
+# relative one is joined to the prefix this install is actually using, so
+# `cmake --install --prefix` writes the manifest where the files landed.
 
+if(@BALLERCADE_PROVIDER_LIBDIR_ABSOLUTE@)
+  set(_ballercade_libdir "@BALLERCADE_PROVIDER_LIBDIR@")
+else()
+  set(_ballercade_libdir
+    "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/@BALLERCADE_PROVIDER_LIBDIR@")
+endif()
 set(_ballercade_archive
-  "$ENV{DESTDIR}@BALLERCADE_PROVIDER_ARCHIVE_DIR@/@CMAKE_STATIC_LIBRARY_PREFIX@libfuturo@CMAKE_STATIC_LIBRARY_SUFFIX@")
+  "${_ballercade_libdir}/@CMAKE_STATIC_LIBRARY_PREFIX@libfuturo@CMAKE_STATIC_LIBRARY_SUFFIX@")
 if(NOT EXISTS "${_ballercade_archive}")
   message(FATAL_ERROR
     "Ballercade provider manifest: the installed archive is missing: ${_ballercade_archive}")
 endif()
 file(SHA256 "${_ballercade_archive}" _ballercade_archive_sha256)
 
-set(_ballercade_manifest_dir
-  "$ENV{DESTDIR}@BALLERCADE_PROVIDER_MANIFEST_DIR@/libfuturo")
+if(@BALLERCADE_PROVIDER_DATADIR_ABSOLUTE@)
+  set(_ballercade_manifest_dir "@BALLERCADE_PROVIDER_DATADIR@/libfuturo")
+else()
+  set(_ballercade_manifest_dir
+    "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/@BALLERCADE_PROVIDER_DATADIR@/libfuturo")
+endif()
 file(MAKE_DIRECTORY "${_ballercade_manifest_dir}")
 file(WRITE "${_ballercade_manifest_dir}/provider-manifest.txt"
 "archive_sha256=${_ballercade_archive_sha256}

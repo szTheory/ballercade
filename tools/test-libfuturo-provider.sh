@@ -207,6 +207,25 @@ cp "$build_dir/ballercade-boot.bin" "$consumer_project/boot.bin"
 cp "$build_dir/ballercade-cart.bin" "$consumer_project/cart.bin"
 
 cmake --install "$build_dir" --config Release --prefix "$stage_prefix"
+# The configured prefix and the install prefix match above, so a relative
+# install dir baked against the configure-time prefix would still pass. Install
+# again into a different --prefix and prove the overlay and manifest follow it.
+alternate_prefix="$tmp_root/alternate prefix"
+cmake --install "$build_dir" --config Release --prefix "$alternate_prefix" >/dev/null
+alternate_config_version="$alternate_prefix/lib/cmake/libfuturo/libfuturoConfigVersion.cmake"
+[ -f "$alternate_config_version" ] ||
+    fail "a --prefix install is missing the LibFuturo config version file"
+grep -F "set(PACKAGE_VERSION \"$expected_package_version\")" "$alternate_config_version" >/dev/null ||
+    fail "a --prefix install kept the upstream config version instead of the Ballercade overlay"
+alternate_manifest="$alternate_prefix/share/libfuturo/provider-manifest.txt"
+[ -f "$alternate_manifest" ] ||
+    fail "a --prefix install did not write the provider manifest into that prefix"
+alternate_archive="$alternate_prefix/lib/liblibfuturo.a"
+[ -f "$alternate_archive" ] ||
+    fail "a --prefix install is missing the LibFuturo archive"
+require_manifest_value "$alternate_manifest" archive_sha256 \
+    "$(sha256_file "$alternate_archive")"
+rm -rf "$alternate_prefix"
 [ -f "$stage_prefix/share/licenses/ballercade/THIRD-PARTY-NOTICES.md" ] ||
     fail "the provider SDK is missing Ballercade's Z80 notice"
 grep -F 'chips Z80 header' \
@@ -511,20 +530,26 @@ cmp "$tmp_root/source.report" "$tmp_root/moved.report" >/dev/null ||
 
 find "$moved_prefix" -type f -print > "$tmp_root/installed-files"
 installed_file_count=$(wc -l < "$tmp_root/installed-files" | tr -d ' ')
-[ "$installed_file_count" -ge 1 ] ||
-    fail "the moved prefix contains no installed files (vacuous path scan)"
+scanned_file_count=0
+skipped_file_count=0
 while IFS= read -r installed_file; do
     if [ "$sanitizers" = ON ] && ! grep -Iq . "$installed_file" 2>/dev/null; then
         # ASan/UBSan metadata embeds source paths in the instrumented archive.
         # It is not a shipped artifact; the digest and symbol gates cover it.
+        skipped_file_count=$((skipped_file_count + 1))
         continue
     fi
+    scanned_file_count=$((scanned_file_count + 1))
     for forbidden in "$stage_prefix" "$build_dir" "$root"; do
         if grep -a -F -- "$forbidden" "$installed_file" >/dev/null 2>&1; then
             fail "an installed file refers to a removed producer path: ${installed_file#"$moved_prefix"/}"
         fi
     done
 done < "$tmp_root/installed-files"
+# The non-vacuity guard is about the files actually scanned, not the total:
+# in sanitizer mode every text file must still be checked.
+[ "$scanned_file_count" -ge 1 ] ||
+    fail "the moved prefix has no text files to path-scan (vacuous path scan)"
 
 moved_manifest="$moved_prefix/share/libfuturo/provider-manifest.txt"
 [ -f "$moved_manifest" ] || fail "the moved SDK is missing the provider manifest"
@@ -610,8 +635,8 @@ receipt="$tmp_root/receipt.md"
         "$manifest_sha" "$manifest_key_inventory"
     printf 'Provider archive symbols: %s unique `ballercade_*`, %s duplicates\n' \
         "$symbol_count" "$symbol_duplicate_count"
-    printf 'Installed files path-scanned: %s; producer-path matches: 0\n' \
-        "$installed_file_count"
+    printf 'Installed files path-scanned: %s of %s; skipped as binary sanitizer metadata: %s; producer-path matches: 0\n' \
+        "$scanned_file_count" "$installed_file_count" "$skipped_file_count"
     printf 'Source/moved report equality: %s\n' "$report_equality"
     if [ "$archive_members_identical" = yes ]; then
         printf 'Source/staged LibFuturo archives: hashes differ (`%s` / `%s`) after Darwin `ranlib`; ordered object member names and every object member byte match (symbol table ignored)\n' \

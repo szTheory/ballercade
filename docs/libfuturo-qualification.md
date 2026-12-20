@@ -241,7 +241,8 @@ byte-for-byte.
 
 The receipt records the package identity, the marker and manifest relative
 paths, the manifest digest and key inventory, the unique `ballercade_*` symbol
-count with zero duplicates, the number of installed files scanned with zero
+count with zero duplicates, the number of installed text files scanned out of
+the total (naming any skipped as binary sanitizer metadata) with zero
 producer-path matches, and the source/moved report equality. Every value is a
 commit, digest, relative path, count or boolean; no absolute local path appears.
 
