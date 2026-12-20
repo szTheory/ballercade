@@ -50,6 +50,13 @@ public_download_verified: verified 2026-12-20
   routing were not separately observed on the pad; those behaviors rest on the
   scripted tests only.
 - Isolated override reported `reason=map`; the map was removed afterwards.
+- Post-publication host verification (2026-12-20): the published v1.5 ZIP and
+  its member checksums were verified. The public core, info, smoke carts and
+  boot fixture are byte-identical to the owner-tested candidate. The public
+  package passed a 180-frame RetroArch Flatpak smoke and unloaded cleanly, and
+  the ES-DE Ballercade Smoke entry now selects the public build. The physical
+  observations above carry forward at their recorded scope; no repeat owner
+  smoke was needed.
 - Carried forward on 2026-12-20 to candidate `cd6d756b`. Its core and every
   smoke cart are byte-identical to the accepted `114fff5` candidate (the core
   SHA-256 is unchanged). The archive digest differs only in
