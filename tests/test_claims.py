@@ -7,6 +7,7 @@ Run: python3 -I tests/test_claims.py
 import hashlib
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,49 @@ INTERRUPT_SCOPE = (
 )
 EXCLUSIONS = "audio,retail-interrupt-timing,hardware"
 HEADER = "name\tcommit\tdelivers\tlimits"
+
+DOCS = ROOT / "docs"
+WHOOSH = DOCS / "reference-whoosh-explanation.md"
+PRIVATE_PATH = re.compile(r"\.(?:local|planning|gsd)(?![a-z0-9])", re.I)
+HEX40 = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{40}(?![0-9a-fA-F])")
+HEX64 = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")
+# Agreement language a whoosh passage must negate: a positive claim of a match.
+WHOOSH_AGREEMENT = re.compile(
+    r"\b(?:match(?:es|ed|ing)?|agree(?:s|d|ment)?|identical|equal(?:s|ed|ly)?|"
+    r"same|sample-exact|bit-exact)\b",
+    re.I,
+)
+WHOOSH_NEGATION = re.compile(
+    r"(?:n't|\b(?:no|not|never|none|nothing|unclaimed|without|cannot)\b)", re.I
+)
+
+
+def clause_prefix(text: str, start: int) -> str:
+    """Text from the nearest clause boundary to the match.
+
+    A negation only excuses the clause it sits in, so "does not match; the
+    whoosh agrees" still flags the second clause. A soft line wrap is not a
+    clause boundary.
+    """
+    window = text[max(0, start - 120):start]
+    boundary = max(window.rfind(sep) for sep in (";", ".", ":"))
+    return window[boundary + 1:] if boundary != -1 else window
+
+
+def whoosh_agreement_offences(text: str) -> list[str]:
+    """Passages that pair the whoosh with agreement language and do not negate it."""
+    offences = []
+    for block in re.split(r"\n\s*\n", text):
+        if "whoosh" not in block.lower():
+            continue
+        for match in WHOOSH_AGREEMENT.finditer(block):
+            if WHOOSH_NEGATION.search(clause_prefix(block, match.start())):
+                continue
+            line = block.count("\n", 0, match.start()) + 1
+            snippet = block.splitlines()[line - 1]
+            offences.append(f"line {line}: {snippet.strip()!r}")
+            break
+    return offences
 
 
 def registry_rows() -> list[tuple[str, str, str, str]]:
@@ -340,6 +384,74 @@ class Writer(ClaimCase):
         )
         self.assertEqual(values["candidate_sha256"], sha256(self.candidate.read_bytes()))
         self.assertEqual(values["program_sha256"], sha256(self.program.read_bytes()))
+
+
+class WhooshExplanation(unittest.TestCase):
+    """The whoosh note explains the divergence and never claims a match."""
+
+    def setUp(self) -> None:
+        self.text = WHOOSH.read_text(encoding="utf-8")
+
+    def test_note_names_the_cause_the_falsifier_and_the_onset_separation(self) -> None:
+        for token in (
+            "Music Maker startup whoosh comparison",
+            "2026-12-18",
+            "700-1500 Hz",
+            "boxcar",
+            "resampling",
+            "noise-only",
+            "0.9 to 1.1",
+            "disprov",
+            "onset",
+            "one frame",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, self.text)
+
+    def test_note_has_an_unclaimed_section(self) -> None:
+        self.assertRegex(self.text, r"(?m)^## Unclaimed$")
+        section = self.text[self.text.index("## Unclaimed"):].lower()
+        for scope in ("audio", "retail interrupt timing", "hardware"):
+            with self.subTest(scope=scope):
+                self.assertIn(scope, section)
+
+    def test_note_carries_no_private_path_or_identity_literal(self) -> None:
+        self.assertEqual(PRIVATE_PATH.findall(self.text), [])
+        self.assertEqual(HEX40.findall(self.text), [])
+        self.assertEqual(HEX64.findall(self.text), [])
+
+    def test_note_does_not_assert_agreement(self) -> None:
+        self.assertEqual(whoosh_agreement_offences(self.text), [])
+
+    def test_project_docs_never_assert_a_whoosh_match(self) -> None:
+        offences = []
+        for path in sorted(DOCS.rglob("*.md")):
+            offences.extend(
+                f"{path.relative_to(ROOT)}: {offence}"
+                for offence in whoosh_agreement_offences(path.read_text(encoding="utf-8"))
+            )
+        self.assertEqual(offences, [])
+
+    def test_scan_catches_a_positive_agreement_assertion(self) -> None:
+        for phrase in (
+            "The candidate whoosh matches the reference.",
+            "The whoosh is identical to the reference.",
+            "Agreement between the candidate and the reference whoosh is established.",
+            "The whoosh equals the reference.",
+            "The whoosh is a sample-exact copy.",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertTrue(whoosh_agreement_offences(phrase), phrase)
+
+    def test_scan_allows_a_negated_agreement_assertion(self) -> None:
+        for phrase in (
+            "The whoosh does not match the reference.",
+            "This note never claims the whoosh is identical.",
+            "No agreement between the candidate and the reference whoosh is asserted.",
+            "Unclaimed: the whoosh is not sample-exact.",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(whoosh_agreement_offences(phrase), [])
 
 
 if __name__ == "__main__":

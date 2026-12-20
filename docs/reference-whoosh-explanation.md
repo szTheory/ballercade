@@ -5,13 +5,13 @@ startup whoosh and the reference whoosh. It is an explanation, not a claim
 record, and it does not assert agreement between the two.
 
 Evidence identifier: the Music Maker startup whoosh comparison of 2026-12-18.
-That comparison measured the same 4.995458 s cold-boot clip on both sides,
+That comparison measured one 4.995458 s cold-boot clip on both sides,
 239782 samples at 48 kHz mono, ending before the first key.
 
 ## Observation
 
 The candidate whoosh is present at the reference level, but it is not a close
-waveform or envelope match. These are candidate/reference values over the same
+waveform or envelope match. These are candidate/reference values over that
 clip:
 
 | Measurement | Value |
@@ -48,13 +48,13 @@ therefore not the source of the spectral excess.
 With the register writes equal, the surviving difference is how each side turns
 those writes into samples. The candidate averages each output sample: it sums
 the sound level over each sample's T-states and divides by the count, a boxcar
-average over the downsampling span. MAME filters as it resamples. The comparison
-tool smooths both sides over the same six-sample span before correlating,
-because that narrows the difference on wideband noise; see the smoothing comment
-in `tools/reference/compare-audio.py`. A boxcar average and a filtered
-resampler have different frequency responses, and a boxcar average passes more
-energy just below the band edge, which is consistent with the 700-1500 Hz
-excess.
+average over the downsampling span. MAME filters as it resamples, a filtered
+resampling rather than an average. The comparison tool smooths both sides over
+the same six-sample span before correlating, because that narrows the difference
+on wideband noise; see the smoothing comment in
+`tools/reference/compare-audio.py`. A boxcar average and a filtered resampler
+have different frequency responses, and a boxcar average passes more energy
+just below the band edge, which is consistent with the 700-1500 Hz excess.
 
 ## What would disprove this
 
@@ -64,8 +64,8 @@ register writes gives a candidate/reference 700-1500 Hz band energy ratio within
 the excess would need another cause.
 
 The onset difference has its own falsifier, separate from the envelope and
-spectrum: a matched cold boot whose first sound-register write lands within one
-frame of the reference. If that holds, the onset gap is not a timing cause.
+spectrum: a matched cold boot whose first sound-register write lands within
+one frame of the reference. If that holds, the onset gap is not a timing cause.
 
 ## Unclaimed
 
