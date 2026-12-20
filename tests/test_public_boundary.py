@@ -28,6 +28,11 @@ SCOPE = (
     "Reference-verified only: screen RAM, palette and port 0x08 value equal the "
     "pinned reference at the compared points of the named generated program."
 )
+INTERRUPT_SCOPE = (
+    "Reference-verified only: the interrupt counter at screen address 0x4003 and "
+    "the screen RAM and palette equal the pinned reference at the compared points "
+    "of the shared graphics cart."
+)
 EXCLUSIONS = "audio,retail-interrupt-timing,hardware"
 BOOT = "smoke/system/ballercade-boot.bin"
 CART = "smoke/ballercade-cart.bin"
@@ -594,14 +599,17 @@ class ClaimRecordFormat(ClaimRunner):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         lines = README.read_text().split("\n")
-        for key, literal, constant in (
-            ("scope=", SCOPE, module.SCOPE), ("exclusions=", EXCLUSIONS, module.EXCLUSIONS),
-        ):
-            with self.subTest(key):
-                found = [line for line in lines if line.startswith(key)]
-                self.assertEqual(len(found), 1)
-                self.assertEqual(found[0][len(key):], literal)
-                self.assertEqual(constant, literal)
+        scopes = {"magic-corpus": SCOPE, "interrupt-comparison": INTERRUPT_SCOPE}
+        self.assertEqual(module.SCOPES, scopes)
+        scope_lines = [line for line in lines if line.startswith("scope=")]
+        self.assertEqual(len(scope_lines), len(scopes))
+        for kind, sentence in scopes.items():
+            with self.subTest(kind):
+                matching = [line for line in scope_lines if line == "scope=" + sentence]
+                self.assertEqual(len(matching), 1)
+        exclusions = [line for line in lines if line.startswith("exclusions=")]
+        self.assertEqual(exclusions, ["exclusions=" + EXCLUSIONS])
+        self.assertEqual(module.EXCLUSIONS, EXCLUSIONS)
 
 
 class ClaimRecordCurrency(ClaimRunner):
