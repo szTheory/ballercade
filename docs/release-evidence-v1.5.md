@@ -13,11 +13,11 @@ is not part of the candidate package; the package inventory stays at schema v5.
 
 ~~~text
 status: accepted
-candidate_source_sha: 114fff5a71f630f160d7ac9ab3fca9010c737a54
-candidate_archive_sha256: 6e5500b8736928f82b67e9c70cd9d81317397c3d60c6cb5141cf7647b95acee6
+candidate_source_sha: f6efd30c7d0eedc7f197a2d6071507a7f5cb00a1
+candidate_archive_sha256: cf50f64560581cb4281a66d3459cb10afe4b90f22823116345a345dfe1a4736a
 candidate_core_sha256: 63aab1d1ea6be258022d2c9a937d6808c24105db6af7c8af2c2768af682b6328
-candidate_run_id: 50552657254
-candidate_artifact_id: 17336095658
+candidate_run_id: 50577538172
+candidate_artifact_id: 17346466101
 steamos_version: 3.9.8
 retroarch_version: 1.22.2 Flatpak
 es_de_version: 3.5.0 r52
@@ -50,6 +50,12 @@ public_download_verified: pending
   routing were not separately observed on the pad; those behaviors rest on the
   scripted tests only.
 - Isolated override reported `reason=map`; the map was removed afterwards.
+- Carried forward on 2026-12-20 to candidate `f6efd30c`. Its core and every
+  smoke cart are byte-identical to the accepted `114fff5` candidate (the core
+  SHA-256 is unchanged). The archive digest differs only in
+  `docs/steam-deck-candidate.md` (the release-path section), `SHA256SUMS` and
+  the manifest's source SHA, so the host observations above apply to the same
+  running bytes.
 
 ## Status meanings
 
