@@ -1,2 +1,3 @@
 data/** text eol=lf
 src/content/control_table.inc text eol=lf
+docs/control-profiles.md text eol=lf

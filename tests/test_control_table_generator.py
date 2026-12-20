@@ -106,7 +106,8 @@ class GeneratorCase(unittest.TestCase):
         mame = mame_xml(size=7376)
         mame_path, pin, assignments, generated = self.inputs(xml=mame)
         assignments.write_text(
-            "test-game\tdefault\tdata/controls/README.md\n", encoding="utf-8")
+            "test-game\tdefault\tdata/controls/README.md\n",
+            encoding="utf-8", newline="\n")
         result = subprocess.run(
             [sys.executable, "-I", str(GENERATOR),
              "--mame", str(mame_path), "--pin", str(pin),
@@ -155,6 +156,16 @@ class GeneratorCase(unittest.TestCase):
         self.assertIn(
             "| Qualified \\| Game | title-preset "
             "| mame:bbbbbbbb:qualified-game;assign:title-preset |", text)
+
+    def test_crlf_doc_checkout_is_not_stale(self) -> None:
+        # A Windows checkout may carry CRLF; the generated block is LF. An
+        # otherwise identical doc must not fail the check on that platform.
+        path = self.doc()
+        result = self.run_with(["--doc", str(path)])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+        result = self.run_with(["--check-doc", str(path)])
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_stale_doc_block_is_refused(self) -> None:
         begin = "<!-- BEGIN GENERATED CONTROL TABLE: tools/generate-control-table.py -->"

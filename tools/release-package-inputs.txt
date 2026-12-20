@@ -9,6 +9,7 @@
 # docs/release-notes-v1.5.md, other docs, .planning, and the workflows other
 # than the candidate builder. None of them reaches the archive.
 CMakeLists.txt
+.gitattributes
 cmake/**
 core/**
 data/**
