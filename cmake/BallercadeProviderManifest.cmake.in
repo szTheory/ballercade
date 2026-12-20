@@ -1,0 +1,47 @@
+# Ballercade provider manifest writer.
+#
+# Configured with @ONLY and installed as an install-time script. It runs after
+# the upstream archive install, hashes the installed archive and writes a
+# sorted, deterministic provenance record beside the provider marker.
+#
+# Every install directory and archive prefix/suffix below is substituted at
+# configure time, so only the prefix itself is a runtime reference. No producer,
+# build, staging or checkout path is ever recorded. An absolute
+# CMAKE_INSTALL_LIBDIR/DATADIR is substituted without the install prefix; a
+# relative one is joined to the prefix this install is actually using, so
+# `cmake --install --prefix` writes the manifest where the files landed.
+
+if(@BALLERCADE_PROVIDER_LIBDIR_ABSOLUTE@)
+  set(_ballercade_libdir "@BALLERCADE_PROVIDER_LIBDIR@")
+else()
+  set(_ballercade_libdir
+    "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/@BALLERCADE_PROVIDER_LIBDIR@")
+endif()
+set(_ballercade_archive
+  "${_ballercade_libdir}/@CMAKE_STATIC_LIBRARY_PREFIX@libfuturo@CMAKE_STATIC_LIBRARY_SUFFIX@")
+if(NOT EXISTS "${_ballercade_archive}")
+  message(FATAL_ERROR
+    "Ballercade provider manifest: the installed archive is missing: ${_ballercade_archive}")
+endif()
+file(SHA256 "${_ballercade_archive}" _ballercade_archive_sha256)
+
+if(@BALLERCADE_PROVIDER_DATADIR_ABSOLUTE@)
+  set(_ballercade_manifest_dir "@BALLERCADE_PROVIDER_DATADIR@/libfuturo")
+else()
+  set(_ballercade_manifest_dir
+    "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/@BALLERCADE_PROVIDER_DATADIR@/libfuturo")
+endif()
+file(MAKE_DIRECTORY "${_ballercade_manifest_dir}")
+file(WRITE "${_ballercade_manifest_dir}/provider-manifest.txt"
+"archive_sha256=${_ballercade_archive_sha256}
+behavior_revision_v1=@BALLERCADE_PROVIDER_BEHAVIOR_V1@
+behavior_revision_v2=@BALLERCADE_PROVIDER_BEHAVIOR_V2@
+libfuturo_commit=@BALLERCADE_LIBFUTURO_COMMIT@
+nesturbator_commit=@BALLERCADE_NESTURBATOR_COMMIT@
+notices=LICENSE,@BALLERCADE_PROVIDER_NOTICE_DIR@/licenses/ballercade/LICENSE,@BALLERCADE_PROVIDER_NOTICE_DIR@/licenses/ballercade/THIRD-PARTY-NOTICES.md,@BALLERCADE_PROVIDER_NOTICE_DIR@/licenses/libfuturo/LICENSE,@BALLERCADE_PROVIDER_NOTICE_DIR@/licenses/nesturbator/LICENSE,@BALLERCADE_PROVIDER_NOTICE_DIR@/licenses/nesturbator/THIRD-PARTY-NOTICES.md
+package_version=@BALLERCADE_PROVIDER_PACKAGE_VERSION@
+patch_sha256=@BALLERCADE_PROVIDER_PATCH_SHA256@
+profile_ids=@BALLERCADE_PROVIDER_PROFILE_IDS@
+provider=ballercade
+z80_sha256=@BALLERCADE_Z80_SHA256@
+")

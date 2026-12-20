@@ -4,6 +4,7 @@
 #endif
 
 #include "ballercade.h"
+#include "content.h"
 #include "graphics_cart.h"
 #include "libretro.h"
 
@@ -33,6 +34,18 @@ _Static_assert(GRAPHICS_CART_BYTES == BALLERCADE_CART_BYTES,
 
 #define CHECK(condition) do { if (!(condition)) { \
     fprintf(stderr, "ASSERTION: %s:%d: %s\n", __FILE__, __LINE__, #condition); \
+    goto cleanup; \
+} } while (0)
+
+/* Marked assertions name the control rule they guard so the mutation harness
+   can tell an intended kill from an unrelated crash. */
+#define REQUIRE_MARKED(marker, condition) do { if (!(condition)) { \
+    fprintf(stderr, "ASSERTION: " #marker " %s:%d: %s\n", __FILE__, __LINE__, #condition); \
+    return false; \
+} } while (0)
+
+#define CHECK_MARKED(marker, condition) do { if (!(condition)) { \
+    fprintf(stderr, "ASSERTION: " #marker " %s:%d: %s\n", __FILE__, __LINE__, #condition); \
     goto cleanup; \
 } } while (0)
 
@@ -92,6 +105,7 @@ typedef struct retro_api {
 
 typedef struct frontend_observer {
     unsigned joypad_buttons;
+    unsigned joypad_buttons2;
     unsigned number_row;
     unsigned number_pad;
     bool polled_this_run;
@@ -121,8 +135,12 @@ static unsigned pixel_format_calls;
 static unsigned system_directory_calls;
 static unsigned screen_messages;
 static unsigned log_errors;
+static unsigned warn_logs;
+static unsigned info_logs;
 static char screen_message[256];
 static char log_message[256];
+static char warn_message[256];
+static char info_message[256];
 
 static void RETRO_CALLCONV frontend_log(enum retro_log_level level, const char *format, ...) {
     va_list arguments;
@@ -130,9 +148,73 @@ static void RETRO_CALLCONV frontend_log(enum retro_log_level level, const char *
     (void)vsnprintf(log_message, sizeof(log_message), format, arguments);
     va_end(arguments);
     if (level == RETRO_LOG_ERROR) log_errors++;
+    if (level == RETRO_LOG_WARN) {
+        warn_logs++;
+        (void)snprintf(warn_message, sizeof(warn_message), "%s", log_message);
+    }
+    if (level == RETRO_LOG_INFO) {
+        info_logs++;
+        (void)snprintf(info_message, sizeof(info_message), "%s", log_message);
+    }
 }
 static enum retro_pixel_format negotiated_pixel_format;
 static const struct retro_input_descriptor *input_descriptors;
+
+/* Core-option fakes. The default is a V2 frontend that reads back "auto", so
+   an ordinary load resolves through the shipped table. */
+static unsigned core_options_version = 2u;
+static bool support_core_options = true;
+static unsigned option_command;
+static unsigned option_registrations;
+static char registered_option_key[64];
+static char registered_option_values[8][64];
+static unsigned registered_option_value_count;
+static char registered_option_default[64];
+static const char *control_option_value = "auto";
+static bool support_get_variable = true;
+static unsigned get_variable_calls;
+
+static void record_option_definition(const char *key,
+                                     const struct retro_core_option_value *values,
+                                     const char *default_value) {
+    option_registrations++;
+    (void)snprintf(registered_option_key, sizeof(registered_option_key), "%s",
+                   key != NULL ? key : "");
+    registered_option_value_count = 0u;
+    if (values != NULL) {
+        for (size_t i = 0u; i < 8u && values[i].value != NULL; i++) {
+            (void)snprintf(registered_option_values[i],
+                           sizeof(registered_option_values[i]), "%s", values[i].value);
+            registered_option_value_count++;
+        }
+    }
+    (void)snprintf(registered_option_default, sizeof(registered_option_default), "%s",
+                   default_value != NULL ? default_value : "");
+}
+
+static void record_variables(const struct retro_variable *variables) {
+    option_registrations++;
+    (void)snprintf(registered_option_key, sizeof(registered_option_key), "%s",
+                   variables[0].key != NULL ? variables[0].key : "");
+    registered_option_value_count = 0u;
+    const char *list = variables[0].value != NULL ? strstr(variables[0].value, "; ") : NULL;
+    if (list != NULL) {
+        const char *start = list + 2;
+        while (*start != '\0' && registered_option_value_count < 8u) {
+            const char *end = strchr(start, '|');
+            size_t length = end != NULL ? (size_t)(end - start) : strlen(start);
+            if (length >= sizeof(registered_option_values[0]))
+                length = sizeof(registered_option_values[0]) - 1u;
+            memcpy(registered_option_values[registered_option_value_count], start, length);
+            registered_option_values[registered_option_value_count][length] = '\0';
+            registered_option_value_count++;
+            if (end == NULL) break;
+            start = end + 1;
+        }
+    }
+    (void)snprintf(registered_option_default, sizeof(registered_option_default), "%s",
+                   registered_option_value_count > 0u ? registered_option_values[0] : "");
+}
 
 #define RESOLVE(member, symbol_name) do { \
     void *symbol_address = dlsym(module, symbol_name); \
@@ -212,6 +294,60 @@ static bool make_system_directory(char directory[SYSTEM_PATH_CAPACITY],
     return false;
 }
 
+static bool control_map_path(const char *directory, char path[SYSTEM_PATH_CAPACITY]) {
+    int written = snprintf(path, SYSTEM_PATH_CAPACITY, "%s/%s", directory,
+                           BALLERCADE_CONTROL_MAP_FILENAME);
+    return written > 0 && (size_t)written < SYSTEM_PATH_CAPACITY;
+}
+
+static bool write_control_map(const char *directory, const char *text,
+                              char path[SYSTEM_PATH_CAPACITY]) {
+    if (!control_map_path(directory, path)) return false;
+    return write_file(path, (const uint8_t *)text, strlen(text));
+}
+
+static bool write_repeated_map(const char *path, const char *hex, unsigned lines) {
+    FILE *file = fopen(path, "wb");
+    if (file == NULL) return false;
+    bool ok = true;
+    for (unsigned i = 0u; i < lines; i++)
+        if (fprintf(file, "sha1 %s default\n", hex) < 0) ok = false;
+    if (fclose(file) != 0) ok = false;
+    return ok;
+}
+
+/* Exactly 64 KiB of valid lines followed by one byte, so truncation is the
+   only condition the adapter reports. */
+static bool write_truncated_map(const char *path, const char *line, size_t line_bytes) {
+    FILE *file = fopen(path, "wb");
+    if (file == NULL) return false;
+    bool ok = true;
+    for (unsigned i = 0u; i < BALLERCADE_CONTROL_MAP_LINES; i++)
+        if (fwrite(line, 1u, line_bytes, file) != line_bytes) ok = false;
+    if (fputc('x', file) == EOF) ok = false;
+    if (fclose(file) != 0) ok = false;
+    return ok;
+}
+
+/* 255 complete lines followed by a malformed line long enough that the 64 KiB
+   boundary falls inside it, so the prefix ends mid-line. */
+static bool write_midline_truncated_map(const char *path, const char *line) {
+    FILE *file = fopen(path, "wb");
+    if (file == NULL) return false;
+    bool ok = true;
+    for (unsigned i = 0u; i < BALLERCADE_CONTROL_MAP_LINES - 1u; i++)
+        if (fwrite(line, 1u, BALLERCADE_CONTROL_MAP_LINE_BYTES, file) !=
+            BALLERCADE_CONTROL_MAP_LINE_BYTES)
+            ok = false;
+    static const char partial[] = "not a map line";
+    if (fwrite(partial, 1u, sizeof(partial) - 1u, file) != sizeof(partial) - 1u) ok = false;
+    for (unsigned i = 0u; i < BALLERCADE_CONTROL_MAP_LINE_BYTES; i++)
+        if (fputc(' ', file) == EOF) ok = false;
+    if (fputc('\n', file) == EOF) ok = false;
+    if (fclose(file) != 0) ok = false;
+    return ok;
+}
+
 static bool frontend_environment(unsigned command, void *data) {
     if (command == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT) {
         if (data == NULL) return false;
@@ -240,6 +376,45 @@ static bool frontend_environment(unsigned command, void *data) {
         if (message == NULL || message->msg == NULL || message->frames == 0u) return false;
         screen_messages++;
         (void)snprintf(screen_message, sizeof(screen_message), "%s", message->msg);
+        return true;
+    }
+    if (command == RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION) {
+        if (data == NULL) return false;
+        if (!support_core_options) return false;
+        *(unsigned *)data = core_options_version;
+        return true;
+    }
+    if (command == RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2) {
+        const struct retro_core_options_v2 *options = data;
+        if (options == NULL || options->definitions == NULL ||
+            options->definitions[0].key == NULL) return false;
+        option_command = command;
+        record_option_definition(options->definitions[0].key,
+                                 options->definitions[0].values,
+                                 options->definitions[0].default_value);
+        return true;
+    }
+    if (command == RETRO_ENVIRONMENT_SET_CORE_OPTIONS) {
+        const struct retro_core_option_definition *options = data;
+        if (options == NULL || options[0].key == NULL) return false;
+        option_command = command;
+        record_option_definition(options[0].key, options[0].values,
+                                 options[0].default_value);
+        return true;
+    }
+    if (command == RETRO_ENVIRONMENT_SET_VARIABLES) {
+        const struct retro_variable *variables = data;
+        if (variables == NULL || variables[0].key == NULL) return false;
+        option_command = command;
+        record_variables(variables);
+        return true;
+    }
+    if (command == RETRO_ENVIRONMENT_GET_VARIABLE) {
+        struct retro_variable *variable = data;
+        if (variable == NULL) return false;
+        get_variable_calls++;
+        if (!support_get_variable) return false;
+        variable->value = control_option_value;
         return true;
     }
     return false;
@@ -290,12 +465,17 @@ static void frontend_input_poll(void) {
 static int16_t frontend_input_state(unsigned port, unsigned device,
                                     unsigned index, unsigned id) {
     if (!observer.polled_this_run) observer.bad_input_order++;
-    if (port != 0u || index != 0u) {
+    if (port > 1u || index != 0u) {
+        observer.bad_input_query++;
+        return 0;
+    }
+    if (device == RETRO_DEVICE_KEYBOARD && port != 0u) {
         observer.bad_input_query++;
         return 0;
     }
     if (device == RETRO_DEVICE_JOYPAD) {
         observer.state_calls++;
+        unsigned buttons = port == 0u ? observer.joypad_buttons : observer.joypad_buttons2;
         switch (id) {
             case RETRO_DEVICE_ID_JOYPAD_UP:
             case RETRO_DEVICE_ID_JOYPAD_DOWN:
@@ -313,7 +493,7 @@ static int16_t frontend_input_state(unsigned port, unsigned device,
             case RETRO_DEVICE_ID_JOYPAD_START:
             case RETRO_DEVICE_ID_JOYPAD_L3:
             case RETRO_DEVICE_ID_JOYPAD_R3:
-                return (observer.joypad_buttons & (1u << id)) != 0u;
+                return (buttons & (1u << id)) != 0u;
         }
     } else if (device == RETRO_DEVICE_KEYBOARD) {
         observer.keyboard_calls++;
@@ -368,6 +548,23 @@ static uint32_t observed_pixel(unsigned x, unsigned y) {
     return pixel;
 }
 
+/* Maps a rendered pixel back to the witness program's 2-bit palette index. */
+static unsigned observed_color_index(unsigned x, unsigned y) {
+    static const uint32_t colors[] = {0x000000, 0x494949, 0x929292, 0xffffff};
+    uint32_t actual = observed_pixel(x, y);
+    for (unsigned i = 0; i < 4u; i++)
+        if (actual == colors[i]) return i;
+    return 4u;
+}
+
+/* Reconstructs one packed witness byte from the four pixels that show it. */
+static uint8_t observed_screen_byte(unsigned offset) {
+    unsigned value = 0u;
+    for (unsigned pixel = 0; pixel < 4u; pixel++)
+        value = (value << 2) | observed_color_index(offset * 4u + pixel, 0u);
+    return (uint8_t)value;
+}
+
 static bool run_and_compare_frame(const retro_api *api, ballercade_machine *baseline,
                                   bool frontend_right, bool frontend_trigger,
                                   bool native_right, bool native_trigger,
@@ -385,7 +582,7 @@ static bool run_and_compare_frame(const retro_api *api, ballercade_machine *base
     api->run();
 
     REQUIRE(observer.poll_calls == 1u);
-    REQUIRE(observer.state_calls == (expect_input_queries ? 15u : 0u));
+    REQUIRE(observer.state_calls == (expect_input_queries ? 30u : 0u));
     REQUIRE(observer.keyboard_calls == (expect_input_queries ? 20u : 0u));
     REQUIRE(observer.bad_input_order == 0u);
     REQUIRE(observer.bad_input_query == 0u);
@@ -417,11 +614,32 @@ static bool no_frontend_delivery(void) {
            observer.scalar_calls == 0u;
 }
 
+/* Shows the keypad columns, guest ports 0..3 and both dials as packed screen
+   bytes 0..9, so a frame's guest input is readable from the rendered pixels. */
+static const uint8_t mapping_program[] = {
+    0x3e, 0x02, 0xd3, 0x01,       /* Palette index 1, intensity 2. */
+    0x3e, 0x04, 0xd3, 0x02,       /* Palette index 2, intensity 4. */
+    0x3e, 0x07, 0xd3, 0x03,       /* Palette index 3, intensity 7. */
+    0xdb, 0x14, 0x32, 0x00, 0x40, /* Column 0. */
+    0xdb, 0x15, 0x32, 0x01, 0x40, /* Column 1. */
+    0xdb, 0x16, 0x32, 0x02, 0x40, /* Column 2. */
+    0xdb, 0x17, 0x32, 0x03, 0x40, /* Column 3. */
+    0xdb, 0x10, 0x32, 0x04, 0x40, /* Guest port 0. */
+    0xdb, 0x11, 0x32, 0x05, 0x40, /* Guest port 1. */
+    0xdb, 0x12, 0x32, 0x06, 0x40, /* Guest port 2. */
+    0xdb, 0x13, 0x32, 0x07, 0x40, /* Guest port 3. */
+    0xdb, 0x1c, 0x32, 0x08, 0x40, /* Player-one knob. */
+    0xdb, 0x1d, 0x32, 0x09, 0x40, /* Player-two knob. */
+    0xc3, 0x0c, 0x20              /* Poll again. */
+};
+
 static bool check_input_frame(const retro_api *api, unsigned number_row,
                               unsigned number_pad, unsigned joypad,
                               uint32_t expected_matrix, uint8_t expected_switches) {
     static const uint32_t colors[] = {0x000000, 0x494949, 0x929292, 0xffffff};
+    unsigned joypad2 = observer.joypad_buttons2;
     memset(&observer, 0, sizeof(observer));
+    observer.joypad_buttons2 = joypad2;
     observer.number_row = number_row;
     observer.number_pad = number_pad;
     observer.joypad_buttons = joypad;
@@ -442,6 +660,61 @@ static bool check_input_frame(const retro_api *api, unsigned number_row,
     }
     for (unsigned pixel = 0; pixel < 12u; pixel++)
         REQUIRE(observed_pixel(20u + pixel, 0u) == colors[0]);
+    return true;
+}
+
+/* Runs one frame with both pads, then reads the keypad columns, all four guest
+   ports and both dials back from the witness program's screen bytes. */
+static bool players_frame(const retro_api *api, unsigned joypad1, unsigned joypad2,
+                          unsigned number_row, unsigned number_pad,
+                          uint32_t expected_keypad, const uint8_t expected_ports[4],
+                          uint8_t expected_knob0, uint8_t expected_knob1) {
+    memset(&observer, 0, sizeof(observer));
+    observer.joypad_buttons = joypad1;
+    observer.joypad_buttons2 = joypad2;
+    observer.number_row = number_row;
+    observer.number_pad = number_pad;
+    api->run();
+    REQUIRE(observer.poll_calls == 1u && observer.bad_input_order == 0u &&
+            observer.bad_input_query == 0u && observer.bad_video == 0u &&
+            observer.video_calls == 1u);
+    /* One poll and thirty joypad state calls per two-pad frame. The keyboard
+       loop short-circuits the numeric-pad query when a number-row digit is
+       already held, so its call count is not fixed. */
+    REQUIRE(observer.state_calls == 30u);
+    REQUIRE(observer.keyboard_calls >= 19u && observer.keyboard_calls <= 20u);
+    for (unsigned column = 0; column < 4u; column++)
+        REQUIRE(observed_screen_byte(column) ==
+                (uint8_t)((expected_keypad >> (6u * column)) & 0x3fu));
+    for (unsigned port = 0; port < 4u; port++)
+        REQUIRE(observed_screen_byte(4u + port) == expected_ports[port]);
+    REQUIRE(observed_screen_byte(8u) == expected_knob0);
+    REQUIRE(observed_screen_byte(9u) == expected_knob1);
+    return true;
+}
+
+/* Runs one frame under an unsupported device: neutral guest input, one
+   delivered video and audio frame, and the expected refusal counts. */
+static bool refusal_frame(const retro_api *api, unsigned joypad1, unsigned joypad2,
+                          unsigned expected_messages, unsigned expected_errors) {
+    memset(&observer, 0, sizeof(observer));
+    observer.joypad_buttons = joypad1;
+    observer.joypad_buttons2 = joypad2;
+    api->run();
+    REQUIRE(observer.poll_calls == 1u);
+    REQUIRE(observer.state_calls == 0u && observer.keyboard_calls == 0u);
+    REQUIRE(observer.bad_input_query == 0u);
+    REQUIRE(observer.video_calls == 1u && observer.bad_video == 0u);
+    REQUIRE(observer.batch_calls == 1u && observer.scalar_calls == 0u);
+    REQUIRE(observer.bad_audio == 0u && observer.audio_frames > 0u);
+    REQUIRE(screen_messages == expected_messages);
+    REQUIRE(log_errors == expected_errors);
+    for (unsigned column = 0; column < 4u; column++)
+        REQUIRE(observed_screen_byte(column) == 0u);
+    for (unsigned port = 0; port < 4u; port++)
+        REQUIRE(observed_screen_byte(4u + port) == 0u);
+    REQUIRE(observed_screen_byte(8u) == 128u);
+    REQUIRE(observed_screen_byte(9u) == 128u);
     return true;
 }
 
@@ -491,10 +764,21 @@ static bool check_knob(const retro_api *api, const struct retro_game_info *game)
     for (unsigned n = 0; n < 70u; n++) REQUIRE(knobs_read(api, down2, 255u, n < 63u ? 126u - 2u * n : 0u));
     api->set_controller_port_device(0u, RETRO_DEVICE_KEYBOARD);
     REQUIRE(knobs_read(api, up2, 255u, 0u));
+    /* An unsupported device refuses once and continues on neutral input. */
+    screen_messages = 0u;
+    log_errors = 0u;
+    screen_message[0] = '\0';
+    log_message[0] = '\0';
     api->set_controller_port_device(0u, RETRO_DEVICE_NONE);
     REQUIRE(knobs_read(api, down, 128u, 128u));
+    REQUIRE(screen_messages == 1u && log_errors == 1u);
+    REQUIRE(strstr(screen_message, "unsupported controller device") != NULL);
+    REQUIRE(strstr(log_message, "unsupported controller device") != NULL);
     api->set_controller_port_device(0u, RETRO_DEVICE_JOYPAD);
+    screen_messages = 0u;
+    log_errors = 0u;
     REQUIRE(knobs_read(api, 0u, 255u, 0u));
+    REQUIRE(screen_messages == 0u && log_errors == 0u);
     REQUIRE(api->load_game(game));
     REQUIRE(knobs_read(api, 0u, 128u, 128u));
     static const struct { unsigned button; const char *label; } turns[] = {
@@ -576,29 +860,29 @@ static bool check_keypad_banks(const retro_api *api) {
         for (size_t m = 0; m < sizeof(modifiers) / sizeof(modifiers[0]); m++) {
             REQUIRE(check_input_frame(api, 0u, 0u, modifiers[m] | numbers[i].buttons,
                                       keypad, 0u));
-            REQUIRE(observer.state_calls == 15u && observer.keyboard_calls == 20u);
+            REQUIRE(observer.state_calls == 30u && observer.keyboard_calls == 20u);
         }
         /* The same input without the modifier is ordinary play again. */
         REQUIRE(check_input_frame(api, 0u, 0u, numbers[i].buttons,
                                   numbers[i].released_keypad,
                                   numbers[i].released_switches));
-        REQUIRE(observer.state_calls == 15u && observer.keyboard_calls == 20u);
+        REQUIRE(observer.state_calls == 30u && observer.keyboard_calls == 20u);
     }
     /* Every functions-bank key. */
     for (size_t i = 0; i < sizeof(functions) / sizeof(functions[0]); i++) {
         uint32_t keypad = UINT32_C(1) << functions[i].keypad_bit;
         REQUIRE(check_input_frame(api, 0u, 0u, r3 | functions[i].buttons, keypad, 0u));
-        REQUIRE(observer.state_calls == 15u && observer.keyboard_calls == 20u);
+        REQUIRE(observer.state_calls == 30u && observer.keyboard_calls == 20u);
         REQUIRE(check_input_frame(api, 0u, 0u, functions[i].buttons,
                                   functions[i].released_keypad,
                                   functions[i].released_switches));
-        REQUIRE(observer.state_calls == 15u && observer.keyboard_calls == 20u);
+        REQUIRE(observer.state_calls == 30u && observer.keyboard_calls == 20u);
     }
     /* A modifier alone presses no key and no switch. */
     const unsigned alone[] = {start, l3, r3};
     for (size_t i = 0; i < sizeof(alone) / sizeof(alone[0]); i++) {
         REQUIRE(check_input_frame(api, 0u, 0u, alone[i], 0u, 0u));
-        REQUIRE(observer.state_calls == 15u && observer.keyboard_calls == 20u);
+        REQUIRE(observer.state_calls == 30u && observer.keyboard_calls == 20u);
     }
     /* Both modifiers held give the numbers bank precedence. */
     REQUIRE(check_input_frame(api, 0u, 0u, start | r3 | up, UINT32_C(1) << 16, 0u));
@@ -614,11 +898,11 @@ static bool check_keypad_banks(const retro_api *api) {
     }
     /* Select is never queried, so it cannot change the bank decision. */
     REQUIRE(check_input_frame(api, 0u, 0u, select | up, 0u, 0x01u));
-    REQUIRE(observer.state_calls == 15u);
+    REQUIRE(observer.state_calls == 30u);
     REQUIRE(check_input_frame(api, 0u, 0u, select | x, UINT32_C(1) << 22, 0u));
-    REQUIRE(observer.state_calls == 15u);
+    REQUIRE(observer.state_calls == 30u);
     REQUIRE(check_input_frame(api, 0u, 0u, select | start | up, UINT32_C(1) << 16, 0u));
-    REQUIRE(observer.state_calls == 15u);
+    REQUIRE(observer.state_calls == 30u);
     /* A key held across a bank switch changes meaning once and never latches. */
     static const struct {
         unsigned buttons;
@@ -634,29 +918,13 @@ static bool check_keypad_banks(const retro_api *api) {
     for (size_t i = 0; i < sizeof(transition) / sizeof(transition[0]); i++) {
         REQUIRE(check_input_frame(api, 0u, 0u, transition[i].buttons,
                                   transition[i].keypad, transition[i].switches));
-        REQUIRE(observer.state_calls == 15u && observer.keyboard_calls == 20u);
+        REQUIRE(observer.state_calls == 30u && observer.keyboard_calls == 20u);
     }
     return true;
 }
 
 static bool test_input_mapping(const retro_api *api) {
-    /* Show the keypad columns and port-one switches as adjacent packed screen bytes. */
-    static const uint8_t program[] = {
-        0x3e, 0x02, 0xd3, 0x01,       /* Palette index 1, intensity 2. */
-        0x3e, 0x04, 0xd3, 0x02,       /* Palette index 2, intensity 4. */
-        0x3e, 0x07, 0xd3, 0x03,       /* Palette index 3, intensity 7. */
-        0xdb, 0x14, 0x32, 0x00, 0x40, /* Column 0. */
-        0xdb, 0x15, 0x32, 0x01, 0x40, /* Column 1. */
-        0xdb, 0x16, 0x32, 0x02, 0x40, /* Column 2. */
-        0xdb, 0x17, 0x32, 0x03, 0x40, /* Column 3. */
-        0xdb, 0x10, 0x32, 0x04, 0x40, /* Port-one controller switches. */
-        0xdb, 0x11, 0x32, 0x05, 0x40, /* The other three ports stay zero. */
-        0xdb, 0x12, 0x32, 0x06, 0x40,
-        0xdb, 0x13, 0x32, 0x07, 0x40,
-        0xdb, 0x1c, 0x32, 0x08, 0x40, /* Player-one knob. */
-        0xdb, 0x1d, 0x32, 0x09, 0x40, /* Player-two knob. */
-        0xc3, 0x0c, 0x20              /* Poll again. */
-    };
+    /* Show the keypad columns and guest ports as adjacent packed screen bytes. */
     static const unsigned digit_bits[] = {17, 22, 16, 10, 21, 15, 9, 20, 14, 8};
     static const unsigned menu_buttons[] = {
         RETRO_DEVICE_ID_JOYPAD_X, RETRO_DEVICE_ID_JOYPAD_Y, RETRO_DEVICE_ID_JOYPAD_B
@@ -673,7 +941,7 @@ static bool test_input_mapping(const retro_api *api) {
         {RETRO_DEVICE_ID_JOYPAD_A, 0x10, "Trigger"}
     };
     uint8_t cart[BALLERCADE_CART_BYTES] = {0};
-    memcpy(cart, program, sizeof(program));
+    memcpy(cart, mapping_program, sizeof(mapping_program));
     struct retro_game_info game = {.data = cart, .size = sizeof(cart)};
     REQUIRE(api->load_game(&game));
     for (unsigned digit = 0; digit < 10u; digit++) {
@@ -702,10 +970,20 @@ static bool test_input_mapping(const retro_api *api) {
     REQUIRE(check_input_frame(api, 0u, 0u, 0u, 0u, 0u));
     api->set_controller_port_device(0u, RETRO_DEVICE_KEYBOARD);
     REQUIRE(check_input_frame(api, 1u << 1, 0u, combined, UINT32_C(1) << 22, 0u));
+    screen_messages = 0u;
+    log_errors = 0u;
+    screen_message[0] = '\0';
+    log_message[0] = '\0';
     api->set_controller_port_device(0u, RETRO_DEVICE_NONE);
     REQUIRE(check_input_frame(api, 1u << 1, 1u << 3, combined, 0u, 0u));
     REQUIRE(observer.keyboard_calls == 0u && observer.state_calls == 0u);
+    REQUIRE(screen_messages == 1u && log_errors == 1u);
+    REQUIRE(strstr(screen_message, "unsupported controller device") != NULL);
     api->set_controller_port_device(0u, RETRO_DEVICE_JOYPAD);
+    screen_messages = 0u;
+    log_errors = 0u;
+    REQUIRE(check_input_frame(api, 0u, 0u, 0u, 0u, 0u));
+    REQUIRE(screen_messages == 0u && log_errors == 0u);
     api->set_controller_port_device(1u, RETRO_DEVICE_NONE); /* Other ports are ignored. */
     REQUIRE(check_input_frame(api, 1u << 1, 1u << 3, combined,
                               (UINT32_C(1) << 22) | (UINT32_C(1) << 16) |
@@ -807,18 +1085,99 @@ static bool test_cartridge_extents(const retro_api *api) {
         0x3a, 0x00, 0x30, 0x32, 0x01, 0x40, /* Show byte at 0x3000. */
         0x76                          /* HALT. */
     };
+    static const uint8_t program_2k[] = {
+        0x3e, 0x07, 0xd3, 0x03,       /* Make palette index 3 white. */
+        0x3a, 0xff, 0x27, 0x32, 0x00, 0x40, /* Show byte at 0x27ff. */
+        0x3a, 0x00, 0x28, 0x32, 0x01, 0x40, /* Show byte at 0x2800. */
+        0x76                          /* HALT. */
+    };
+    uint8_t two_k_cart[BALLERCADE_CART_2K_BYTES] = {[0x07ff] = 0xc0u};
     uint8_t short_cart[BALLERCADE_CART_4K_BYTES] = {[0x0fff] = 0xc0u};
     uint8_t full_cart[BALLERCADE_CART_BYTES] = {[0x0fff] = 0xc0u};
+    memcpy(two_k_cart, program_2k, sizeof(program_2k));
     memcpy(short_cart, program, sizeof(program));
     memcpy(full_cart, program, sizeof(program));
     struct retro_game_info full_game = {.data = full_cart, .size = sizeof(full_cart)};
     struct retro_game_info short_game = {.data = short_cart, .size = sizeof(short_cart)};
+    struct retro_game_info two_k_game = {.data = two_k_cart, .size = sizeof(two_k_cart)};
     REQUIRE(api->load_game(&full_game));
     REQUIRE(check_cartridge_frame(api, UINT32_C(0x00000000)));
     REQUIRE(api->load_game(&short_game));
     REQUIRE(check_cartridge_frame(api, UINT32_C(0x00ffffff)));
+    REQUIRE_MARKED(CONTROL_SIZE_ORACLE, api->load_game(&two_k_game));
+    REQUIRE(check_cartridge_frame(api, UINT32_C(0x00ffffff)));
     REQUIRE(api->load_game(&full_game));
     REQUIRE(check_cartridge_frame(api, UINT32_C(0x00000000)));
+    return true;
+}
+
+static bool contains_40_hex(const char *text) {
+    size_t run = 0u;
+    for (const char *p = text; *p != '\0'; p++) {
+        bool hex = (*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f');
+        run = hex ? run + 1u : 0u;
+        if (run >= 40u) return true;
+    }
+    return false;
+}
+
+/* Identity is computed once per load and logged once: a resolved row names the
+   size, the 40-hex identity and its preset id; an unknown cart names only the
+   size. Frames, reset and a misleading path never re-hash or re-resolve. */
+static bool test_identity_logging(const retro_api *api, const uint8_t *cart) {
+    struct retro_game_info game = {.data = cart, .size = BALLERCADE_CART_BYTES};
+
+    info_logs = 0u;
+    info_message[0] = '\0';
+    REQUIRE(api->load_game(&game));
+    REQUIRE(info_logs == 1u);
+    REQUIRE(strstr(info_message, "8192") != NULL);
+    REQUIRE(strstr(info_message, "preset=default") != NULL);
+    REQUIRE(strstr(info_message, "reason=identity") != NULL);
+    REQUIRE(contains_40_hex(info_message));
+
+    /* Frames and reset never recompute or re-log identity. */
+    memset(&observer, 0, sizeof(observer));
+    api->run();
+    api->reset();
+    REQUIRE(info_logs == 1u);
+
+    /* The bytes, not the path, resolve the row. */
+    struct retro_game_info misleading = {
+        .path = "wizard-of-wor.bin",
+        .data = cart,
+        .size = BALLERCADE_CART_BYTES
+    };
+    info_logs = 0u;
+    info_message[0] = '\0';
+    REQUIRE(api->load_game(&misleading));
+    REQUIRE(info_logs == 1u);
+    REQUIRE(strstr(info_message, "preset=default") != NULL);
+    REQUIRE(strstr(info_message, "reason=identity") != NULL);
+    REQUIRE(strstr(info_message, "sha1=") != NULL);
+
+    /* An unknown cart names its size, the fallback preset and reason, never a
+       digest. These marked checks are the adapter's unknown-cart control. */
+    uint8_t unknown_cart[BALLERCADE_CART_2K_BYTES] = {[0x07ff] = 0xc0u};
+    struct retro_game_info unknown = {.data = unknown_cart, .size = sizeof(unknown_cart)};
+    info_logs = 0u;
+    info_message[0] = '\0';
+    REQUIRE(api->load_game(&unknown));
+    REQUIRE(info_logs == 1u);
+    REQUIRE(strstr(info_message, "2048") != NULL);
+    REQUIRE_MARKED(CONTROL_FALLBACK_ORACLE,
+                   strstr(info_message, "preset=default") != NULL);
+    REQUIRE_MARKED(CONTROL_FALLBACK_ORACLE,
+                   strstr(info_message, "reason=fallback") != NULL);
+    REQUIRE_MARKED(CONTROL_FALLBACK_ORACLE, !contains_40_hex(info_message));
+
+    /* Unload clears identity; the next load logs exactly once again. */
+    api->unload_game();
+    info_logs = 0u;
+    info_message[0] = '\0';
+    REQUIRE(api->load_game(&game));
+    REQUIRE(info_logs == 1u);
+    REQUIRE(strstr(info_message, "preset=default") != NULL);
     return true;
 }
 
@@ -886,6 +1245,12 @@ static bool test_boundaries(const char *module_path,
         .size = sizeof(cart) - 1u,
         .meta = NULL
     };
+    struct retro_game_info short_2k_cart = {
+        .path = NULL,
+        .data = cart,
+        .size = BALLERCADE_CART_2K_BYTES - 1u,
+        .meta = NULL
+    };
     struct retro_game_info long_cart = {
         .path = NULL,
         .data = oversized_cart,
@@ -905,8 +1270,9 @@ static bool test_boundaries(const char *module_path,
 
     CHECK(refused_load_says(&api, NULL, "no cartridge data"));
     CHECK(refused_load_says(&api, &null_cart, "no cartridge data"));
-    CHECK(refused_load_says(&api, &short_cart, "4096 or 8192 bytes"));
-    CHECK(refused_load_says(&api, &long_cart, "4096 or 8192 bytes"));
+    CHECK(refused_load_says(&api, &short_2k_cart, "2048, 4096 or 8192 bytes"));
+    CHECK(refused_load_says(&api, &short_cart, "2048, 4096 or 8192 bytes"));
+    CHECK(refused_load_says(&api, &long_cart, "2048, 4096 or 8192 bytes"));
 
     CHECK(unlink(firmware_path) == 0);
     CHECK(refused_load_says(&api, &game, "ballercade-boot.bin not found"));
@@ -932,6 +1298,11 @@ static bool test_boundaries(const char *module_path,
     CHECK(refused_load_says(&api, &game, "XRGB8888"));
     CHECK(negotiated_pixel_format == RETRO_PIXEL_FORMAT_XRGB8888);
     accept_pixel_format = true;
+
+    /* An unsupported controller device refuses the load visibly. */
+    api.set_controller_port_device(0u, RETRO_DEVICE_NONE);
+    CHECK(refused_load_says(&api, &game, "unsupported controller device"));
+    api.set_controller_port_device(0u, RETRO_DEVICE_JOYPAD);
 
     uint32_t witness = UINT32_MAX;
     CHECK(run_and_compare_frame(&api, baseline, false, false, false, false,
@@ -1061,8 +1432,26 @@ static bool test_success(const char *module_path,
         .size = sizeof(cart),
         .meta = NULL
     };
+    info_logs = 0u;
+    info_message[0] = '\0';
+    option_registrations = 0u;
+    get_variable_calls = 0u;
     CHECK(api.load_game(&game));
     loaded = true;
+    CHECK(info_logs == 1u);
+    CHECK(strstr(info_message, "8192") != NULL);
+    CHECK(strstr(info_message, "preset=default") != NULL);
+    CHECK(strstr(info_message, "reason=") != NULL);
+    /* One registration with the fixed value list and default; the option is
+       read once at load. */
+    CHECK(option_registrations == 1u);
+    CHECK(option_command == RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2);
+    CHECK(strcmp(registered_option_key, "ballercade_control_preset") == 0);
+    CHECK(registered_option_value_count == 2u);
+    CHECK(strcmp(registered_option_values[0], "auto") == 0);
+    CHECK(strcmp(registered_option_values[1], "default") == 0);
+    CHECK(strcmp(registered_option_default, "auto") == 0);
+    CHECK(get_variable_calls == 1u);
     CHECK(pixel_format_calls == 1u);
     CHECK(negotiated_pixel_format == RETRO_PIXEL_FORMAT_XRGB8888);
     CHECK(system_directory_calls == 1u);
@@ -1097,6 +1486,7 @@ static bool test_success(const char *module_path,
     CHECK(active_witness == UINT32_C(0x00ffffff));
     CHECK(active_witness != neutral_witness);
     CHECK(test_input_mapping(&api));
+    CHECK(test_identity_logging(&api, cart));
     success = true;
 
 cleanup:
@@ -1234,15 +1624,397 @@ cleanup:
     return success;
 }
 
+static void reset_options_state(void) {
+    memset(&observer, 0, sizeof(observer));
+    screen_messages = 0u;
+    log_errors = 0u;
+    warn_logs = 0u;
+    info_logs = 0u;
+    get_variable_calls = 0u;
+    option_registrations = 0u;
+    option_command = 0u;
+    registered_option_key[0] = '\0';
+    registered_option_value_count = 0u;
+    registered_option_default[0] = '\0';
+    screen_message[0] = '\0';
+    warn_message[0] = '\0';
+    info_message[0] = '\0';
+    pixel_format_calls = 0u;
+    system_directory_calls = 0u;
+    core_options_version = 2u;
+    support_core_options = true;
+    support_get_variable = true;
+    control_option_value = "auto";
+}
+
+/* Loads once, checks the resolved reason, the warning budget, one success
+   message and one registration, then proves a frame changes none of them. */
+static bool load_with_option(const retro_api *api, const struct retro_game_info *game,
+                             const char *value, ballercade_preset_reason expected,
+                             unsigned expected_warns) {
+    reset_options_state();
+    control_option_value = value;
+    REQUIRE(api->load_game(game));
+    REQUIRE(info_logs == 1u);
+    REQUIRE(strstr(info_message, "preset=default") != NULL);
+    char reason_text[32];
+    (void)snprintf(reason_text, sizeof(reason_text), "reason=%s",
+                   ballercade_preset_reason_name(expected));
+    REQUIRE(strstr(info_message, reason_text) != NULL);
+    REQUIRE(warn_logs == expected_warns);
+    REQUIRE(screen_messages == 1u);
+    REQUIRE(strstr(screen_message, "control preset") != NULL);
+    REQUIRE(option_registrations == 1u);
+    REQUIRE(get_variable_calls == 1u);
+    REQUIRE(system_directory_calls == 1u);
+    REQUIRE(pixel_format_calls == 1u);
+
+    memset(&observer, 0, sizeof(observer));
+    api->run();
+    REQUIRE(option_registrations == 1u);
+    REQUIRE(get_variable_calls == 1u);
+    REQUIRE(info_logs == 1u);
+    REQUIRE(screen_messages == 1u);
+    return true;
+}
+
+static bool test_options(const char *module_path, const char *boot_path,
+                         const char *cart_path) {
+    uint8_t firmware[BALLERCADE_FIRMWARE_BYTES];
+    uint8_t cart[BALLERCADE_CART_BYTES];
+    char system_directory[SYSTEM_PATH_CAPACITY] = {0};
+    char firmware_path[SYSTEM_PATH_CAPACITY] = {0};
+    char map_path[SYSTEM_PATH_CAPACITY] = {0};
+    bool directory_created = false;
+    bool initialized = false;
+    bool loaded = false;
+    bool success = false;
+    void *module = NULL;
+    retro_api api = {0};
+
+    frontend_system_directory = NULL;
+    reset_options_state();
+
+    CHECK(read_exact_file(boot_path, firmware, sizeof(firmware)));
+    CHECK(read_exact_file(cart_path, cart, sizeof(cart)));
+    CHECK(make_system_directory(system_directory, firmware_path, firmware));
+    directory_created = true;
+    frontend_system_directory = system_directory;
+
+    module = dlopen(module_path, RTLD_NOW | RTLD_LOCAL);
+    CHECK(module != NULL);
+    CHECK(resolve_api(module, &api));
+    api.set_environment(frontend_environment);
+    api.set_video_refresh(frontend_video);
+    api.set_audio_sample(frontend_audio_sample);
+    api.set_audio_sample_batch(frontend_audio_batch);
+    api.set_input_poll(frontend_input_poll);
+    api.set_input_state(frontend_input_state);
+    api.init();
+    initialized = true;
+
+    struct retro_game_info game = {.data = cart, .size = sizeof(cart)};
+    uint8_t unknown_cart[BALLERCADE_CART_2K_BYTES] = {[0x07ff] = 0xc0u};
+    struct retro_game_info unknown = {.data = unknown_cart, .size = sizeof(unknown_cart)};
+
+    ballercade_cart_identity identity;
+    CHECK(ballercade_identity_compute((ballercade_span){cart, sizeof(cart)}, &identity));
+    char cart_hex[BALLERCADE_SHA1_HEX_CHARS + 1];
+    ballercade_identity_hex(&identity, cart_hex);
+
+    /* No map: auto resolves through the shipped table and warns once. */
+    CHECK(load_with_option(&api, &game, "auto", BALLERCADE_PRESET_REASON_IDENTITY, 1u));
+    loaded = true;
+
+    /* A known option id wins. */
+    CHECK(load_with_option(&api, &game, "default", BALLERCADE_PRESET_REASON_OPTION, 1u));
+
+    /* An unknown cart with an unknown option id reports option-unknown and no
+       digest. */
+    reset_options_state();
+    control_option_value = "bogus";
+    CHECK(api.load_game(&unknown));
+    CHECK(info_logs == 1u);
+    CHECK(strstr(info_message, "preset=default") != NULL);
+    CHECK(strstr(info_message, "reason=option-unknown") != NULL);
+    CHECK(!contains_40_hex(info_message));
+    CHECK(warn_logs == 1u);
+    CHECK(screen_messages == 1u);
+
+    /* A valid map wins over the shipped table and logs no warning. */
+    char map_text[256];
+    int map_length = snprintf(map_text, sizeof(map_text), "sha1 %s default\n", cart_hex);
+    CHECK(map_length > 0 && (size_t)map_length < sizeof(map_text));
+    CHECK(write_control_map(system_directory, map_text, map_path));
+    CHECK(load_with_option(&api, &game, "auto", BALLERCADE_PRESET_REASON_MAP, 0u));
+
+    /* CRLF is tolerated. */
+    map_length = snprintf(map_text, sizeof(map_text), "sha1 %s default\r\n", cart_hex);
+    CHECK(map_length > 0 && (size_t)map_length < sizeof(map_text));
+    CHECK(write_control_map(system_directory, map_text, map_path));
+    CHECK(load_with_option(&api, &game, "auto", BALLERCADE_PRESET_REASON_MAP, 0u));
+
+    /* A comment-only map is empty, not malformed. */
+    CHECK(write_control_map(system_directory, "# no entries\n\n", map_path));
+    CHECK(load_with_option(&api, &game, "auto", BALLERCADE_PRESET_REASON_IDENTITY, 0u));
+
+    /* A malformed line warns once and falls back to the table. */
+    CHECK(write_control_map(system_directory, "not a map line\n", map_path));
+    CHECK(load_with_option(&api, &game, "auto", BALLERCADE_PRESET_REASON_IDENTITY, 1u));
+
+    /* An unknown preset id is skipped and warns once. */
+    map_length = snprintf(map_text, sizeof(map_text), "sha1 %s nosuchpreset\n", cart_hex);
+    CHECK(map_length > 0 && (size_t)map_length < sizeof(map_text));
+    CHECK(write_control_map(system_directory, map_text, map_path));
+    CHECK(load_with_option(&api, &game, "auto", BALLERCADE_PRESET_REASON_IDENTITY, 1u));
+
+    /* A duplicate identity is accepted; the last match wins. */
+    map_length = snprintf(map_text, sizeof(map_text),
+                          "sha1 %s default\nsha1 %s default\n", cart_hex, cart_hex);
+    CHECK(map_length > 0 && (size_t)map_length < sizeof(map_text));
+    CHECK(write_control_map(system_directory, map_text, map_path));
+    CHECK(load_with_option(&api, &game, "auto", BALLERCADE_PRESET_REASON_MAP, 0u));
+
+    /* A map over 64 KiB is truncated to its prefix and warns once. The prefix
+       is exactly 256 valid lines so truncation is the only warning. */
+    char line[BALLERCADE_CONTROL_MAP_LINE_BYTES + 1u];
+    int line_length = snprintf(line, sizeof(line), "sha1 %s default", cart_hex);
+    CHECK(line_length > 0 && (size_t)line_length < BALLERCADE_CONTROL_MAP_LINE_BYTES);
+    for (size_t i = (size_t)line_length; i < BALLERCADE_CONTROL_MAP_LINE_BYTES - 1u; i++)
+        line[i] = ' ';
+    line[BALLERCADE_CONTROL_MAP_LINE_BYTES - 1u] = '\n';
+    line[BALLERCADE_CONTROL_MAP_LINE_BYTES] = '\0';
+    CHECK(control_map_path(system_directory, map_path));
+    CHECK(write_truncated_map(map_path, line, BALLERCADE_CONTROL_MAP_LINE_BYTES));
+    CHECK(load_with_option(&api, &game, "auto", BALLERCADE_PRESET_REASON_MAP, 1u));
+
+    /* A prefix that ends mid-line drops the partial line, so truncation is
+       still the only warning. */
+    CHECK(write_midline_truncated_map(map_path, line));
+    CHECK(load_with_option(&api, &game, "auto", BALLERCADE_PRESET_REASON_MAP, 1u));
+
+    /* More than 256 lines drops the excess and warns once. */
+    CHECK(write_repeated_map(map_path, cart_hex, BALLERCADE_CONTROL_MAP_LINES + 1u));
+    CHECK(load_with_option(&api, &game, "auto", BALLERCADE_PRESET_REASON_MAP, 1u));
+
+    /* A stale option value falls through for a known cart. */
+    CHECK(unlink(map_path) == 0);
+    CHECK(load_with_option(&api, &game, "stale-preset",
+                           BALLERCADE_PRESET_REASON_IDENTITY, 1u));
+
+    /* V1 and V0 frontends get the same one-option contract. */
+    reset_options_state();
+    core_options_version = 1u;
+    CHECK(api.load_game(&game));
+    CHECK(option_command == RETRO_ENVIRONMENT_SET_CORE_OPTIONS);
+    CHECK(option_registrations == 1u);
+    CHECK_MARKED(CONTROL_PRESET_KEY_ORACLE,
+                 strcmp(registered_option_key, "ballercade_control_preset") == 0);
+    CHECK(registered_option_value_count == 2u);
+    CHECK(strcmp(registered_option_values[0], "auto") == 0);
+    CHECK(strcmp(registered_option_values[1], "default") == 0);
+    CHECK(strcmp(registered_option_default, "auto") == 0);
+
+    reset_options_state();
+    core_options_version = 0u;
+    CHECK(api.load_game(&game));
+    CHECK(option_command == RETRO_ENVIRONMENT_SET_VARIABLES);
+    CHECK(option_registrations == 1u);
+    CHECK(strcmp(registered_option_key, "ballercade_control_preset") == 0);
+    CHECK(registered_option_value_count == 2u);
+    CHECK(strcmp(registered_option_values[0], "auto") == 0);
+    CHECK(strcmp(registered_option_values[1], "default") == 0);
+    CHECK(strcmp(registered_option_default, "auto") == 0);
+
+    /* A frontend without core-option or GET_VARIABLE support still loads. */
+    reset_options_state();
+    support_core_options = false;
+    support_get_variable = false;
+    CHECK(api.load_game(&game));
+    CHECK(option_command == RETRO_ENVIRONMENT_SET_VARIABLES);
+    CHECK(get_variable_calls == 1u);
+    CHECK(strstr(info_message, "reason=identity") != NULL);
+
+    /* auto stays selectable after an explicit default. */
+    reset_options_state();
+    control_option_value = "default";
+    CHECK(api.load_game(&game));
+    CHECK(strstr(info_message, "reason=option") != NULL);
+    reset_options_state();
+    control_option_value = "auto";
+    CHECK(api.load_game(&game));
+    CHECK(strstr(info_message, "reason=identity") != NULL);
+    success = true;
+
+cleanup:
+    if (loaded && api.unload_game != NULL) api.unload_game();
+    if (initialized && api.deinit != NULL) api.deinit();
+    frontend_system_directory = NULL;
+    if (module != NULL) (void)dlclose(module);
+    (void)unlink(map_path);
+    if (directory_created) {
+        (void)unlink(firmware_path);
+        (void)rmdir(system_directory);
+    }
+    if (success) puts("Libretro core option and control map cases passed.");
+    return success;
+}
+
+/* Both pads under one active preset: player two reaches guest ports 1..3 and
+   never player one's port or the shared dials, and port 1 has descriptors. */
+static bool test_players(const char *module_path, const char *boot_path,
+                         const char *cart_path) {
+    uint8_t firmware[BALLERCADE_FIRMWARE_BYTES];
+    uint8_t cart[BALLERCADE_CART_BYTES] = {0};
+    char system_directory[SYSTEM_PATH_CAPACITY] = {0};
+    char firmware_path[SYSTEM_PATH_CAPACITY] = {0};
+    bool directory_created = false;
+    bool initialized = false;
+    bool loaded = false;
+    bool success = false;
+    void *module = NULL;
+    retro_api api = {0};
+
+    (void)cart_path; /* The mapping program replaces the generated cart. */
+    frontend_system_directory = NULL;
+    reset_options_state();
+    control_option_value = "default";
+
+    CHECK(read_exact_file(boot_path, firmware, sizeof(firmware)));
+    memcpy(cart, mapping_program, sizeof(mapping_program));
+    CHECK(make_system_directory(system_directory, firmware_path, firmware));
+    directory_created = true;
+    frontend_system_directory = system_directory;
+
+    module = dlopen(module_path, RTLD_NOW | RTLD_LOCAL);
+    CHECK(module != NULL);
+    CHECK(resolve_api(module, &api));
+    api.set_environment(frontend_environment);
+    api.set_video_refresh(frontend_video);
+    api.set_audio_sample(frontend_audio_sample);
+    api.set_audio_sample_batch(frontend_audio_batch);
+    api.set_input_poll(frontend_input_poll);
+    api.set_input_state(frontend_input_state);
+    api.init();
+    initialized = true;
+
+    struct retro_game_info game = {.data = cart, .size = sizeof(cart)};
+    CHECK(api.load_game(&game));
+    loaded = true;
+
+    const uint8_t none[4] = {0u, 0u, 0u, 0u};
+    const uint8_t player2_up[4] = {0u, 0x01u, 0x01u, 0x01u};
+    const uint8_t both[4] = {0x08u, 0x01u, 0x01u, 0x01u};
+
+    /* Player two's direction reaches guest ports 1, 2 and 3 and leaves port 0
+       at zero; the shared dials do not move. */
+    CHECK(players_frame(&api, 0u, 1u << RETRO_DEVICE_ID_JOYPAD_UP, 0u, 0u,
+                        0u, player2_up, 128u, 128u));
+    /* Player two's X still ORs keypad bit 22 into the shared keypad. */
+    CHECK(players_frame(&api, 0u, 1u << RETRO_DEVICE_ID_JOYPAD_X, 0u, 0u,
+                        UINT32_C(1) << 22, none, 128u, 128u));
+    /* Player two's L cannot move either dial. */
+    CHECK(players_frame(&api, 0u, 1u << RETRO_DEVICE_ID_JOYPAD_L, 0u, 0u,
+                        0u, none, 128u, 128u));
+    /* Player one's RIGHT and player two's UP stay isolated. */
+    CHECK(players_frame(&api, 1u << RETRO_DEVICE_ID_JOYPAD_RIGHT,
+                        1u << RETRO_DEVICE_ID_JOYPAD_UP, 0u, 0u,
+                        0u, both, 128u, 128u));
+
+    /* Keyboard digits on both the number row and the numeric pad press the
+       same keypad bits with no modifier and while a bank is held; the
+       keyboard path is not gated by the active preset. */
+    static const unsigned digit_bits[] = {17, 22, 16, 10, 21, 15, 9, 20, 14, 8};
+    for (unsigned digit = 0; digit < 10u; digit++) {
+        uint32_t expected = UINT32_C(1) << digit_bits[digit];
+        CHECK(players_frame(&api, 0u, 0u, 1u << digit, 0u, expected, none,
+                            128u, 128u));
+        CHECK(players_frame(&api, 0u, 0u, 0u, 1u << digit, expected, none,
+                            128u, 128u));
+        CHECK(players_frame(&api, 1u << RETRO_DEVICE_ID_JOYPAD_START, 0u,
+                            1u << digit, 0u, expected, none, 128u, 128u));
+        CHECK(players_frame(&api, 1u << RETRO_DEVICE_ID_JOYPAD_R3, 0u,
+                            0u, 1u << digit, expected, none, 128u, 128u));
+    }
+
+    /* A run-time device change refuses once, visibly, and keeps the frame
+       advancing on neutral input. */
+    screen_messages = 0u;
+    log_errors = 0u;
+    screen_message[0] = '\0';
+    log_message[0] = '\0';
+    api.set_controller_port_device(0u, RETRO_DEVICE_NONE);
+    CHECK(refusal_frame(&api, 1u << RETRO_DEVICE_ID_JOYPAD_RIGHT,
+                        1u << RETRO_DEVICE_ID_JOYPAD_UP, 1u, 1u));
+    CHECK(strstr(screen_message, "unsupported controller device") != NULL);
+    CHECK(strstr(log_message, "unsupported controller device") != NULL);
+    /* A second frame repeats neither the message nor the error log. */
+    CHECK(refusal_frame(&api, 0u, 0u, 1u, 1u));
+    /* A repeated identical set does not re-arm the refusal. */
+    api.set_controller_port_device(0u, RETRO_DEVICE_NONE);
+    CHECK(refusal_frame(&api, 0u, 0u, 1u, 1u));
+    /* Restoring Joypad ends the refusal. */
+    api.set_controller_port_device(0u, RETRO_DEVICE_JOYPAD);
+    CHECK(players_frame(&api, 0u, 0u, 0u, 0u, 0u, none, 128u, 128u));
+    CHECK(screen_messages == 1u && log_errors == 1u);
+
+    /* Port 1 carries player-two descriptors. */
+    REQUIRE(input_descriptors != NULL);
+    static const struct {
+        unsigned id;
+        const char *label;
+    } player2[] = {
+        {RETRO_DEVICE_ID_JOYPAD_UP, "Player 2 Move Up"},
+        {RETRO_DEVICE_ID_JOYPAD_DOWN, "Player 2 Move Down"},
+        {RETRO_DEVICE_ID_JOYPAD_LEFT, "Player 2 Move Left"},
+        {RETRO_DEVICE_ID_JOYPAD_RIGHT, "Player 2 Move Right"},
+        {RETRO_DEVICE_ID_JOYPAD_A, "Player 2 Trigger"}
+    };
+    for (size_t i = 0; i < sizeof(player2) / sizeof(player2[0]); i++) {
+        const struct retro_input_descriptor *entry = input_descriptors;
+        while (entry->description != NULL &&
+               !(entry->port == 1u && entry->id == player2[i].id))
+            entry++;
+        REQUIRE(entry->description != NULL &&
+                strcmp(entry->description, player2[i].label) == 0);
+        REQUIRE(entry->device == RETRO_DEVICE_JOYPAD && entry->index == 0u);
+    }
+
+    /* No input is polled or queried after unload. */
+    api.unload_game();
+    loaded = false;
+    memset(&observer, 0, sizeof(observer));
+    api.run();
+    CHECK(no_frontend_delivery());
+    success = true;
+
+cleanup:
+    if (loaded && api.unload_game != NULL) api.unload_game();
+    if (initialized && api.deinit != NULL) api.deinit();
+    frontend_system_directory = NULL;
+    if (module != NULL) (void)dlclose(module);
+    if (directory_created) {
+        (void)unlink(firmware_path);
+        (void)rmdir(system_directory);
+    }
+    if (success) puts("Libretro player-two ports and descriptors passed.");
+    return success;
+}
+
 int main(int argc, char **argv) {
     bool boundaries = argc == 5 && strcmp(argv[4], "--boundaries") == 0;
     bool graphics = argc == 5 && strcmp(argv[4], "--graphics") == 0;
-    if (argc != 4 && !boundaries && !graphics) {
-        fputs("usage: ballercade_libretro_tests MODULE BOOT CART [--boundaries|--graphics]\n",
+    bool options = argc == 5 && strcmp(argv[4], "--options") == 0;
+    bool players = argc == 5 && strcmp(argv[4], "--players") == 0;
+    if (argc != 4 && !boundaries && !graphics && !options && !players) {
+        fputs("usage: ballercade_libretro_tests MODULE BOOT CART "
+              "[--boundaries|--graphics|--options|--players]\n",
               stderr);
         return 2;
     }
     if (boundaries) return test_boundaries(argv[1], argv[2], argv[3]) ? 0 : 1;
     if (graphics) return test_graphics(argv[1], argv[2], argv[3]) ? 0 : 1;
+    if (options) return test_options(argv[1], argv[2], argv[3]) ? 0 : 1;
+    if (players) return test_players(argv[1], argv[2], argv[3]) ? 0 : 1;
     return test_success(argv[1], argv[2], argv[3]) ? 0 : 1;
 }

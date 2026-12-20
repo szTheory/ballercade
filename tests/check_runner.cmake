@@ -56,6 +56,26 @@ if(NOT invalid_exit EQUAL 1 OR NOT invalid_err MATCHES "unsupported image extent
   message(FATAL_ERROR "4 KiB plus one byte must be refused, exit=${invalid_exit}, stderr=${invalid_err}")
 endif()
 
+# A 2 KiB image maps at 0x2000..0x27ff and reads 0xff above it, so the same
+# HALT bytes still fetch at 0x2000 and one extra byte is refused.
+set(short_2k_cart "${CART}.runner-2k")
+string(REPEAT "v" 2048 halt_2k_bytes)
+file(WRITE "${short_2k_cart}" "${halt_2k_bytes}")
+execute_process(
+  COMMAND "${RUNNER}" --firmware "${BOOT}" --cart "${short_2k_cart}" --ticks 32 --trace
+  RESULT_VARIABLE short_2k_exit OUTPUT_VARIABLE short_2k_out ERROR_VARIABLE short_2k_err TIMEOUT 5)
+file(APPEND "${short_2k_cart}" "v")
+execute_process(
+  COMMAND "${RUNNER}" --firmware "${BOOT}" --cart "${short_2k_cart}" --ticks 32
+  RESULT_VARIABLE invalid_2k_exit ERROR_VARIABLE invalid_2k_err TIMEOUT 5)
+file(REMOVE "${short_2k_cart}")
+if(NOT short_2k_exit EQUAL 2 OR NOT short_2k_out MATCHES "kind=fetch address=0x2000.*value=0x76")
+  message(FATAL_ERROR "expected a fetch from a 2 KiB cart, exit=${short_2k_exit}, stdout=${short_2k_out}, stderr=${short_2k_err}")
+endif()
+if(NOT invalid_2k_exit EQUAL 1 OR NOT invalid_2k_err MATCHES "unsupported image extent")
+  message(FATAL_ERROR "2 KiB plus one byte must be refused, exit=${invalid_2k_exit}, stderr=${invalid_2k_err}")
+endif()
+
 # A cartridge that writes the Magic window in a loop fills the runner's trace
 # long before the line-40 interrupt. CMake cannot write a NUL byte, so the
 # program and its tables have none:

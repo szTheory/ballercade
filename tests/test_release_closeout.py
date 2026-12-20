@@ -1,0 +1,409 @@
+#!/usr/bin/env python3
+"""The release closeout gate: tracked notes, evidence record, release workflow
+and public-tree allow-list.
+
+The gate keeps the v1.5 claim defensible: the release body is the tracked notes
+file, the evidence record holds only public candidate and publication values,
+and the exact candidate digests carry through to the public download.
+
+Run: python3 -I tests/test_release_closeout.py
+"""
+
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+NOTES = ROOT / "docs/release-notes-v1.5.md"
+EVIDENCE = ROOT / "docs/release-evidence-v1.5.md"
+WORKFLOW = ROOT / ".github/workflows/release.yml"
+GUARD = ROOT / "tools/check-public-tree.sh"
+BOUNDARY = ROOT / "tests/test_public_boundary.py"
+
+FIELD_KEYS = (
+    "status",
+    "candidate_source_sha",
+    "candidate_archive_sha256",
+    "candidate_core_sha256",
+    "candidate_run_id",
+    "candidate_artifact_id",
+    "steamos_version",
+    "retroarch_version",
+    "es_de_version",
+    "route",
+    "smoke_pair_result",
+    "per_title_outcome",
+    "override_result",
+    "hotkey_collision",
+    "accepted_by",
+    "accepted_at",
+    "release_tag",
+    "release_run_id",
+    "public_archive_sha256",
+    "public_core_sha256",
+    "public_download_verified",
+)
+ACCEPTANCE_KEYS = FIELD_KEYS[1:16]
+PUBLICATION_KEYS = FIELD_KEYS[16:]
+HEX40_KEYS = ("candidate_source_sha",)
+HEX64_KEYS = (
+    "candidate_archive_sha256",
+    "candidate_core_sha256",
+    "public_archive_sha256",
+    "public_core_sha256",
+)
+PENDING = "pending"
+
+# Identity literals are built at runtime in the tests below, never written as a
+# literal here: tools/check-public-tree.sh scans tests/ for unprovenanced runs.
+HEX40 = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{40}(?![0-9a-fA-F])")
+HEX64 = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")
+FIELD_LINE = re.compile(r"^([a-z][a-z0-9_]*): (.*)$")
+FIELD_BLOCK = re.compile(r"^~~~text\n(.*?)^~~~$", re.M | re.S)
+
+PRIVACY = (
+    ("absolute local path", re.compile(
+        r"""(^|[\s=:"'`(])(/[^\s/]|[A-Za-z]:[\\/])""")),
+    ("home path", re.compile(r"""(^|[\s=:"'`(])~[\\/]""")),
+    ("parent path", re.compile(r"""(^|[\s=:"'`(])\.\./""")),
+    ("reserved private directory", re.compile(r"\.(local|planning|gsd)(?![a-z0-9])", re.I)),
+    ("ROM-style extension", re.compile(
+        r"\.(bin|rom|zip|7z|rar|gz|tgz|tar|img|dat|a78|a52|a26|a80|nes|sfc|smc|gb"
+        r"|gba|gen|sms|iso|exe|cart|crt|snap|png|jpg|log|lua|py|sh)(?![a-z0-9])",
+        re.I)),
+    ("parenthesized year or region tag", re.compile(
+        r"\([0-9]{4}\)|\((usa|europe|japan|world|proto[^)]*|rev[^)]*|[^)]*,[^)]*)\)",
+        re.I)),
+)
+
+# Affirmative universal-support shapes. A fixed phrase list let "supports every
+# game" and "fully compatible with all games" through, so match the shape:
+# a universal quantifier, then a title noun, then a support verb (or the verb
+# before the quantifier, as in "supports all games").
+_UNIVERSAL = r"(?:all|every|any|each|universal(?:ly)?)"
+_TITLE = r"(?:games?|titles?|cartridges?|carts?|software|programs?)"
+_SUPPORT = r"(?:support(?:s|ed)?|compatible|compatibility|work(?:s|ing)?|play(?:s|able)?|run(?:s)?)"
+OVERCLAIMS = (
+    re.compile(
+        rf"\b{_UNIVERSAL}\b[^.\n]{{0,40}}\b{_TITLE}\b[^.\n]{{0,40}}\b{_SUPPORT}\b",
+        re.I),
+    re.compile(
+        rf"\b{_SUPPORT}\b[^.\n]{{0,40}}\b{_UNIVERSAL}\b[^.\n]{{0,40}}\b{_TITLE}\b",
+        re.I),
+    re.compile(r"\b(?:fully|completely|complete|100%)\s+compatib(?:le|ility)\b", re.I),
+    re.compile(r"\bfull(?:y)?\s+compatib(?:le|ility)\b", re.I),
+)
+# A disclaimer such as "does not claim universal game support" is the opposite
+# of an overclaim, so a match preceded by a negation is not a hit.
+_NEGATION = re.compile(r"\b(?:not|no|never|none|nothing|n't)\b", re.I)
+
+
+def overclaim_hits(text: str) -> list[str]:
+    hits = []
+    for pattern in OVERCLAIMS:
+        for match in pattern.finditer(text):
+            prefix = text[max(0, match.start() - 40):match.start()]
+            if _NEGATION.search(prefix):
+                continue
+            hits.append(match.group(0))
+    return hits
+
+
+def record_fields(text: str) -> dict[str, str]:
+    """Parse the single ~~~text field block into a key/value mapping."""
+    block = FIELD_BLOCK.search(text)
+    if block is None:
+        raise AssertionError("evidence record has no ~~~text field block")
+    fields: dict[str, str] = {}
+    for line in block.group(1).splitlines():
+        if not line.strip():
+            continue
+        match = FIELD_LINE.match(line)
+        if match is None:
+            raise AssertionError(f"malformed evidence field: {line!r}")
+        key, value = match.groups()
+        if key in fields:
+            raise AssertionError(f"duplicate evidence field: {key}")
+        fields[key] = value
+    return fields
+
+
+def privacy_errors(text: str) -> list[str]:
+    """Refuse paths, private directories, ROM-style names and retail tags."""
+    errors = []
+    for number, line in enumerate(text.splitlines(), 1):
+        for label, pattern in PRIVACY:
+            if pattern.search(line):
+                errors.append(f"line {number}: {label}: {line.strip()!r}")
+    return errors
+
+
+def hex_errors(text: str) -> list[str]:
+    """Allow a 40-hex run only in candidate_source_sha and a 64-hex run only in
+    the four candidate/public archive and core digest fields."""
+    errors = []
+    for number, line in enumerate(text.splitlines(), 1):
+        match = FIELD_LINE.match(line)
+        key = match.group(1) if match else None
+        value = match.group(2) if match else None
+        if key in HEX64_KEYS:
+            if value != PENDING and HEX64.fullmatch(value) is None:
+                errors.append(f"line {number}: {key} must be pending or a 64-hex digest")
+            continue
+        if key in HEX40_KEYS:
+            if value != PENDING and HEX40.fullmatch(value) is None:
+                errors.append(f"line {number}: {key} must be pending or a 40-hex source SHA")
+            continue
+        if HEX40.search(line) or HEX64.search(line):
+            errors.append(f"line {number}: unapproved 40/64-hex identity literal")
+    return errors
+
+
+def transition_errors(fields: dict[str, str]) -> list[str]:
+    """Enforce pending-acceptance -> accepted -> published, field by field."""
+    status = fields.get("status")
+    if status not in ("pending-acceptance", "accepted", "published"):
+        return [f"unknown status: {status!r}"]
+    errors = []
+    acceptance = {key: fields.get(key, "") for key in ACCEPTANCE_KEYS}
+    publication = {key: fields.get(key, "") for key in PUBLICATION_KEYS}
+    if status == "pending-acceptance":
+        for key, value in {**acceptance, **publication}.items():
+            if value != PENDING:
+                errors.append(f"{key} must be pending before acceptance")
+        return errors
+    for key, value in acceptance.items():
+        if value == PENDING:
+            errors.append(f"{key} is required for status {status}")
+    if status == "accepted":
+        for key, value in publication.items():
+            if value != PENDING:
+                errors.append(f"{key} must stay pending until publication")
+        return errors
+    for key, value in publication.items():
+        if value == PENDING:
+            errors.append(f"{key} is required for status published")
+    if fields.get("public_archive_sha256") != fields.get("candidate_archive_sha256"):
+        errors.append("public archive digest differs from the candidate archive digest")
+    if fields.get("public_core_sha256") != fields.get("candidate_core_sha256"):
+        errors.append("public core digest differs from the candidate core digest")
+    return errors
+
+
+class ReleaseNotes(unittest.TestCase):
+    def setUp(self) -> None:
+        self.text = NOTES.read_text(encoding="utf-8")
+
+    def section(self, heading: str) -> str:
+        match = re.search(
+            rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", self.text, re.M | re.S)
+        self.assertIsNotNone(match, f"missing release-notes section: {heading}")
+        return match.group(1)
+
+    def test_qualified_titles_are_none(self) -> None:
+        self.assertRegex(self.section("Qualified titles"), r"(?i)\bnone\b")
+
+    def test_safe_default_names_default_and_alpha_4(self) -> None:
+        section = self.section("Safe default")
+        self.assertIn("default", section)
+        self.assertIn("alpha.4", section)
+
+    def test_what_is_not_claimed_is_present(self) -> None:
+        self.section("What is not claimed")
+
+    def test_no_universal_support_overclaim(self) -> None:
+        self.assertEqual(overclaim_hits(self.text), [])
+
+    def test_overclaim_matcher_catches_paraphrases(self) -> None:
+        for phrase in ("supports all games", "supports every game",
+                       "all titles work", "works with every cartridge",
+                       "is fully compatible", "provides full compatibility",
+                       "universal game support", "any cart runs"):
+            with self.subTest(phrase=phrase):
+                self.assertTrue(overclaim_hits(phrase), phrase)
+
+    def test_overclaim_matcher_allows_a_disclaimer(self) -> None:
+        for phrase in ("does not claim universal game support",
+                       "no claim of complete compatibility",
+                       "it is not fully compatible with all games"):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(overclaim_hits(phrase), [])
+
+    def test_notes_have_no_private_data_or_unapproved_hex(self) -> None:
+        self.assertEqual(privacy_errors(self.text), [])
+        self.assertEqual(hex_errors(self.text), [])
+
+
+class EvidenceRecord(unittest.TestCase):
+    def setUp(self) -> None:
+        self.text = EVIDENCE.read_text(encoding="utf-8")
+        self.fields = record_fields(self.text)
+
+    def test_record_has_exactly_the_expected_fields(self) -> None:
+        self.assertEqual(sorted(self.fields), sorted(FIELD_KEYS))
+
+    def test_record_state_is_valid(self) -> None:
+        # The record advances pending-acceptance -> accepted -> published; each
+        # state has its own required fields, so validate the state it is in
+        # rather than pinning one. The transition matrix itself is covered by
+        # EvidenceTransitions below.
+        self.assertIn(
+            self.fields["status"], ("pending-acceptance", "accepted", "published"))
+        self.assertEqual(transition_errors(self.fields), [])
+
+    def test_record_has_no_private_data_or_unapproved_hex(self) -> None:
+        self.assertEqual(privacy_errors(self.text), [])
+        self.assertEqual(hex_errors(self.text), [])
+
+    def test_record_points_to_the_deck_guide(self) -> None:
+        self.assertIn("docs/steam-deck-candidate.md", self.text)
+
+
+class EvidenceTransitions(unittest.TestCase):
+    """A record that advances without its evidence must fail the gate."""
+
+    def record(self, **overrides: str) -> dict[str, str]:
+        values = {key: PENDING for key in FIELD_KEYS}
+        values["status"] = "pending-acceptance"
+        values.update(overrides)
+        return values
+
+    def accepted(self, **overrides: str) -> dict[str, str]:
+        values = self.record(
+            status="accepted",
+            candidate_source_sha="a" * 40,
+            candidate_archive_sha256="b" * 64,
+            candidate_core_sha256="c" * 64,
+            candidate_run_id="1234567890",
+            candidate_artifact_id="0987654321",
+            steamos_version="SteamOS 3.6.0",
+            retroarch_version="1.19.1 (Flathub)",
+            es_de_version="3.1.0 (Flathub)",
+            route="direct RetroArch",
+            smoke_pair_result="passed",
+            per_title_outcome="none qualified",
+            override_result="reason=map",
+            hotkey_collision="none",
+            accepted_by="maintainer",
+            accepted_at="2026-12-19",
+        )
+        values.update(overrides)
+        return values
+
+    def test_pending_rejects_a_filled_acceptance_field(self) -> None:
+        self.assertNotEqual(
+            transition_errors(self.record(steamos_version="SteamOS 3.6.0")), [])
+
+    def test_accepted_rejects_a_missing_acceptance_field(self) -> None:
+        self.assertNotEqual(
+            transition_errors(self.accepted(override_result=PENDING)), [])
+
+    def test_accepted_keeps_publication_pending(self) -> None:
+        self.assertNotEqual(
+            transition_errors(self.accepted(release_tag="v1.5.0")), [])
+        self.assertEqual(transition_errors(self.accepted()), [])
+
+    def test_published_requires_matching_public_digests(self) -> None:
+        matching = dict(
+            status="published",
+            release_tag="v1.5.0",
+            release_run_id="1234567890",
+            public_archive_sha256="b" * 64,
+            public_core_sha256="c" * 64,
+            public_download_verified="verified",
+        )
+        self.assertEqual(transition_errors(self.accepted(**matching)), [])
+        self.assertNotEqual(
+            transition_errors(self.accepted(**{**matching, "public_archive_sha256": "d" * 64})), [])
+        self.assertNotEqual(
+            transition_errors(self.accepted(**{**matching, "public_core_sha256": "e" * 64})), [])
+
+    def test_published_rejects_a_pending_publication_field(self) -> None:
+        self.assertNotEqual(
+            transition_errors(self.accepted(
+                status="published",
+                release_tag="v1.5.0",
+                release_run_id="1234567890",
+                public_archive_sha256="b" * 64,
+                public_core_sha256="c" * 64,
+            )), [])
+
+    def test_unknown_status_is_refused(self) -> None:
+        self.assertNotEqual(
+            transition_errors(self.record(status="released")), [])
+
+
+class ReleaseWorkflow(unittest.TestCase):
+    def setUp(self) -> None:
+        self.text = WORKFLOW.read_text(encoding="utf-8")
+
+    def test_publishes_the_tracked_notes_file(self) -> None:
+        self.assertIn("--notes-file docs/release-notes-v1.5.md", self.text)
+
+    def test_requires_a_non_empty_notes_file_before_publishing(self) -> None:
+        self.assertRegex(self.text, r"test -s docs/release-notes-v1\.5\.md")
+
+    def test_still_requires_the_tested_digests(self) -> None:
+        # The tested digests come from the tracked record, never from a
+        # hand-typed dispatch input.
+        for marker in (
+            'field candidate_archive_sha256',
+            'field candidate_core_sha256',
+            '--archive-sha "$archive_sha"',
+            '--core-sha "$core_sha"',
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.text)
+
+    def test_publishes_from_a_tag_push(self) -> None:
+        self.assertRegex(self.text, r"on:\s*\n\s*push:\s*\n\s*tags: \[\"v\*\"\]")
+
+    def test_runs_the_same_gates_as_a_pull_request(self) -> None:
+        self.assertIn("uses: ./.github/workflows/ci.yml", self.text)
+
+    def test_downloads_the_immutable_candidate_artifact(self) -> None:
+        self.assertIn("actions/artifacts/$artifact_id/zip", self.text)
+        self.assertIn('echo "$archive_sha  $package" | sha256sum --check --strict', self.text)
+
+    def test_requires_an_accepted_record_for_the_published_source(self) -> None:
+        # A pending or mismatched record must not reach publication: the record
+        # names the source the acceptance was taken on, and that source is the
+        # one the release tag and package must match.
+        self.assertIn("docs/release-evidence-v1.5.md", self.text)
+        self.assertRegex(self.text, r'test "\$\(field status\)" = accepted')
+        self.assertIn('test "$built" = "$candidate"', self.text)
+
+    def test_requires_the_tag_to_descend_from_the_accepted_candidate(self) -> None:
+        # The record commit changes the archive's embedded source SHA, so the
+        # tag descends from the candidate and proves the package inputs unchanged.
+        self.assertIn("tools/check-release-inputs.py", self.text)
+        self.assertIn('--tag-ref "$GITHUB_SHA"', self.text)
+        self.assertIn('--candidate-sha "$candidate"', self.text)
+
+    def test_rejects_a_substituted_archive_before_and_after_publication(self) -> None:
+        # The tested digests are enforced on the draft asset and again on the
+        # public download; a substituted archive fails either check.
+        self.assertEqual(
+            self.text.count("verify-deck-candidate.py"), 2, self.text)
+        self.assertIn("Verify the public download matches the tested digests", self.text)
+        self.assertLess(
+            self.text.index("Publish the draft"),
+            self.text.index("Verify the public download matches the tested digests"))
+
+    def test_publish_job_is_serialized_per_tag(self) -> None:
+        self.assertRegex(self.text, r"concurrency:\s*\n\s*group: release-\$\{\{ github\.ref \}\}")
+
+
+class PublicTreeAllowList(unittest.TestCase):
+    def test_guard_allow_lists_the_evidence_record(self) -> None:
+        lines = GUARD.read_text(encoding="utf-8").splitlines()
+        allow = next(line for line in lines if line.startswith("hex_allowed_list="))
+        self.assertIn(" docs/release-evidence-v1.5.md ", allow)
+
+    def test_boundary_test_allow_lists_the_evidence_record(self) -> None:
+        self.assertIn(
+            "docs/release-evidence-v1.5.md", BOUNDARY.read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

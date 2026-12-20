@@ -1,10 +1,16 @@
-# LibFuturo v0.1.0 fit report
+# LibFuturo v0.4.0 fit report
 
 This report records two different routes. The first calls the pinned
 LibFuturo library as built by its source project. The second is a Ballercade
 reference projection that maps the same public contract types onto the native
 machine. The projection is test code; it does not register a provider in
 LibFuturo and is not provider or installed-host qualification.
+
+The current pinned base is LibFuturo tag `v0.4.0`, commit
+`3fa087b6faada31427d9fd0e1e80ccf378391a80`, public origin
+`https://github.com/szTheory/libfuturo.git`. The local observation table below
+was recorded at the earlier v0.1.0 pin and is retained as history; the v0.4.0
+re-pin and its receipt land with the provider route.
 
 ## Reproduce the source control and reference projection
 
@@ -31,7 +37,8 @@ web route are disabled. LibFuturo's own tests are not registered in the
 Ballercade CTest suite. Only the explicitly requested Ballercade targets are
 built; the two fit tests carry the `ballercade` label.
 
-The local source test used the following exact inputs:
+The local source test at the v0.1.0 pin (history) used the following exact
+inputs:
 
 | Item | Observed identity |
 | --- | --- |
@@ -121,6 +128,11 @@ separate native instance.
 Each proposal below is tied to the named CTest case. The first source build
 does not provide any Ballercade profile. The direct provider and installed-consumer
 route that followed are in the [qualification record](libfuturo-qualification.md).
+
+The [v2 contract proposal](libfuturo-contract-v2-proposal.md) is the additive
+upstream design that addresses the typed-media, guest-tick and
+controller-topology gaps in this table. It keeps the single-span load path for
+existing profiles and promises that v1 callers stay accepted.
 
 | Gap and evidence | Proposed upstream contract |
 | --- | --- |

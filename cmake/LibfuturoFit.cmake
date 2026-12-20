@@ -1,7 +1,8 @@
 include(FetchContent)
+include("${CMAKE_CURRENT_LIST_DIR}/BallercadeProviderVersion.cmake")
 
 set(BALLERCADE_LIBFUTURO_COMMIT
-  "5b290d6c5a6df08a27b491e7e94346aad6a6250a")
+  "3fa087b6faada31427d9fd0e1e80ccf378391a80")
 set(_ballercade_libfuturo_repository
   "https://github.com/szTheory/libfuturo.git")
 
@@ -10,6 +11,9 @@ FetchContent_Declare(ballercade_libfuturo_source
   GIT_TAG "${BALLERCADE_LIBFUTURO_COMMIT}"
   GIT_SHALLOW FALSE
   GIT_PROGRESS TRUE
+  # LibFuturo keeps its planning in a private submodule. The public tree must
+  # build without private data or credentials, so fetch no submodules.
+  GIT_SUBMODULES ""
   GIT_CONFIG
     http.connectTimeout=15
     http.lowSpeedLimit=1024
@@ -113,7 +117,8 @@ if(BALLERCADE_LIBFUTURO_PROVIDER)
     "${CMAKE_CURRENT_SOURCE_DIR}/src/machine/machine.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/machine/machine_internal.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/ballercade.h"
-    "${BALLERCADE_Z80_HEADER}")
+    "${BALLERCADE_Z80_HEADER}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/host/ballercade_cadence.h")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${_ballercade_provider_patch}" ${_ballercade_provider_sources})
   file(SHA256 "${_ballercade_provider_patch}" _ballercade_patch_sha256)
@@ -124,8 +129,10 @@ if(BALLERCADE_LIBFUTURO_PROVIDER)
   list(GET _ballercade_provider_sources 2 _ballercade_machine_header_source)
   list(GET _ballercade_provider_sources 3 _ballercade_public_header_source)
   list(GET _ballercade_provider_sources 4 _ballercade_z80_source)
+  list(GET _ballercade_provider_sources 5 _ballercade_cadence_header_source)
   set(_ballercade_provider_hash_keys
-    adapter_sha machine_sha machine_header_sha public_header_sha z80_sha)
+    adapter_sha machine_sha machine_header_sha public_header_sha z80_sha
+    cadence_header_sha)
   foreach(_key IN LISTS _ballercade_provider_hash_keys)
     if(_key STREQUAL "adapter_sha")
       set(_input "${_ballercade_adapter_source}")
@@ -135,6 +142,8 @@ if(BALLERCADE_LIBFUTURO_PROVIDER)
       set(_input "${_ballercade_machine_header_source}")
     elseif(_key STREQUAL "public_header_sha")
       set(_input "${_ballercade_public_header_source}")
+    elseif(_key STREQUAL "cadence_header_sha")
+      set(_input "${_ballercade_cadence_header_source}")
     else()
       set(_input "${_ballercade_z80_source}")
     endif()
@@ -145,6 +154,16 @@ if(BALLERCADE_LIBFUTURO_PROVIDER)
   if(NOT _ballercade_provider_z80_sha256 STREQUAL BALLERCADE_Z80_SHA256)
     message(FATAL_ERROR "Ballercade provider overlay input has an unexpected z80.h digest")
   endif()
+
+  # Provenance inputs for the installed package manifest. These are exported so
+  # the install-time writer records the same pins the source route verified.
+  set(BALLERCADE_PROVIDER_PATCH_SHA256 "${_ballercade_patch_sha256}")
+  set(BALLERCADE_NESTURBATOR_COMMIT
+    "2338608ab184f040620a30d17756f5e06a42d4e3")
+  set(BALLERCADE_PROVIDER_PROFILE_IDS
+    "ballercade-astrocade-home-v1,ballercade-astrocade-home-v2")
+  set(BALLERCADE_PROVIDER_BEHAVIOR_V1 "5")
+  set(BALLERCADE_PROVIDER_BEHAVIOR_V2 "6")
 
   function(_ballercade_verify_provider_overlay overlay_path)
     if(NOT IS_DIRECTORY "${overlay_path}" OR IS_SYMLINK "${overlay_path}")
@@ -213,12 +232,14 @@ if(BALLERCADE_LIBFUTURO_PROVIDER)
 
     set(_overlay_file_paths
       src/ballercade_adapter.c
+      src/ballercade_cadence.h
       src/machine/machine.c
       src/machine/machine_internal.h
       include/ballercade.h
       src/machine/z80.h)
     set(_overlay_file_expected_sha
       "${_stored_adapter_sha}"
+      "${_stored_cadence_header_sha}"
       "${_stored_machine_sha}"
       "${_stored_machine_header_sha}"
       "${_stored_public_header_sha}"
@@ -240,7 +261,7 @@ if(BALLERCADE_LIBFUTURO_PROVIDER)
       RESULT_VARIABLE _status_result OUTPUT_VARIABLE _actual_status
       OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_VARIABLE _status_error)
     set(_expected_status
-      " M CMakeLists.txt\n M src/libfuturo_internal.h\n M src/synthetic.c\n?? .ballercade-provider-manifest\n?? .ballercade-provider.patch\n?? include/ballercade.h\n?? src/ballercade_adapter.c\n?? src/machine/machine.c\n?? src/machine/machine_internal.h\n?? src/machine/z80.h")
+      " M CMakeLists.txt\n M include/libfuturo/libfuturo.h\n M src/cogmaster_adapter.c\n M src/colecoloco_adapter.c\n M src/gabbaboy_adapter.c\n M src/genewhip_adapter.c\n M src/libfuturo_internal.h\n M src/muhtari_adapter.c\n M src/nesturbator_adapter.c\n M src/synthetic.c\n M src/twentysixhundo_adapter.c\n?? .ballercade-provider-manifest\n?? .ballercade-provider.patch\n?? include/ballercade.h\n?? src/ballercade_adapter.c\n?? src/ballercade_cadence.h\n?? src/machine/machine.c\n?? src/machine/machine_internal.h\n?? src/machine/z80.h")
     if(NOT _status_result EQUAL 0 OR NOT _actual_status STREQUAL _expected_status)
       message(FATAL_ERROR "Ballercade provider overlay has unexpected files or Git state: ${_actual_status}${_status_error}")
     endif()
@@ -306,6 +327,8 @@ if(BALLERCADE_LIBFUTURO_PROVIDER)
       "${_ballercade_provider_staging}/include")
     file(COPY_FILE "${_ballercade_adapter_source}"
       "${_ballercade_provider_staging}/src/ballercade_adapter.c")
+    file(COPY_FILE "${_ballercade_cadence_header_source}"
+      "${_ballercade_provider_staging}/src/ballercade_cadence.h")
     file(COPY_FILE "${_ballercade_machine_source}"
       "${_ballercade_provider_staging}/src/machine/machine.c")
     file(COPY_FILE "${_ballercade_machine_header_source}"
@@ -408,7 +431,78 @@ if(BUILD_TESTING AND BALLERCADE_LIBFUTURO_PROVIDER)
       "${CMAKE_CURRENT_BINARY_DIR}/ballercade-libfuturo-source.report")
   set_tests_properties(ballercade_libfuturo_provider_source PROPERTIES
     LABELS ballercade TIMEOUT 60)
+
+  add_executable(ballercade_libfuturo_cadence
+    tests/libfuturo_cadence.c)
+  target_include_directories(ballercade_libfuturo_cadence PRIVATE
+    include src/host)
+  if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(ballercade_libfuturo_cadence PRIVATE
+      ${BALLERCADE_WARNING_FLAGS})
+  endif()
+  add_test(NAME ballercade_libfuturo_cadence
+    COMMAND ballercade_libfuturo_cadence)
+  set_tests_properties(ballercade_libfuturo_cadence PROPERTIES
+    LABELS ballercade TIMEOUT 30)
+
+  add_executable(ballercade_libfuturo_v1_caller
+    tests/libfuturo_v1_caller.c)
+  add_dependencies(ballercade_libfuturo_v1_caller ballercade_fixture_files)
+  target_include_directories(ballercade_libfuturo_v1_caller PRIVATE include)
+  target_link_libraries(ballercade_libfuturo_v1_caller PRIVATE
+    libfuturo::libfuturo)
+  target_compile_definitions(ballercade_libfuturo_v1_caller PRIVATE
+    "BALLERCADE_LIBFUTURO_COMMIT=\"${BALLERCADE_LIBFUTURO_COMMIT}\"")
+  if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(ballercade_libfuturo_v1_caller PRIVATE
+      ${BALLERCADE_WARNING_FLAGS})
+  endif()
+  add_test(NAME ballercade_libfuturo_v1_caller
+    COMMAND ballercade_libfuturo_v1_caller
+      "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_libfuturo_v1_caller PROPERTIES
+    LABELS ballercade TIMEOUT 60)
+
+  add_executable(ballercade_libfuturo_v2_consumer
+    tests/libfuturo_v2_consumer.c)
+  add_dependencies(ballercade_libfuturo_v2_consumer ballercade_fixture_files)
+  target_include_directories(ballercade_libfuturo_v2_consumer PRIVATE
+    tests)
+  target_link_libraries(ballercade_libfuturo_v2_consumer PRIVATE
+    libfuturo::libfuturo)
+  target_compile_definitions(ballercade_libfuturo_v2_consumer PRIVATE
+    "BALLERCADE_LIBFUTURO_COMMIT=\"${BALLERCADE_LIBFUTURO_COMMIT}\"")
+  if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(ballercade_libfuturo_v2_consumer PRIVATE
+      ${BALLERCADE_WARNING_FLAGS})
+  endif()
+  add_test(NAME ballercade_libfuturo_v2_consumer
+    COMMAND ballercade_libfuturo_v2_consumer
+      "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_libfuturo_v2_consumer PROPERTIES
+    LABELS ballercade TIMEOUT 60)
+
+  add_executable(ballercade_libfuturo_long_session
+    tests/libfuturo_long_session.c)
+  add_dependencies(ballercade_libfuturo_long_session ballercade_fixture_files)
+  target_link_libraries(ballercade_libfuturo_long_session PRIVATE
+    libfuturo::libfuturo)
+  target_compile_definitions(ballercade_libfuturo_long_session PRIVATE
+    "BALLERCADE_LIBFUTURO_COMMIT=\"${BALLERCADE_LIBFUTURO_COMMIT}\"")
+  if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(ballercade_libfuturo_long_session PRIVATE
+      ${BALLERCADE_WARNING_FLAGS})
+  endif()
+  add_test(NAME ballercade_libfuturo_long_session
+    COMMAND ballercade_libfuturo_long_session
+      "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_libfuturo_long_session PROPERTIES
+    LABELS ballercade TIMEOUT 300)
+
   add_custom_target(ballercade_libfuturo_provider_gate
-    DEPENDS ballercade_libfuturo_provider_consumer ballercade_fixture_files
-      libfuturo)
+    DEPENDS ballercade_libfuturo_provider_consumer
+      ballercade_libfuturo_cadence
+      ballercade_libfuturo_v1_caller ballercade_libfuturo_v2_consumer
+      ballercade_libfuturo_long_session
+      ballercade_fixture_files libfuturo)
 endif()

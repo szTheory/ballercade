@@ -2,8 +2,10 @@ cmake_minimum_required(VERSION 3.25)
 project(ballercade_installed_libfuturo_consumer LANGUAGES C)
 
 foreach(_required IN ITEMS
-    LF_PACKAGE_CONFIG_DIR LF_INSTALL_PREFIX LF_BOOT_FIXTURE LF_CART_FIXTURE
-    LF_REPORT LF_TARGET_REPORT LF_SDK_COMMIT)
+    LF_PACKAGE_CONFIG_DIR LF_PACKAGE_VERSION LF_INSTALL_PREFIX LF_BOOT_FIXTURE
+    LF_CART_FIXTURE LF_REPORT LF_TARGET_REPORT LF_SDK_COMMIT
+    LF_MANIFEST LF_MARKER LF_EXPECTED_PATCH_SHA256
+    LF_EXPECTED_NESTURBATOR_COMMIT LF_EXPECTED_Z80_SHA256)
   if(NOT DEFINED ${_required} OR "${${_required}}" STREQUAL "")
     message(FATAL_ERROR "${_required} is required")
   endif()
@@ -13,7 +15,7 @@ if(NOT EXISTS "${LF_BOOT_FIXTURE}" OR NOT EXISTS "${LF_CART_FIXTURE}")
   message(FATAL_ERROR "The generated provider fixtures are required")
 endif()
 
-find_package(libfuturo 0.1.0 EXACT CONFIG REQUIRED NO_DEFAULT_PATH
+find_package(libfuturo ${LF_PACKAGE_VERSION} EXACT CONFIG REQUIRED NO_DEFAULT_PATH
   PATHS "${LF_PACKAGE_CONFIG_DIR}")
 
 if(NOT TARGET libfuturo::libfuturo OR NOT TARGET nesturbator::nesturbator)
@@ -25,6 +27,9 @@ file(REAL_PATH "${LF_INSTALL_PREFIX}" _lf_prefix_real)
 
 function(_check_not_forbidden value)
   foreach(_forbidden IN LISTS LF_FORBIDDEN_PATHS)
+    if(_forbidden STREQUAL "")
+      continue()
+    endif()
     string(FIND "${value}" "${_forbidden}" _forbidden_position)
     if(NOT _forbidden_position EQUAL -1)
       message(FATAL_ERROR
@@ -112,7 +117,9 @@ file(WRITE "${LF_TARGET_REPORT}"
   "libfuturo_archive=${_libfuturo_archive}\n"
   "nesturbator_archive=${_nesturbator_archive}\n"
   "libfuturo_includes=${_libfuturo_includes}\n"
-  "nesturbator_includes=${_nesturbator_includes}\n")
+  "nesturbator_includes=${_nesturbator_includes}\n"
+  "package_version=${libfuturo_VERSION}\n"
+  "package_config_dir=${libfuturo_DIR}\n")
 
 add_executable(ballercade_libfuturo_installed_consumer
   tests/libfuturo_provider_consumer.c)
@@ -137,4 +144,27 @@ add_test(NAME ballercade_libfuturo_relocated
   COMMAND ballercade_libfuturo_installed_consumer
     "${LF_BOOT_FIXTURE}" "${LF_CART_FIXTURE}" "${LF_REPORT}")
 set_tests_properties(ballercade_libfuturo_relocated PROPERTIES
+  LABELS ballercade TIMEOUT 60)
+
+# The installed-package audit runs in CMake script mode and re-reads every
+# provenance file at test time. The semicolon-separated forbidden-path list is
+# converted to a pipe-separated string so it survives the -D argument as one
+# value.
+string(REPLACE ";" "|" _lf_forbidden_paths "${LF_FORBIDDEN_PATHS}")
+add_test(NAME ballercade_libfuturo_installed_package
+  COMMAND ${CMAKE_COMMAND}
+    "-DLF_INSTALL_PREFIX=${LF_INSTALL_PREFIX}"
+    "-DLF_PACKAGE_CONFIG_DIR=${LF_PACKAGE_CONFIG_DIR}"
+    "-DLF_PACKAGE_VERSION=${LF_PACKAGE_VERSION}"
+    "-DLF_MANIFEST=${LF_MANIFEST}"
+    "-DLF_MARKER=${LF_MARKER}"
+    "-DLF_LIBFUTURO_ARCHIVE=${_libfuturo_archive}"
+    "-DLF_SDK_COMMIT=${LF_SDK_COMMIT}"
+    "-DLF_FORBIDDEN_PATHS=${_lf_forbidden_paths}"
+    "-DLF_EXPECTED_PATCH_SHA256=${LF_EXPECTED_PATCH_SHA256}"
+    "-DLF_EXPECTED_NESTURBATOR_COMMIT=${LF_EXPECTED_NESTURBATOR_COMMIT}"
+    "-DLF_EXPECTED_Z80_SHA256=${LF_EXPECTED_Z80_SHA256}"
+    "-DLF_SANITIZERS=${LF_SANITIZERS}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/check_installed_package.cmake")
+set_tests_properties(ballercade_libfuturo_installed_package PROPERTIES
   LABELS ballercade TIMEOUT 60)

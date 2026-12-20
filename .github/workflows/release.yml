@@ -1,37 +1,34 @@
-# Publishes a draft release after Linux, macOS and Windows pass on its commit.
-# Run it from the ref the draft release's tag points at.
+# Publishes a release from a tag that descends from the Deck-accepted candidate.
+#
+# Pushing a `v*` tag is the approval step: this workflow runs every gate on the
+# tagged commit, re-downloads the immutable candidate artifact the acceptance
+# was taken on, proves no package input changed since, attaches the exact tested
+# archive, publishes, and verifies the public download.
 name: Release
 
 on:
+  push:
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag of the draft release to publish
+        description: Existing tag to publish (for example v1.5)
         required: true
-      archive_sha256:
-        description: SHA-256 of the tested release ZIP
-        required: true
-      core_sha256:
-        description: SHA-256 of the core inside the tested release ZIP
-        required: true
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  linux:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - run: tools/check-public-tree.sh --history HEAD
-      - run: sh tools/test-public.sh
-      - run: sh tools/test-public.sh --sanitizers
-      - run: sh tools/test-libfuturo-provider.sh
-      - run: sh tools/test-libfuturo-provider.sh --sanitizers
+  # The same gates a pull request runs, on the exact tagged commit.
+  gates:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
 
   platforms:
     uses: ./.github/workflows/platforms.yml
@@ -42,34 +39,101 @@ jobs:
   publish:
     # Runs even after a failure, then an explicit check: a skipped platform job must fail the release.
     if: ${{ !cancelled() }}
-    needs: [linux, platforms]
+    needs: [gates, platforms]
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: write
+      actions: read
     env:
-      LINUX: ${{ needs.linux.result }}
+      GATES: ${{ needs.gates.result }}
       PLATFORMS: ${{ needs.platforms.result }}
-      TAG: ${{ inputs.tag }}
-      ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
-      CORE_SHA256: ${{ inputs.core_sha256 }}
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Require every platform
-        run: test "$LINUX" = success && test "$PLATFORMS" = success
+        run: test "$GATES" = success && test "$PLATFORMS" = success
       - name: Require a run from the tag itself
         run: test "$GITHUB_REF" = "refs/tags/$TAG"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - name: Require the draft's Linux package, built from this commit
+      - name: Require an accepted record on an unchanged package
+        run: |
+          set -eu
+          record=docs/release-evidence-v1.5.md
+          test -s "$record"
+          field() { sed -n "s/^$1: *//p" "$record" | head -1; }
+          test "$(field status)" = accepted
+          candidate="$(field candidate_source_sha)"
+          test -n "$candidate"
+          # The tag may descend from the accepted candidate, but nothing that
+          # can reach the package may change in between.
+          python3 -I tools/check-release-inputs.py \
+            --record "$record" --tag-ref "$GITHUB_SHA" --candidate-sha "$candidate"
+      - name: Download the exact accepted candidate artifact
+        run: |
+          set -eu
+          record=docs/release-evidence-v1.5.md
+          field() { sed -n "s/^$1: *//p" "$record" | head -1; }
+          artifact_id="$(field candidate_artifact_id)"
+          archive_sha="$(field candidate_archive_sha256)"
+          core_sha="$(field candidate_core_sha256)"
+          case "$artifact_id" in
+            ''|*[!0-9]*) echo "candidate_artifact_id is not a number: $artifact_id" >&2; exit 1 ;;
+          esac
+          package="$RUNNER_TEMP/ballercade-$TAG-linux-x86_64.zip"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id/zip" > "$package"
+          echo "$archive_sha  $package" | sha256sum --check --strict
+          python3 -I tools/verify-deck-candidate.py "$package" \
+            --archive-sha "$archive_sha" --core-sha "$core_sha"
+          candidate="$(field candidate_source_sha)"
+          built="$(unzip -p "$package" candidate-manifest.json |
+              python3 -I -c 'import json, sys; print(json.load(sys.stdin)["source_sha"])')"
+          test "$built" = "$candidate"
+          cp "$package" "ballercade-$TAG-linux-x86_64.zip"
+      - name: Require the tracked release notes
+        run: test -s docs/release-notes-v1.5.md
+      - name: Attach the tested archive to the draft release
         run: |
           set -eu
           package="ballercade-$TAG-linux-x86_64.zip"
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$package" --dir "$RUNNER_TEMP/release"
-          python3 -I tools/verify-deck-candidate.py "$RUNNER_TEMP/release/$package" --archive-sha "$ARCHIVE_SHA256" --core-sha "$CORE_SHA256"
-          built="$(unzip -p "$RUNNER_TEMP/release/$package" candidate-manifest.json |
-              python3 -I -c 'import json, sys; print(json.load(sys.stdin)["source_sha"])')"
-          test "$built" = "$GITHUB_SHA"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$package" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "$package" \
+              --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+              --title "Ballercade $TAG" --notes-file docs/release-notes-v1.5.md
+          fi
       - name: Publish the draft
-        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+        run: |
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false \
+            --title "Ballercade $TAG" --notes-file docs/release-notes-v1.5.md
+      - name: Verify the public download matches the tested digests
+        run: |
+          set -eu
+          record=docs/release-evidence-v1.5.md
+          field() { sed -n "s/^$1: *//p" "$record" | head -1; }
+          archive_sha="$(field candidate_archive_sha256)"
+          core_sha="$(field candidate_core_sha256)"
+          package="ballercade-$TAG-linux-x86_64.zip"
+          mkdir -p "$RUNNER_TEMP/public"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern "$package" --dir "$RUNNER_TEMP/public"
+          python3 -I tools/verify-deck-candidate.py "$RUNNER_TEMP/public/$package" \
+            --archive-sha "$archive_sha" --core-sha "$core_sha"
+      - name: Write the publication receipt
+        run: |
+          set -eu
+          record=docs/release-evidence-v1.5.md
+          field() { sed -n "s/^$1: *//p" "$record" | head -1; }
+          {
+            echo "release_tag=$TAG"
+            echo "release_run_id=$GITHUB_RUN_ID"
+            echo "public_archive_sha256=$(field candidate_archive_sha256)"
+            echo "public_core_sha256=$(field candidate_core_sha256)"
+            echo "public_download_verified=verified"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Publication verified. Set status: published in $record with these values." \
+            >> "$GITHUB_STEP_SUMMARY"

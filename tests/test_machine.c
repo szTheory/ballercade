@@ -2082,6 +2082,7 @@ static bool test_keypad_columns(const fixture *f) {
 
 static bool test_cartridge_extents(const fixture *f) {
     uint8_t short_cart[BALLERCADE_CART_4K_BYTES] = {[0x0fff] = 0x5au};
+    uint8_t two_k_cart[BALLERCADE_CART_2K_BYTES] = {[0x07ff] = 0x5au};
     uint8_t full_cart[BALLERCADE_CART_BYTES] = {
         [0x0fff] = 0x6bu, [0x1000] = 0x12u, [0x1fff] = 0x34u
     };
@@ -2110,6 +2111,12 @@ static bool test_cartridge_extents(const fixture *f) {
     REQUIRE(ballercade_inspect(m, 0x2fff, &value) == BALLERCADE_OK && value == 0x6bu);
     REQUIRE(ballercade_inspect(m, 0x3000, &value) == BALLERCADE_OK && value == 0x12u);
     REQUIRE(ballercade_inspect(m, 0x3fff, &value) == BALLERCADE_OK && value == 0x34u);
+
+    ballercade_span two_k = {two_k_cart, sizeof(two_k_cart)};
+    REQUIRE(ballercade_load(m, BALLERCADE_PROFILE_ID, firmware, two_k) == BALLERCADE_OK);
+    REQUIRE(ballercade_inspect(m, 0x27ff, &value) == BALLERCADE_OK && value == 0x5au);
+    REQUIRE(ballercade_inspect(m, 0x2800, &value) == BALLERCADE_OK && value == 0xffu);
+    REQUIRE(ballercade_inspect(m, 0x3fff, &value) == BALLERCADE_OK && value == 0xffu);
     ballercade_destroy(m);
     return true;
 }
@@ -2137,6 +2144,16 @@ static bool test_boundaries(const fixture *f) {
     long_span.size = BALLERCADE_CART_BYTES + 1u;
     REQUIRE(ballercade_load(m, BALLERCADE_PROFILE_ID, good_fw, short_span) == BALLERCADE_UNSUPPORTED_EXTENT);
     REQUIRE(ballercade_load(m, BALLERCADE_PROFILE_ID, good_fw, long_span) == BALLERCADE_UNSUPPORTED_EXTENT);
+    static const size_t refused_sizes[] = {
+        BALLERCADE_CART_2K_BYTES - 1u, BALLERCADE_CART_2K_BYTES + 1u,
+        BALLERCADE_CART_4K_BYTES - 1u, BALLERCADE_CART_4K_BYTES + 1u,
+        8187u, 7376u, 7931u
+    };
+    for (size_t i = 0; i < sizeof(refused_sizes) / sizeof(refused_sizes[0]); i++) {
+        ballercade_span refused = {bad_bytes, refused_sizes[i]};
+        REQUIRE(ballercade_load(m, BALLERCADE_PROFILE_ID, good_fw, refused) ==
+                BALLERCADE_UNSUPPORTED_EXTENT);
+    }
     long_span.data = bad_bytes; long_span.size = SIZE_MAX;
     REQUIRE(ballercade_load(m, BALLERCADE_PROFILE_ID, long_span, good_cart) == BALLERCADE_UNSUPPORTED_EXTENT);
 

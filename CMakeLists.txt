@@ -63,6 +63,18 @@ target_include_directories(ballercade_machine_debug PUBLIC include src/machine)
 target_include_directories(ballercade_machine_debug SYSTEM PRIVATE "${BALLERCADE_Z80_DIR}")
 target_compile_options(ballercade_machine_debug PRIVATE ${BALLERCADE_WARNING_FLAGS})
 
+add_library(ballercade_content STATIC
+  src/content/sha1.c
+  src/content/identity.c
+  src/content/control_table.c
+  src/content/presets.c
+  src/content/control_map.c)
+set_target_properties(ballercade_content PROPERTIES
+  POSITION_INDEPENDENT_CODE ON
+  C_VISIBILITY_PRESET hidden)
+target_include_directories(ballercade_content PUBLIC include src/content)
+target_compile_options(ballercade_content PRIVATE ${BALLERCADE_WARNING_FLAGS})
+
 add_executable(ballercade_fixture_generator tests/generate_fixture.c)
 target_compile_options(ballercade_fixture_generator PRIVATE ${BALLERCADE_WARNING_FLAGS})
 set(BALLERCADE_BOOT_FILE "${CMAKE_CURRENT_BINARY_DIR}/ballercade-boot.bin")
@@ -101,6 +113,12 @@ foreach(test_name IN ITEMS magic magic_expand magic_transform intercept ports bu
       --boot "${BALLERCADE_BOOT_FILE}" --cart "${BALLERCADE_CART_FILE}")
   set_tests_properties("ballercade_${test_name}" PROPERTIES LABELS ballercade TIMEOUT 60)
 endforeach()
+
+add_executable(ballercade_content_tests tests/test_content.c)
+add_dependencies(ballercade_content_tests ballercade_fixture_files)
+target_link_libraries(ballercade_content_tests PRIVATE ballercade_content
+                          $<$<NOT:$<BOOL:${MSVC}>>:m>)
+target_compile_options(ballercade_content_tests PRIVATE ${BALLERCADE_WARNING_FLAGS})
 
 add_executable(ballercade-run tools/ballercade-run.c)
 target_link_libraries(ballercade-run PRIVATE ballercade_machine_debug)
@@ -144,7 +162,7 @@ if(BALLERCADE_LIBRETRO)
   add_dependencies(ballercade_libretro ballercade_verify_libretro_header)
   target_include_directories(ballercade_libretro PRIVATE include)
   target_include_directories(ballercade_libretro SYSTEM PRIVATE "${BALLERCADE_LIBRETRO_DIR}")
-  target_link_libraries(ballercade_libretro PRIVATE ballercade_machine)
+  target_link_libraries(ballercade_libretro PRIVATE ballercade_machine ballercade_content)
   target_compile_options(ballercade_libretro PRIVATE ${BALLERCADE_WARNING_FLAGS})
   set_target_properties(ballercade_libretro PROPERTIES
     PREFIX ""
@@ -155,7 +173,7 @@ if(BALLERCADE_LIBRETRO)
     add_executable(ballercade_libretro_tests tests/test_libretro.c)
     add_dependencies(ballercade_libretro_tests ballercade_fixture_files)
     target_include_directories(ballercade_libretro_tests SYSTEM PRIVATE "${BALLERCADE_LIBRETRO_DIR}")
-    target_link_libraries(ballercade_libretro_tests PRIVATE ballercade_machine ${CMAKE_DL_LIBS})
+    target_link_libraries(ballercade_libretro_tests PRIVATE ballercade_machine ballercade_content ${CMAKE_DL_LIBS})
     target_compile_options(ballercade_libretro_tests PRIVATE ${BALLERCADE_WARNING_FLAGS})
 
     add_test(NAME ballercade_libretro COMMAND ballercade_libretro_tests
@@ -167,6 +185,12 @@ if(BALLERCADE_LIBRETRO)
     add_test(NAME ballercade_libretro_graphics COMMAND ballercade_libretro_tests
       "$<TARGET_FILE:ballercade_libretro>" "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_GRAPHICS_CART_FILE}" --graphics)
     set_tests_properties(ballercade_libretro_graphics PROPERTIES LABELS ballercade TIMEOUT 60)
+    add_test(NAME ballercade_libretro_options COMMAND ballercade_libretro_tests
+      "$<TARGET_FILE:ballercade_libretro>" "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}" --options)
+    set_tests_properties(ballercade_libretro_options PROPERTIES LABELS ballercade TIMEOUT 60)
+    add_test(NAME ballercade_libretro_players COMMAND ballercade_libretro_tests
+      "$<TARGET_FILE:ballercade_libretro>" "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}" --players)
+    set_tests_properties(ballercade_libretro_players PROPERTIES LABELS ballercade TIMEOUT 60)
     add_custom_target(ballercade_libretro_gate
       DEPENDS ballercade_libretro ballercade_libretro_tests ballercade_fixture_files ballercade_graphics_cart_file)
   endif()
@@ -180,10 +204,85 @@ if(BUILD_TESTING)
       "-DCART=${BALLERCADE_CART_FILE}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_runner.cmake")
   set_tests_properties(ballercade_runner PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_identity_once
+    COMMAND "${CMAKE_COMMAND}"
+      "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/src/host/libretro.c"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_identity_once.cmake")
+  set_tests_properties(ballercade_identity_once PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_identity_once_bypass
+    COMMAND "${CMAKE_COMMAND}"
+      "-DGUARD=${CMAKE_CURRENT_SOURCE_DIR}/tests/check_identity_once.cmake"
+      "-DFIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/identity_once_bypass.c"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_identity_once_negative.cmake")
+  set_tests_properties(ballercade_identity_once_bypass PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_identity_once_star_comment_bypass
+    COMMAND "${CMAKE_COMMAND}"
+      "-DGUARD=${CMAKE_CURRENT_SOURCE_DIR}/tests/check_identity_once.cmake"
+      "-DFIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/identity_once_star_comment_bypass.c"
+      "-DEXPECT_COUNT=2"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_identity_once_negative.cmake")
+  set_tests_properties(ballercade_identity_once_star_comment_bypass PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_libfuturo_contract_proposal
+    COMMAND "${CMAKE_COMMAND}"
+      "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/docs/libfuturo-contract-v2-proposal.md"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_libfuturo_contract_proposal.cmake")
+  set_tests_properties(ballercade_libfuturo_contract_proposal PROPERTIES LABELS ballercade TIMEOUT 60)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  add_test(NAME ballercade_control_table
+    COMMAND "${Python3_EXECUTABLE}" -I
+      "${CMAKE_CURRENT_SOURCE_DIR}/tools/generate-control-table.py"
+      --mame "${CMAKE_CURRENT_SOURCE_DIR}/data/mame/astrocde.xml"
+      --pin "${CMAKE_CURRENT_SOURCE_DIR}/data/mame/PIN.txt"
+      --assignments "${CMAKE_CURRENT_SOURCE_DIR}/data/controls/assignments.tsv"
+      --generated "${CMAKE_CURRENT_SOURCE_DIR}/data/controls/generated_fixtures.tsv"
+      --check "${CMAKE_CURRENT_SOURCE_DIR}/src/content/control_table.inc"
+      --check-doc "${CMAKE_CURRENT_SOURCE_DIR}/docs/control-profiles.md")
+  set_tests_properties(ballercade_control_table PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_control_table_generator
+    COMMAND "${Python3_EXECUTABLE}" -I
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_control_table_generator.py")
+  set_tests_properties(ballercade_control_table_generator PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_identity_fixtures
+    COMMAND ballercade_content_tests --case identity_fixtures --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_identity_fixtures PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_sha1
+    COMMAND ballercade_content_tests --case sha1 --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_sha1 PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_identity
+    COMMAND ballercade_content_tests --case identity --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_identity PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_table_provenance
+    COMMAND ballercade_content_tests --case table_provenance --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_table_provenance PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_preset_default
+    COMMAND ballercade_content_tests --case preset_default --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_preset_default PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_preset_validate
+    COMMAND ballercade_content_tests --case preset_validate --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_preset_validate PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_preset_port
+    COMMAND ballercade_content_tests --case preset_port --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_preset_port PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_control_map
+    COMMAND ballercade_content_tests --case control_map_parse --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_control_map PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_control_map_reject
+    COMMAND ballercade_content_tests --case control_map_reject --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_control_map_reject PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_content_control_resolve
+    COMMAND ballercade_content_tests --case control_resolve --cart "${BALLERCADE_CART_FILE}")
+  set_tests_properties(ballercade_content_control_resolve PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_public_boundary
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_public_boundary.py")
-  set_tests_properties(ballercade_public_boundary PROPERTIES LABELS ballercade TIMEOUT 60)
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_public_boundary.py")
+  # The boundary suite builds and inspects several temporary repositories; it
+  # measured ~55 s on a warm machine, so a 60 s ceiling timed out under load.
+  set_tests_properties(ballercade_public_boundary PROPERTIES LABELS ballercade TIMEOUT 180)
+  add_test(NAME ballercade_release_closeout
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_release_closeout.py")
+  set_tests_properties(ballercade_release_closeout PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_release_inputs
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_release_inputs.py")
+  set_tests_properties(ballercade_release_inputs PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_replay_scene
     COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_replay_scene.py")
   set_tests_properties(ballercade_replay_scene PROPERTIES LABELS ballercade TIMEOUT 60)
@@ -227,7 +326,7 @@ if(BUILD_TESTING)
   else()
     message(WARNING "CMAKE_NM not found; the debug accessor symbol check is not registered")
   endif()
-  add_custom_target(ballercade_native_gate DEPENDS ballercade-run ballercade_machine_tests ballercade_fixture_files
+  add_custom_target(ballercade_native_gate DEPENDS ballercade-run ballercade_machine_tests ballercade_content_tests ballercade_fixture_files
     ballercade_graphics_cart_file ballercade_polled_cart_file ${BALLERCADE_DEBUG_SYMBOL_DEPENDS})
 endif()
 
@@ -248,6 +347,52 @@ if(BALLERCADE_LIBFUTURO_PROVIDER)
   install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
       "${CMAKE_CURRENT_SOURCE_DIR}/THIRD-PARTY-NOTICES.md"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/ballercade")
+
+  # Install-time exact-version overlay: the pinned SDK installs a 0.4.0
+  # ConfigVersion file, so this rule runs after it and replaces it with a
+  # Ballercade one. The SDK source and its build fingerprint are untouched, so
+  # the v1 report stays byte-identical.
+  include(CMakePackageConfigHelpers)
+  write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/libfuturoConfigVersion-${BALLERCADE_PROVIDER_PACKAGE_VERSION}.cmake"
+    VERSION "${BALLERCADE_PROVIDER_PACKAGE_VERSION}"
+    COMPATIBILITY ExactVersion)
+  # GNUInstallDirs permits absolute LIBDIR/DATADIR values. Join the prefix only
+  # when the value is relative, and resolve it in the install script against the
+  # prefix the install is actually using, so `cmake --install --prefix` works.
+  cmake_path(IS_ABSOLUTE CMAKE_INSTALL_LIBDIR _lf_libdir_absolute)
+  cmake_path(IS_ABSOLUTE CMAKE_INSTALL_DATADIR _lf_datadir_absolute)
+  set(BALLERCADE_PROVIDER_LIBDIR "${CMAKE_INSTALL_LIBDIR}")
+  set(BALLERCADE_PROVIDER_DATADIR "${CMAKE_INSTALL_DATADIR}")
+  set(BALLERCADE_PROVIDER_LIBDIR_ABSOLUTE "${_lf_libdir_absolute}")
+  set(BALLERCADE_PROVIDER_DATADIR_ABSOLUTE "${_lf_datadir_absolute}")
+  set(BALLERCADE_PROVIDER_NOTICE_DIR "${CMAKE_INSTALL_DATADIR}")
+  # file(INSTALL) skips a destination it considers up to date, and the upstream
+  # 0.4.0 file was just installed with a newer timestamp. Remove it first so the
+  # overlay is copied unconditionally.
+  if(_lf_libdir_absolute)
+    install(CODE "file(REMOVE \"\$ENV{DESTDIR}${CMAKE_INSTALL_LIBDIR}/cmake/libfuturo/libfuturoConfigVersion.cmake\")")
+  else()
+    install(CODE "file(REMOVE \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/cmake/libfuturo/libfuturoConfigVersion.cmake\")")
+  endif()
+  install(FILES
+      "${CMAKE_CURRENT_BINARY_DIR}/libfuturoConfigVersion-${BALLERCADE_PROVIDER_PACKAGE_VERSION}.cmake"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/libfuturo"
+    RENAME libfuturoConfigVersion.cmake)
+
+  # The marker is the cheap identity a consumer can inspect without CMake.
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ballercade-provider.marker"
+    "package_version=${BALLERCADE_PROVIDER_PACKAGE_VERSION}\nprovider=ballercade\n")
+  install(FILES "${CMAKE_CURRENT_BINARY_DIR}/ballercade-provider.marker"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/libfuturo")
+
+  # The manifest writer runs after the upstream archive install so it hashes
+  # the archive that actually landed in the prefix.
+  configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/BallercadeProviderManifest.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/BallercadeProviderManifest.cmake"
+    @ONLY)
+  install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/BallercadeProviderManifest.cmake")
 endif()
 
 option(BALLERCADE_SANITIZERS
@@ -260,9 +405,11 @@ if(BALLERCADE_SANITIZERS)
   set(_ballercade_sanitizer_targets
     ballercade_machine
     ballercade_machine_debug
+    ballercade_content
     ballercade_fixture_generator
     ballercade_graphics_cart_generator
     ballercade_machine_tests
+    ballercade_content_tests
     ballercade-run
     ballercade_libretro
     ballercade_libretro_tests
@@ -270,7 +417,11 @@ if(BALLERCADE_SANITIZERS)
     nesturbator
     nesturbator_cpu
     ballercade_libfuturo_tests
-    ballercade_libfuturo_provider_consumer)
+    ballercade_libfuturo_provider_consumer
+    ballercade_libfuturo_cadence
+    ballercade_libfuturo_v1_caller
+    ballercade_libfuturo_v2_consumer
+    ballercade_libfuturo_long_session)
   foreach(_target IN LISTS _ballercade_sanitizer_targets)
     if(TARGET "${_target}")
       target_compile_options("${_target}" PRIVATE
@@ -282,11 +433,16 @@ if(BALLERCADE_SANITIZERS)
     ballercade_fixture_generator
     ballercade_graphics_cart_generator
     ballercade_machine_tests
+    ballercade_content_tests
     ballercade-run
     ballercade_libretro
     ballercade_libretro_tests
     ballercade_libfuturo_tests
-    ballercade_libfuturo_provider_consumer)
+    ballercade_libfuturo_provider_consumer
+    ballercade_libfuturo_cadence
+    ballercade_libfuturo_v1_caller
+    ballercade_libfuturo_v2_consumer
+    ballercade_libfuturo_long_session)
   foreach(_target IN LISTS _ballercade_sanitizer_link_targets)
     if(TARGET "${_target}")
       target_link_options("${_target}" PRIVATE -fsanitize=address,undefined)

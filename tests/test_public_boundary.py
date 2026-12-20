@@ -38,6 +38,8 @@ DOCUMENTS = (
     "docs/libretro-harness.md",
     "docs/steam-deck-candidate.md",
 )
+CONTROL_PROFILES = "docs/control-profiles.md"
+DOCUMENTS_V5 = DOCUMENTS + (CONTROL_PROFILES,)
 
 
 def digest(data: bytes) -> str:
@@ -78,14 +80,23 @@ class GitCase(unittest.TestCase):
         path.write_text("synthetic\n")
         self.git("add", "-f", relative, repo=repo)
 
+    def add_text(self, relative: str, text: str, repo: Path | None = None) -> None:
+        path = (repo or self.repo) / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        self.git("add", "-f", relative, repo=repo)
+
 
 
 class PublicTreeGuard(GitCase):
-    def accepts(self, *arguments: str, repo: Path | None = None) -> bool:
-        result = subprocess.run(
+    def run_guard(self, *arguments: str, repo: Path | None = None) -> subprocess.CompletedProcess:
+        return subprocess.run(
             ["sh", str(GUARD), *arguments], cwd=repo or self.repo,
             env=self.environment, capture_output=True, text=True,
         )
+
+    def accepts(self, *arguments: str, repo: Path | None = None) -> bool:
+        result = self.run_guard(*arguments, repo=repo)
         if result.returncode != 0:
             self.assertEqual(result.returncode, 1, result.stderr)
         return result.returncode == 0
@@ -189,9 +200,9 @@ class PublicTreeGuard(GitCase):
         self.assertTrue(self.accepts("--index"))
         self.assertFalse(self.accepts("--history", "HEAD"))
 
-    def drop_blob(self, relative: str) -> None:
-        blob = self.git("rev-parse", f"HEAD:{relative}")
-        loose = self.repo / ".git/objects" / blob[:2] / blob[2:]
+    def drop_blob(self, relative: str, repo: Path | None = None) -> None:
+        blob = self.git("rev-parse", f"HEAD:{relative}", repo=repo)
+        loose = (repo or self.repo) / ".git/objects" / blob[:2] / blob[2:]
         loose.chmod(0o600)
         loose.unlink()
 
@@ -206,6 +217,47 @@ class PublicTreeGuard(GitCase):
         self.git("commit", "-q", "-m", "leak")
         self.drop_blob("docs/reference-evidence/generated-example-abababa.claim")
         self.assertFalse(self.accepts("--index"))
+
+    def test_unreadable_source_object_is_not_a_clean_index_scan(self) -> None:
+        # git grep exits 1 for both "no match" and "could not read an object".
+        # Deleting a src/, tests/ or data/ blob must not read as a clean scan.
+        for number, relative in enumerate(("src/host/example.c", "tests/example.c",
+                                           "data/example.tsv")):
+            with self.subTest(relative):
+                repo = self.new_repo(f"unreadable-{number}")
+                self.add_text(relative, "int main(void) { return 0; }\n", repo)
+                self.git("commit", "-q", "-m", "source", repo=repo)
+                self.drop_blob(relative, repo)
+                result = self.run_guard("--index", repo=repo)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("could not read Git objects", result.stderr)
+
+    def test_allow_listed_match_does_not_mask_an_unreadable_blob(self) -> None:
+        # git grep exits 0 when it matches one readable file even though another
+        # tracked blob could not be read; the error reaches only stderr. The
+        # allow-listed generated table always matches, so the mixed case must
+        # still fail closed rather than report a clean scan.
+        repo = self.new_repo("mixed-unreadable")
+        self.add_text("src/content/control_table.inc",
+                      "pin=" + "ab" * 20 + "\n", repo)
+        self.add_text("src/leak.c",
+                      'const char *digest = "' + "cafe" * 10 + '";\n',
+                      repo)
+        self.git("commit", "-q", "-m", "mixed", repo=repo)
+        self.drop_blob("src/leak.c", repo)
+        result = self.run_guard("--index", repo=repo)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("could not read Git objects", result.stderr)
+
+    def test_unreadable_source_object_in_history_reports_the_scan_failure(self) -> None:
+        # scan_failed must be defined before the hex scan uses it, so the
+        # unreadable blob reports the intended message instead of exit 127.
+        self.add_text("src/host/example.c", "int main(void) { return 0; }\n")
+        self.git("commit", "-q", "-m", "source")
+        self.drop_blob("src/host/example.c")
+        result = self.run_guard("--history", "HEAD")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("could not read Git objects", result.stderr)
 
     def test_record_names_outside_the_generated_allow_list_are_refused(self) -> None:
         for number, name in enumerate(("wizard-of-wor-abababa.claim", "gorf-abababa.claim",
@@ -263,6 +315,95 @@ class PublicTreeGuard(GitCase):
         path.write_text("see /Users/example/file.bin (1999)\n")
         self.git("add", "docs/other.md")
         self.git("commit", "-q", "-m", "other")
+        self.assertTrue(self.accepts("--index"))
+        self.assertTrue(self.accepts("--history", "HEAD"))
+
+    def test_unprovenanced_identity_literals_are_refused(self) -> None:
+        cases = {
+            "sha1-src": ("src/host/example.c", "a" * 40),
+            "sha256-tests": ("tests/example.c", "b" * 64),
+            "sha1-data": ("data/example.tsv", "c" * 40),
+            "sha1-include": ("include/example.h", "a" * 40),
+            "sha1-tools": ("tools/example.sh", "b" * 40),
+            "sha1-docs": ("docs/example.md", "c" * 40),
+            "uppercase": ("src/host/upper.c", "A" * 40),
+        }
+        for number, (label, (relative, literal)) in enumerate(cases.items()):
+            with self.subTest(label):
+                repo = self.new_repo(f"hex-leak-{number}")
+                self.add_text(relative, f"note={literal}\n", repo)
+                self.assertFalse(self.accepts("--index", repo=repo))
+                self.git("commit", "-q", "-m", "leak", repo=repo)
+                self.assertFalse(self.accepts("--history", "HEAD", repo=repo))
+
+    def test_identity_literal_in_a_binary_file_is_refused(self) -> None:
+        # A tracked binary under the scanned paths can carry an ASCII 40-hex run.
+        # git grep -I and a binary diff both skipped it, so the literal passed.
+        repo = self.new_repo("binary-leak")
+        blob = repo / "data" / "blob.bin"
+        blob.parent.mkdir(parents=True, exist_ok=True)
+        blob.write_bytes(b"\x00\x01" + ("cafe" * 10).encode() + b"\x00\xff")
+        self.git("add", "-f", "data/blob.bin", repo=repo)
+        self.git("commit", "-q", "-m", "binary", repo=repo)
+        self.assertFalse(self.accepts("--index", repo=repo))
+        self.assertFalse(self.accepts("--history", "HEAD", repo=repo))
+
+    def test_allow_listed_identity_literals_are_accepted(self) -> None:
+        paths = (
+            "data/mame/astrocde.xml",
+            "data/mame/PIN.txt",
+            "data/controls/generated_fixtures.tsv",
+            "src/content/control_table.inc",
+            "tests/sha1_vectors.inc",
+            "docs/libfuturo-fit.md",
+            "docs/libfuturo-qualification.md",
+            "docs/libretro-harness.md",
+            "docs/reference-oracle-spike.md",
+            "docs/release-evidence-v1.5.md",
+            "docs/stock-home.md",
+            "tools/reference/README.md",
+            "tools/reference/test-oracle-guards.sh",
+            "tools/run-reference-compare.sh",
+            "tools/test-libfuturo-provider.sh",
+            "tools/verify-deck-candidate.py",
+        )
+        for number, relative in enumerate(paths):
+            with self.subTest(relative):
+                repo = self.new_repo(f"hex-allowed-{number}")
+                self.add_text(relative, f"note={'d' * 40}\n", repo)
+                self.assertTrue(self.accepts("--index", repo=repo))
+                self.git("commit", "-q", "-m", "allowed", repo=repo)
+                self.assertTrue(self.accepts("--history", "HEAD", repo=repo))
+
+    def test_identity_literals_outside_scope_and_near_misses_are_accepted(self) -> None:
+        cases = {
+            "39": ("src/host/near.c", "f" * 39),
+            "41": ("src/host/near.c", "a" * 41),
+            "48": ("src/host/near.c", "b" * 48),
+            "63": ("src/host/near.c", "c" * 63),
+            "65": ("src/host/near.c", "d" * 65),
+        }
+        for number, (label, (relative, literal)) in enumerate(cases.items()):
+            with self.subTest(label):
+                repo = self.new_repo(f"hex-ok-{number}")
+                self.add_text(relative, f"note={literal}\n", repo)
+                self.assertTrue(self.accepts("--index", repo=repo))
+                self.git("commit", "-q", "-m", "ok", repo=repo)
+                self.assertTrue(self.accepts("--history", "HEAD", repo=repo))
+
+    def test_identity_literal_added_then_removed_is_refused_in_history(self) -> None:
+        self.add_text("src/host/example.c", f"note={'a' * 40}\n")
+        self.git("commit", "-q", "-m", "leak")
+        self.add_text("src/host/example.c", "note=clean\n")
+        self.git("commit", "-q", "-m", "clean")
+        self.assertTrue(self.accepts("--index"))
+        self.assertFalse(self.accepts("--history", "HEAD"))
+
+    def test_allow_listed_identity_literal_added_then_removed_is_accepted(self) -> None:
+        self.add_text("src/content/control_table.inc", f"note={'a' * 40}\n")
+        self.git("commit", "-q", "-m", "allowed")
+        self.add_text("src/content/control_table.inc", "note=clean\n")
+        self.git("commit", "-q", "-m", "clean")
         self.assertTrue(self.accepts("--index"))
         self.assertTrue(self.accepts("--history", "HEAD"))
 
@@ -533,7 +674,8 @@ class CandidateVerifier(unittest.TestCase):
                   *, version: int = 1, graphics: bytes | None = None) -> dict[str, bytes]:
         """A package whose manifest and checksums agree with the bytes it holds.
         The verifier does not parse the core, so synthetic bytes stand in."""
-        files = {name: (ROOT / name).read_bytes() for name in DOCUMENTS}
+        documents = DOCUMENTS_V5 if version >= 5 else DOCUMENTS
+        files = {name: (ROOT / name).read_bytes() for name in documents}
         if version >= 3:
             files["LICENSE"] = (ROOT / "LICENSE").read_bytes()
         if version >= 4:
@@ -591,7 +733,7 @@ class CandidateVerifier(unittest.TestCase):
         self.assertIn(reason, result.stderr)
 
     def test_generated_inputs_are_accepted_and_match_the_packaging_pins(self) -> None:
-        for version in (1, 2, 3, 4):
+        for version in (1, 2, 3, 4, 5):
             for archive in (False, True):
                 result = self.verify(self.candidate(version=version), archive)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -629,6 +771,34 @@ class CandidateVerifier(unittest.TestCase):
         ]
         self.assertEqual(manifest["files"], sorted(expected))
         self.assertEqual(len(manifest["files"]), 12)
+
+    def test_v5_inventory_is_exactly_the_thirteen_expected_paths(self) -> None:
+        files = self.candidate(version=5)
+        manifest = json.loads(files["candidate-manifest.json"])
+        expected = [
+            "LICENSE",
+            "SHA256SUMS",
+            "THIRD-PARTY-NOTICES.md",
+            "candidate-manifest.json",
+            "core/ballercade_libretro.info",
+            "core/ballercade_libretro.so",
+            "docs/control-profiles.md",
+            "docs/libretro-harness.md",
+            "docs/steam-deck-candidate.md",
+            "docs/stock-home.md",
+            "smoke/ballercade-cart.bin",
+            "smoke/ballercade-graphics-cart.bin",
+            "smoke/system/ballercade-boot.bin",
+        ]
+        self.assertEqual(manifest["files"], sorted(expected))
+        self.assertEqual(len(manifest["files"]), 13)
+
+    def test_v5_requires_the_control_profiles_document(self) -> None:
+        files = self.candidate(version=5)
+        del files[CONTROL_PROFILES]
+        self.update_checksums(files)
+        self.assert_refused(self.verify(files), "inventory")
+        self.assert_refused(self.verify(files, archive=True), "inventory")
 
     def test_v4_requires_the_core_info_descriptor(self) -> None:
         files = self.candidate(version=4)
@@ -740,21 +910,40 @@ class WorkflowHygiene(unittest.TestCase):
         release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
         platforms = (ROOT / ".github/workflows/platforms.yml").read_text(encoding="utf-8")
         self.assertEqual(self.timeout(deck, "candidate"), 10)
-        self.assertEqual(self.timeout(release, "linux"), 15)
-        self.assertEqual(self.timeout(release, "publish"), 5)
+        self.assertIn("uses: ./.github/workflows/ci.yml", release)
+        self.assertEqual(self.timeout(release, "publish"), 10)
         self.assertEqual(self.timeout(platforms, "macos"), 10)
         self.assertEqual(self.timeout(platforms, "windows"), 10)
         self.assertEqual(self.timeout(platforms, "changed"), 5)
         self.assertEqual(self.timeout(platforms, "passed"), 5)
 
     def test_release_publish_requires_the_tested_digests(self) -> None:
+        # The tested digests come from the tracked record, and the tag push is
+        # the approval step; no hand-typed dispatch input can substitute them.
         release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
         for marker in (
-            "archive_sha256:", "core_sha256:", "inputs.archive_sha256", "inputs.core_sha256",
-            '--archive-sha "$ARCHIVE_SHA256"', '--core-sha "$CORE_SHA256"',
+            "push:", 'tags: ["v*"]',
+            "field candidate_archive_sha256", "field candidate_core_sha256",
+            '--archive-sha "$archive_sha"', '--core-sha "$core_sha"',
+            "actions/artifacts/$artifact_id/zip",
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, release)
+
+    def test_release_publish_job_timeout_allows_the_artifact_download(self) -> None:
+        release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertGreaterEqual(self.timeout(release, "publish"), 10)
+
+
+class TrackedLocalMap(unittest.TestCase):
+    """D6: the owner-local control map is asserted absent from the public tree."""
+
+    def test_no_control_map_is_tracked(self) -> None:
+        tracked = subprocess.run(
+            ["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True,
+        ).stdout.decode("utf-8", "surrogateescape").split("\0")
+        offenders = [name for name in tracked if name.endswith("ballercade-controls.txt")]
+        self.assertFalse(offenders, offenders)
 
 
 if __name__ == "__main__":
