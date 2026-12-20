@@ -5,7 +5,7 @@
  * mame_xml_sha256: 64dda6fae85790de881b0e3c4656b59930f9b70bfaacfbd293f10c98866f5e63
  * license: CC0-1.0
  * assignments: data/controls/assignments.tsv
- * assignments_sha256: 2ff240ded65a2fb7193a48f23130908c10429b431fb6f090d4be4626e65020af
+ * assignments_sha256: e8c0c9958a5b6da22070d6eeca46cb9734e5117f3e5b7ec5d2f53d2e63408ced
  * generated_fixtures: data/controls/generated_fixtures.tsv
  * generated_fixtures_sha256: da2e524025dc2a5ba57c190e9974a5a1492fc01aec85dfc4815aba518ffbac8b
  * rows: 110

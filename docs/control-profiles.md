@@ -9,7 +9,7 @@ what the project can honestly claim about title coverage.
 The only shipped preset is `default`, which is byte-identical to the alpha.4
 banked layout. The qualified-title list is generated below from the same inputs
 as the shipped table. The Incredible Wizard is the first qualified title on the
-safe `default`, verified by `observer:ballercade_control_wizard`; every other
+safe `default`, verified by `observer:wizard_qualified_on_default`; every other
 title is unverified and falls back to `default`. Every cartridge, including a
 table row that names `default`, resolves to the same safe layout.
 
@@ -44,7 +44,7 @@ Qualified titles only. Every other title is unverified and falls back to the saf
 
 | Title | Preset | Verification source |
 | --- | --- | --- |
-| The Incredible Wizard | default | observer:ballercade_control_wizard |
+| The Incredible Wizard | default | observer:wizard_qualified_on_default |
 <!-- END GENERATED CONTROL TABLE -->
 
 ### Exercised carts
