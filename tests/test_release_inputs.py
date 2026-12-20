@@ -102,6 +102,38 @@ class ReleaseInputCase(unittest.TestCase):
         self.assertIn("REFUSE: package inputs changed", result.stderr)
         self.assertIn("src/host/example.c", result.stderr)
 
+    def test_non_ascii_input_path_is_refused(self) -> None:
+        # git quotes a non-ASCII path by default, so an unquoted comparison
+        # would see no match and let the input through.
+        self.write("src/caf\u00e9.c", "int main(void) { return 2; }\n")
+        self.accept()
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("src/caf\u00e9.c", result.stderr)
+
+    def test_input_renamed_out_of_the_set_is_refused(self) -> None:
+        # Rename detection would report only the destination, hiding that the
+        # source input left the set.
+        self.git("mv", "src/host/example.c", "docs/example.c")
+        self.accept()
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("src/host/example.c", result.stderr)
+
+    def test_record_outside_the_field_block_is_ignored(self) -> None:
+        # The closeout gate parses only the ~~~text block; a divergent line
+        # elsewhere must not satisfy the release checker.
+        self.write("docs/side.md", "later\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "later")
+        self.write(RECORD, "status: accepted\ncandidate_source_sha: "
+                   + self.candidate + "\n\n~~~text\nstatus: pending\n~~~\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "outside block")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("not 'accepted'", result.stderr)
+
     def test_changed_packaged_doc_is_refused(self) -> None:
         self.write("docs/stock-home.md", "changed claim\n")
         self.accept()

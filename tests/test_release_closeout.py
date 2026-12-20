@@ -98,12 +98,22 @@ OVERCLAIMS = (
 _NEGATION = re.compile(r"\b(?:not|no|never|none|nothing|n't)\b", re.I)
 
 
+def _clause_prefix(text: str, start: int) -> str:
+    """Text from the nearest clause boundary to the match.
+
+    A negation only excuses the clause it sits in: "states are not supported;
+    all games run" must still flag the second clause.
+    """
+    window = text[max(0, start - 120):start]
+    boundary = max(window.rfind(sep) for sep in (";", ".", ":", "\n"))
+    return window[boundary + 1:] if boundary != -1 else window
+
+
 def overclaim_hits(text: str) -> list[str]:
     hits = []
     for pattern in OVERCLAIMS:
         for match in pattern.finditer(text):
-            prefix = text[max(0, match.start() - 40):match.start()]
-            if _NEGATION.search(prefix):
+            if _NEGATION.search(_clause_prefix(text, match.start())):
                 continue
             hits.append(match.group(0))
     return hits
@@ -219,6 +229,13 @@ class ReleaseNotes(unittest.TestCase):
                        "all titles work", "works with every cartridge",
                        "is fully compatible", "provides full compatibility",
                        "universal game support", "any cart runs"):
+            with self.subTest(phrase=phrase):
+                self.assertTrue(overclaim_hits(phrase), phrase)
+
+    def test_overclaim_matcher_does_not_let_a_negation_leak_across_clauses(self) -> None:
+        for phrase in ("Save states are not supported; all games run correctly.",
+                       "It does not claim accuracy. Every title works.",
+                       "No save states: all games are supported."):
             with self.subTest(phrase=phrase):
                 self.assertTrue(overclaim_hits(phrase), phrase)
 
@@ -338,10 +355,12 @@ class ReleaseWorkflow(unittest.TestCase):
         self.text = WORKFLOW.read_text(encoding="utf-8")
 
     def test_publishes_the_tracked_notes_file(self) -> None:
-        self.assertIn("--notes-file docs/release-notes-v1.5.md", self.text)
+        self.assertIn('--notes-file "$notes"', self.text)
+        self.assertIn('notes="docs/release-notes-$TAG.md"', self.text)
 
     def test_requires_a_non_empty_notes_file_before_publishing(self) -> None:
-        self.assertRegex(self.text, r"test -s docs/release-notes-v1\.5\.md")
+        self.assertIn('notes="docs/release-notes-$TAG.md"', self.text)
+        self.assertIn('test -s "$notes"', self.text)
 
     def test_still_requires_the_tested_digests(self) -> None:
         # The tested digests come from the tracked record, never from a
@@ -369,7 +388,7 @@ class ReleaseWorkflow(unittest.TestCase):
         # A pending or mismatched record must not reach publication: the record
         # names the source the acceptance was taken on, and that source is the
         # one the release tag and package must match.
-        self.assertIn("docs/release-evidence-v1.5.md", self.text)
+        self.assertIn('record="docs/release-evidence-$TAG.md"', self.text)
         self.assertRegex(self.text, r'test "\$\(field status\)" = accepted')
         self.assertIn('test "$built" = "$candidate"', self.text)
 
@@ -384,11 +403,16 @@ class ReleaseWorkflow(unittest.TestCase):
         # The tested digests are enforced on the draft asset and again on the
         # public download; a substituted archive fails either check.
         self.assertEqual(
-            self.text.count("verify-deck-candidate.py"), 2, self.text)
+            self.text.count("verify-deck-candidate.py"), 3, self.text)
+        self.assertIn("Verify the draft asset before publishing", self.text)
         self.assertIn("Verify the public download matches the tested digests", self.text)
+        self.assertLess(
+            self.text.index("Verify the draft asset before publishing"),
+            self.text.index("Publish the draft"))
         self.assertLess(
             self.text.index("Publish the draft"),
             self.text.index("Verify the public download matches the tested digests"))
+        self.assertIn("Roll back a failed public verification", self.text)
 
     def test_publish_job_is_serialized_per_tag(self) -> None:
         self.assertRegex(self.text, r"concurrency:\s*\n\s*group: release-\$\{\{ github\.ref \}\}")

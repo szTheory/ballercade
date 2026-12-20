@@ -67,14 +67,36 @@ actual_sha=$(shasum -a 256 "$package" | awk '{print $1}')
     exit 1
 }
 
-built=$(unzip -p "$package" candidate-manifest.json |
-    json 'import json,sys; print(json.load(sys.stdin)["source_sha"])')
+# Extract to files and check unzip's status: a pipeline would turn an unzip
+# failure into the hash of empty input.
+manifest="$out_dir/candidate-manifest.json"
+unzip -p "$package" candidate-manifest.json > "$manifest" || {
+    printf '%s\n' "Cannot read candidate-manifest.json from $package." >&2
+    exit 1
+}
+built=$(json 'import json,sys; print(json.load(sys.stdin)["source_sha"])' < "$manifest")
 [ "$built" = "$head_sha" ] || {
     printf '%s\n' "Manifest source_sha $built does not match the run head $head_sha." >&2
     exit 1
 }
+rm -f "$manifest"
 
-core_sha=$(unzip -p "$package" core/ballercade_libretro.so | shasum -a 256 | awk '{print $1}')
+core_file="$out_dir/ballercade_libretro.so"
+unzip -p "$package" core/ballercade_libretro.so > "$core_file" || {
+    printf '%s\n' "Cannot read core/ballercade_libretro.so from $package." >&2
+    exit 1
+}
+core_sha=$(shasum -a 256 "$core_file" | awk '{print $1}')
+rm -f "$core_file"
+
+# The same verifier the release runs; refuse before printing fields if the
+# archive is not internally consistent.
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+python3 -I "$script_dir/verify-deck-candidate.py" "$package" \
+    --archive-sha "$archive_sha" --core-sha "$core_sha" >/dev/null || {
+    printf '%s\n' "The candidate archive failed verification." >&2
+    exit 1
+}
 
 printf '%s\n' "Candidate run $run_id ($artifact_name)"
 printf '%s\n' "Archive: $package"

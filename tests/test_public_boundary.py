@@ -206,6 +206,23 @@ class PublicTreeGuard(GitCase):
         loose.chmod(0o600)
         loose.unlink()
 
+    def test_binary_evidence_record_in_history_is_refused(self) -> None:
+        # A NUL-containing .claim must not hide a path from the history scan;
+        # without --text the diff says only "Binary files differ".
+        repo = self.new_repo("binary-claim")
+        relative = "docs/reference-evidence/generated-example-abababa.claim"
+        path = repo / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"format=ballercade-claim-1\n\x00"
+                         b"program=/Users/example/title.bin\n")
+        self.git("add", "-f", relative, repo=repo)
+        self.git("commit", "-q", "-m", "claim", repo=repo)
+        self.assertFalse(self.accepts("--index", repo=repo))
+        self.assertFalse(self.accepts("--history", "HEAD", repo=repo))
+        self.git("rm", "-q", relative, repo=repo)
+        self.git("commit", "-q", "-m", "remove", repo=repo)
+        self.assertFalse(self.accepts("--history", "HEAD", repo=repo))
+
     def test_unreadable_history_object_is_not_a_clean_scan(self) -> None:
         self.evidence("generated-example-abababa.claim", "program=example.bin\n")
         self.git("commit", "-q", "-m", "leak")

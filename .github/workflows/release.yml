@@ -62,20 +62,28 @@ jobs:
       - name: Require an accepted record on an unchanged package
         run: |
           set -eu
-          record=docs/release-evidence-v1.5.md
+          # Paths are derived from the tag, so tagging v1.5.1 cannot publish the
+          # v1.5 record and notes under a new version.
+          record="docs/release-evidence-$TAG.md"
+          notes="docs/release-notes-$TAG.md"
           test -s "$record"
+          test -s "$notes"
           field() { sed -n "s/^$1: *//p" "$record" | head -1; }
           test "$(field status)" = accepted
           candidate="$(field candidate_source_sha)"
           test -n "$candidate"
           # The tag may descend from the accepted candidate, but nothing that
-          # can reach the package may change in between.
-          python3 -I tools/check-release-inputs.py \
-            --record "$record" --tag-ref "$GITHUB_SHA" --candidate-sha "$candidate"
+          # can reach the package may change in between. Run the checker from
+          # the accepted candidate, so the tag's copy cannot relax its own rules.
+          git show "$candidate:tools/check-release-inputs.py" \
+            > "$RUNNER_TEMP/check-release-inputs.py"
+          python3 -I "$RUNNER_TEMP/check-release-inputs.py" \
+            --repo "$GITHUB_WORKSPACE" --record "$record" \
+            --tag-ref "$GITHUB_SHA" --candidate-sha "$candidate"
       - name: Download the exact accepted candidate artifact
         run: |
           set -eu
-          record=docs/release-evidence-v1.5.md
+          record="docs/release-evidence-$TAG.md"
           field() { sed -n "s/^$1: *//p" "$record" | head -1; }
           artifact_id="$(field candidate_artifact_id)"
           archive_sha="$(field candidate_archive_sha256)"
@@ -93,27 +101,39 @@ jobs:
               python3 -I -c 'import json, sys; print(json.load(sys.stdin)["source_sha"])')"
           test "$built" = "$candidate"
           cp "$package" "ballercade-$TAG-linux-x86_64.zip"
-      - name: Require the tracked release notes
-        run: test -s docs/release-notes-v1.5.md
       - name: Attach the tested archive to the draft release
         run: |
           set -eu
           package="ballercade-$TAG-linux-x86_64.zip"
+          notes="docs/release-notes-$TAG.md"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "$package" --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$TAG" "$package" \
               --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-              --title "Ballercade $TAG" --notes-file docs/release-notes-v1.5.md
+              --title "Ballercade $TAG" --notes-file "$notes"
           fi
+      - name: Verify the draft asset before publishing
+        run: |
+          set -eu
+          record="docs/release-evidence-$TAG.md"
+          field() { sed -n "s/^$1: *//p" "$record" | head -1; }
+          archive_sha="$(field candidate_archive_sha256)"
+          core_sha="$(field candidate_core_sha256)"
+          package="ballercade-$TAG-linux-x86_64.zip"
+          mkdir -p "$RUNNER_TEMP/draft"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern "$package" --dir "$RUNNER_TEMP/draft"
+          python3 -I tools/verify-deck-candidate.py "$RUNNER_TEMP/draft/$package" \
+            --archive-sha "$archive_sha" --core-sha "$core_sha"
       - name: Publish the draft
         run: |
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false \
-            --title "Ballercade $TAG" --notes-file docs/release-notes-v1.5.md
+            --title "Ballercade $TAG" --notes-file "docs/release-notes-$TAG.md"
       - name: Verify the public download matches the tested digests
         run: |
           set -eu
-          record=docs/release-evidence-v1.5.md
+          record="docs/release-evidence-$TAG.md"
           field() { sed -n "s/^$1: *//p" "$record" | head -1; }
           archive_sha="$(field candidate_archive_sha256)"
           core_sha="$(field candidate_core_sha256)"
@@ -123,10 +143,13 @@ jobs:
             --pattern "$package" --dir "$RUNNER_TEMP/public"
           python3 -I tools/verify-deck-candidate.py "$RUNNER_TEMP/public/$package" \
             --archive-sha "$archive_sha" --core-sha "$core_sha"
+      - name: Roll back a failed public verification
+        if: failure()
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=true || true
       - name: Write the publication receipt
         run: |
           set -eu
-          record=docs/release-evidence-v1.5.md
+          record="docs/release-evidence-$TAG.md"
           field() { sed -n "s/^$1: *//p" "$record" | head -1; }
           {
             echo "release_tag=$TAG"

@@ -159,7 +159,11 @@ bad_name() {
         *) return 0 ;;
     esac
     printf '%s\n' "$base" | grep -Eq -- "$allowed_name" || return 0
-    printf '%s\n' "$base" | grep -Eiq -- "$leak_name"
+    printf '%s\n' "$base" | grep -Eiq -- "$leak_name" && return 0 || {
+        _grep_status=$?
+        [ "$_grep_status" -eq 1 ] || scan_failed
+        return 1
+    }
 }
 
 if [ "$mode" = --index ]; then
@@ -183,10 +187,13 @@ else
             evidence_leak=1
         fi
     done
-    patch=$(git log --full-history -m -p --no-ext-diff --no-textconv --format= "$revision" -- "$evidence" ":(exclude)$evidence/README.md") || scan_failed
+    # --text: without it a binary record's diff is "Binary files differ", so a
+    # path or retail name inside it would never be tested.
+    patch=$(git log --full-history -m -p --no-ext-diff --no-textconv --text --format= "$revision" -- "$evidence" ":(exclude)$evidence/README.md") || scan_failed
     # Only lines inside a hunk are content. A header "+++ b/path" is not, and a
-    # content line that itself begins "++" must still be tested.
-    added=$(printf '%s\n' "$patch" | awk '/^diff /{h=0} /^@@/{h=1; next} h && /^\+/')
+    # content line that itself begins "++" must still be tested. NULs are
+    # stripped and non-printables blanked so awk cannot end a record early.
+    added=$(printf '%s\n' "$patch" | LC_ALL=C tr -d '\000' | LC_ALL=C tr -c '[:print:]\n' ' ' | LC_ALL=C awk '/^diff /{h=0} /^@@/{h=1; next} h && /^\+/')
     printf '%s\n' "$added" | grep -Eiq -- "$leak_text" && evidence_leak=1 || {
         _grep_status=$?
         [ "$_grep_status" -eq 1 ] || scan_failed

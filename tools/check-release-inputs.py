@@ -38,8 +38,23 @@ def git(repo: Path, *arguments: str) -> str:
     return result.stdout.strip()
 
 
-def record_field(text: str, key: str) -> str:
+def record_block(text: str) -> str:
+    """The single ~~~text field block; the closeout gate parses the same one."""
+    opened = False
+    lines = []
     for line in text.splitlines():
+        if not opened:
+            if line.strip() == "~~~text":
+                opened = True
+            continue
+        if line.strip() == "~~~":
+            return "\n".join(lines)
+        lines.append(line)
+    fail("REFUSE: the evidence record has no ~~~text field block.")
+
+
+def record_field(block: str, key: str) -> str:
+    for line in block.splitlines():
         if line.startswith(f"{key}:"):
             return line.split(":", 1)[1].strip()
     return ""
@@ -79,7 +94,7 @@ def main() -> int:
     inputs_rel = args.inputs
 
     tag = git(repo, "rev-parse", "--verify", f"{args.tag_ref}^{{commit}}")
-    fields = git(repo, "show", f"{tag}:{record_rel}")
+    fields = record_block(git(repo, "show", f"{tag}:{record_rel}"))
 
     status = record_field(fields, "status")
     if status != "accepted":
@@ -98,8 +113,17 @@ def main() -> int:
         fail(f"REFUSE: the tag {tag[:12]} does not descend from the accepted "
              f"candidate {candidate[:12]}.")
 
-    changed = [line for line in git(
-        repo, "diff", "--name-only", f"{candidate}..{tag}").splitlines() if line]
+    # -z + core.quotepath=off: a non-ASCII path is otherwise printed quoted and
+    # C-escaped, so it matches no input pattern. --no-renames: rename detection
+    # reports only the destination, so a rename out of the input set would be
+    # invisible.
+    changed_raw = subprocess.run(
+        ["git", "-C", str(repo), "-c", "core.quotepath=off", "diff",
+         "--no-renames", "--name-only", "-z", f"{candidate}..{tag}"],
+        capture_output=True)
+    if changed_raw.returncode != 0:
+        fail(f"git diff failed: {changed_raw.stderr.decode('utf-8', 'replace').strip()}", 2)
+    changed = [path for path in changed_raw.stdout.decode("utf-8", "surrogateescape").split("\0") if path]
     # The accepted candidate defines which paths can reach the package; read
     # the list there so a later commit cannot edit the rules it is judged by.
     listed = subprocess.run(
