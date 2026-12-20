@@ -44,7 +44,8 @@ The existing `--ticks N [--trace]` mode is unchanged.
 
 The first path is the candidate and the second the reference. The comparator is
 Python 3 standard library only, never links or runs the machine, and never
-writes a claim record (records are written by hand and checked with
+writes a claim record (records are written with
+`tools/reference/write-claim.py` and checked with
 `tools/reference/check-claim.py`). Each dump is parsed strictly, including the
 screen digest, so an edited dump with a stale digest is malformed, not a
 difference. Exactly one verdict is printed:
