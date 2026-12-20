@@ -1391,6 +1391,8 @@ static bool test_boundaries(const char *module_path,
     log_errors = 0u;
     api.set_controller_port_device(0u, RETRO_DEVICE_NONE);
     CHECK(refusal_frame(&api, 0u, 0u, 1u, 1u));
+    CHECK(!api.load_game(&game));
+    CHECK(screen_messages == 1u && log_errors == 1u);
     api.set_controller_port_device(0u, RETRO_DEVICE_JOYPAD);
     /* Restore the standard cart for the frame comparisons that follow. */
     CHECK(api.load_game(&game));

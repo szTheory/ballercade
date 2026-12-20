@@ -532,11 +532,12 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         game->size != BALLERCADE_CART_4K_BYTES && game->size != BALLERCADE_CART_BYTES)
         return refuse_load("cartridge must be 2048, 4096 or 8192 bytes");
     if (core.environment == NULL) return false;
-    /* Check the device before touching the refusal flag. A refused load leaves
-       the previous machine active, so the flag must stay armed or the next
-       retro_run repeats the message for the same unchanged device. */
+    /* Check the device before any load work. A refusal is spoken once per
+       actual device change: retro_run may already have armed the flag for this
+       unchanged device, so the load still fails without a second message. */
     if (core.controller_device != RETRO_DEVICE_JOYPAD &&
         core.controller_device != RETRO_DEVICE_KEYBOARD) {
+        if (core.controller_refused) return false;
         core.controller_refused = true;
         return refuse_load("unsupported controller device");
     }
