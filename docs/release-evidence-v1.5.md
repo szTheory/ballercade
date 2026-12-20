@@ -12,7 +12,7 @@ is not part of the candidate package; the package inventory stays at schema v5.
 ## Record
 
 ~~~text
-status: accepted
+status: published
 candidate_source_sha: cd6d756ba669d96e6b9b84a4966f2838b103ba68
 candidate_archive_sha256: 004d232ae45206cd2f5492c1ef894899708d9c0412410ceb2eff33a7cf1a83e7
 candidate_core_sha256: 63aab1d1ea6be258022d2c9a937d6808c24105db6af7c8af2c2768af682b6328
@@ -28,11 +28,11 @@ override_result: reason=map observed; map removed
 hotkey_collision: none - physical Xbox A produced no RetroArch action; View+Menu returned to ES-DE; Start/L3 routing is scripted-verified only; the guest response to Xbox A was not separately observed
 accepted_by: maintainer
 accepted_at: 2026-12-19
-release_tag: pending
-release_run_id: pending
-public_archive_sha256: pending
-public_core_sha256: pending
-public_download_verified: pending
+release_tag: v1.5
+release_run_id: 50579571981
+public_archive_sha256: 004d232ae45206cd2f5492c1ef894899708d9c0412410ceb2eff33a7cf1a83e7
+public_core_sha256: 63aab1d1ea6be258022d2c9a937d6808c24105db6af7c8af2c2768af682b6328
+public_download_verified: verified 2026-12-20
 ~~~
 
 ## Deck QA detail
