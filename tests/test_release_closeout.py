@@ -344,16 +344,23 @@ class ReleaseWorkflow(unittest.TestCase):
         self.assertRegex(self.text, r"test -s docs/release-notes-v1\.5\.md")
 
     def test_still_requires_the_tested_digests(self) -> None:
+        # The tested digests come from the tracked record, never from a
+        # hand-typed dispatch input.
         for marker in (
-            "archive_sha256:",
-            "core_sha256:",
-            "inputs.archive_sha256",
-            "inputs.core_sha256",
-            '--archive-sha "$ARCHIVE_SHA256"',
-            '--core-sha "$CORE_SHA256"',
+            'field candidate_archive_sha256',
+            'field candidate_core_sha256',
+            '--archive-sha "$archive_sha"',
+            '--core-sha "$core_sha"',
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, self.text)
+
+    def test_publishes_from_a_tag_push(self) -> None:
+        self.assertRegex(self.text, r"on:\s*\n\s*push:\s*\n\s*tags: \[\"v\*\"\]")
+
+    def test_downloads_the_immutable_candidate_artifact(self) -> None:
+        self.assertIn("actions/artifacts/$artifact_id/zip", self.text)
+        self.assertIn('echo "$archive_sha  $package" | sha256sum --check --strict', self.text)
 
     def test_requires_an_accepted_record_for_the_published_source(self) -> None:
         # A pending or mismatched record must not reach publication: the record
@@ -361,10 +368,7 @@ class ReleaseWorkflow(unittest.TestCase):
         # one the release tag and package must match.
         self.assertIn("docs/release-evidence-v1.5.md", self.text)
         self.assertRegex(self.text, r'test "\$\(field status\)" = accepted')
-        self.assertRegex(
-            self.text, r'test "\$\(field candidate_archive_sha256\)" = "\$ARCHIVE_SHA256"')
-        self.assertRegex(
-            self.text, r'test "\$\(field candidate_core_sha256\)" = "\$CORE_SHA256"')
+        self.assertIn('test "$built" = "$candidate"', self.text)
 
     def test_requires_the_tag_to_descend_from_the_accepted_candidate(self) -> None:
         # The record commit changes the archive's embedded source SHA, so the
@@ -372,7 +376,6 @@ class ReleaseWorkflow(unittest.TestCase):
         self.assertIn("tools/check-release-inputs.py", self.text)
         self.assertIn('--tag-ref "$GITHUB_SHA"', self.text)
         self.assertIn('--candidate-sha "$candidate"', self.text)
-        self.assertIn('test "$built" = "$candidate"', self.text)
 
     def test_rejects_a_substituted_archive_before_and_after_publication(self) -> None:
         # The tested digests are enforced on the draft asset and again on the
@@ -385,7 +388,7 @@ class ReleaseWorkflow(unittest.TestCase):
             self.text.index("Verify the public download matches the tested digests"))
 
     def test_publish_job_is_serialized_per_tag(self) -> None:
-        self.assertRegex(self.text, r"concurrency:\s*\n\s*group: release-\$\{\{ inputs\.tag \}\}")
+        self.assertRegex(self.text, r"concurrency:\s*\n\s*group: release-\$\{\{ github\.ref \}\}")
 
 
 class PublicTreeAllowList(unittest.TestCase):

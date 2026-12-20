@@ -309,17 +309,23 @@ The candidate archive embeds the commit it was built from, so committing the
 acceptance record necessarily changes the archive. The release therefore tags a
 descendant of the accepted candidate rather than the candidate itself:
 
-1. Build the candidate from the final code commit and record its digests.
+1. Build the candidate from the final code commit. `tools/prepare-deck-candidate.sh
+   --run <run-id>` downloads that run's immutable artifact, proves its digest and
+   source commit, and prints the record fields.
 2. Run the Deck acceptance on those exact bytes and record `status: accepted`
    with that commit as `candidate_source_sha`.
-3. Commit the record and tag that commit.
-4. `release.yml` proves the tag descends from `candidate_source_sha`, refuses
-   any change to a package input (`tools/release-package-inputs.txt`), matches
-   the package manifest's `source_sha` to the record, and verifies the archive
-   and core digests before publication and again from the public download.
+3. Commit the record and tag that commit. Pushing the tag is the approval.
+4. `release.yml` runs every gate on the tagged commit, proves the tag descends
+   from `candidate_source_sha`, refuses any change to a package input
+   (`tools/release-package-inputs.txt`), re-downloads the accepted artifact,
+   matches the package manifest's `source_sha` to the record, attaches the exact
+   tested archive to the release, publishes it, and verifies the public download
+   against the tested digests.
 
 `python3 -I tools/check-release-inputs.py --tag-ref <tag>` runs the same input
-check locally and names anything that needs requalification.
+check locally and names anything that needs requalification. The workflow writes
+the publication receipt (tag, run, public digests) to its job summary; copy
+those values into the record to set `status: published`.
 
 ## Roll back
 
