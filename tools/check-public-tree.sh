@@ -75,7 +75,11 @@ trap 'rm -f "$hex_err"' 0
 if [ "$mode" = --index ]; then
     if hex_files=$(git grep --cached -I -l -E -e "$hex_pattern" -- \
         src tests data include docs tools "$hex_exclude" 2>"$hex_err"); then
-        :
+        # A match in any readable file makes git grep exit 0 even when another
+        # tracked blob could not be read; that error reaches only stderr. One
+        # allow-listed match (control_table.inc always matches) must not mask an
+        # unreadable blob, so fail closed on any stderr here too.
+        if [ -s "$hex_err" ]; then scan_failed; fi
     else
         status=$?
         if [ "$status" -ne 1 ] || [ -s "$hex_err" ]; then scan_failed; fi

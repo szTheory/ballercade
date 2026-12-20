@@ -99,6 +99,24 @@ class GeneratorCase(unittest.TestCase):
         return self.write("control-profiles.md",
                           "# Control profiles\n\nIntro.\n\n" + inner + "\n\nTail.\n")
 
+    def test_assignment_without_a_table_row_is_refused(self) -> None:
+        # A supported entry whose rom size is outside 2/4/8 KiB never produces a
+        # row. Accepting its assignment would silently drop the binding, so the
+        # generator must refuse it instead.
+        mame = mame_xml(size=7376)
+        mame_path, pin, assignments, generated = self.inputs(xml=mame)
+        assignments.write_text(
+            "test-game\tdefault\tdata/controls/README.md\n", encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, "-I", str(GENERATOR),
+             "--mame", str(mame_path), "--pin", str(pin),
+             "--assignments", str(assignments), "--generated", str(generated),
+             "--output", str(self.directory / "out.inc")],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("has no table row", result.stderr)
+
     def test_doc_action_requires_one_action(self) -> None:
         result = self.run_with([])
         self.assertEqual(result.returncode, 2, result.stderr)

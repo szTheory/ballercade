@@ -232,6 +232,23 @@ class PublicTreeGuard(GitCase):
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn("could not read Git objects", result.stderr)
 
+    def test_allow_listed_match_does_not_mask_an_unreadable_blob(self) -> None:
+        # git grep exits 0 when it matches one readable file even though another
+        # tracked blob could not be read; the error reaches only stderr. The
+        # allow-listed generated table always matches, so the mixed case must
+        # still fail closed rather than report a clean scan.
+        repo = self.new_repo("mixed-unreadable")
+        self.add_text("src/content/control_table.inc",
+                      "pin=" + "ab" * 20 + "\n", repo)
+        self.add_text("src/leak.c",
+                      'const char *digest = "' + "cafe" * 10 + '";\n',
+                      repo)
+        self.git("commit", "-q", "-m", "mixed", repo=repo)
+        self.drop_blob("src/leak.c", repo)
+        result = self.run_guard("--index", repo=repo)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("could not read Git objects", result.stderr)
+
     def test_unreadable_source_object_in_history_reports_the_scan_failure(self) -> None:
         # scan_failed must be defined before the hex scan uses it, so the
         # unreadable blob reports the intended message instead of exit 127.

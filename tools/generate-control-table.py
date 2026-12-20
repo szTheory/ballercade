@@ -147,7 +147,8 @@ def parse_mame(path: Path, pin: dict) -> tuple[set[str], list[dict]]:
     return names, rows
 
 
-def parse_assignments(path: Path, mame_names: set[str]) -> dict[str, tuple[str, str]]:
+def parse_assignments(path: Path, mame_names: set[str],
+                      row_names: set[str]) -> dict[str, tuple[str, str]]:
     data = read_bytes(path, "assignment file")
     reject_cr(data, "assignment file")
     assignments: dict[str, tuple[str, str]] = {}
@@ -161,6 +162,12 @@ def parse_assignments(path: Path, mame_names: set[str]) -> dict[str, tuple[str, 
         reject_control(line, f"{path}:{number}")
         if name not in mame_names:
             fail(f"{path}:{number}: unknown MAME name {name}")
+        # A supported entry whose rom size is outside 2/4/8 KiB never produces a
+        # row, so its assignment would be silently dropped. Refuse it instead:
+        # a binding that cannot be emitted is a stale assignment, not a no-op.
+        if name not in row_names:
+            fail(f"{path}:{number}: {name} has no table row "
+                 "(its rom size is outside the accepted 2/4/8 KiB set)")
         if name in assignments:
             fail(f"{path}:{number}: duplicate assignment for {name}")
         if preset not in PRESETS:
@@ -371,7 +378,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         pin = parse_pin(args.pin)
         mame_names, mame_rows = parse_mame(args.mame, pin)
-        assignments = parse_assignments(args.assignments, mame_names)
+        assignments = parse_assignments(
+            args.assignments, mame_names, {row["name"] for row in mame_rows})
         generated_rows = parse_generated(args.generated)
         rows = build_rows(mame_rows, assignments, generated_rows, pin["mame_commit"])
         if args.check is not None or args.output is not None:
