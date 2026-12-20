@@ -66,6 +66,9 @@ end
 
 local out = assert(io.open(BC.out_path, "w"))
 out:write("format=ballercade-state-dump-1\n")
+-- Flush at once: a run that never reaches a block must leave a non-empty
+-- file so the comparator, not the harness, decides no-alignment.
+out:flush()
 
 local function fnv1a64(bytes)
     local h = -3750763034362895579 -- 0xcbf29ce484222325 as signed 64-bit

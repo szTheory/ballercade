@@ -14,18 +14,26 @@
 #   6 harness error
 #   7 NOT LIVE (--prove-live): a wrong candidate was not distinguished
 #
+# --reference NAME selects a row in tools/reference/references.tsv (default
+# mame-bb68346). The selected row's commit must match the pin note. An
+# undeclared name is refused before any run.
+#
 # --cart polled|interrupt picks the program. The polled cart (default for a
 # comparison) needs no interrupt and is aligned on its done marker at screen
 # address 0x4004. The interrupt cart (default for --candidate-only) is aligned
-# on its counter at 0x4003 and cannot be compared under the pinned MAME.
+# on its counter at 0x4003. Every declared reference accepts it: the superseded
+# row runs it to produce the no-alignment negative control, and the current row
+# runs it for the positive comparison.
 set -eu
 
-PIN_COMMIT=148ff819fe7d13dde7a208f65566f4e747b5f3c5
+default_reference=mame-bb68346
+reference=$default_reference
 GRAPHICS_FRAMES=3
 
 usage() {
     printf '%s\n' \
-        "Usage: $0 [--firmware generated|owner] [--candidate-binary PATH]" \
+        "Usage: $0 [--reference NAME] [--firmware generated|owner]" \
+        "          [--candidate-binary PATH]" \
         "          [--candidate-only] [--check-pin] [--mame-script PATH]" \
         "          [--cart polled|interrupt] [--prove-live]" \
         "          [--generated-cart FILE]" \
@@ -44,6 +52,10 @@ owner_cart=
 prove_live=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --reference)
+            [ "$#" -ge 2 ] || { usage; exit 2; }
+            reference=$2
+            shift 2 ;;
         --firmware)
             [ "$#" -ge 2 ] || { usage; exit 2; }
             firmware_mode=$2
@@ -78,6 +90,19 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
+root=$(git rev-parse --show-toplevel)
+
+# (0) Resolve the selected reference from the registry by exact first-column
+# match. The registry ships beside this script, so it is resolved from the
+# script's directory, not from the work tree being compared. No prefix match,
+# no case folding and no fallback row: an undeclared name is refused before any
+# cart or binary is touched.
+script_dir=$(cd "$(dirname "$0")" && pwd -P)
+registry=$script_dir/reference/references.tsv
+[ -f "$registry" ] || { printf 'harness error: reference registry is missing\n' >&2; exit 6; }
+ref_commit=$(awk -F'\t' -v name="$reference" 'NR > 1 && $1 == name { print $2; exit }' "$registry")
+[ -n "$ref_commit" ] || { printf 'undeclared reference: %s\n' "$reference" >&2; exit 2; }
+
 if [ -n "$generated_cart" ]; then
     if [ -n "$cart_choice" ] || [ "$prove_live" -eq 1 ] || [ "$check_pin" -eq 1 ] ||
         [ "$candidate_only" -eq 1 ] || [ -n "$mame_script" ] ||
@@ -106,11 +131,6 @@ fi
 if [ -z "$cart_choice" ]; then
     if [ "$candidate_only" -eq 1 ]; then cart_choice=interrupt; else cart_choice=polled; fi
 fi
-if [ "$cart_choice" = interrupt ] && [ "$candidate_only" -eq 0 ]; then
-    usage
-    printf 'the interrupt cart cannot be compared under the pinned MAME: its programmed interrupt vector is not delivered by the pinned home driver (finding recorded in the spike); use --cart polled or --candidate-only\n' >&2
-    exit 2
-fi
 case "$cart_choice" in
     owner)
         cart_frames=120; cart_records=5; cart_marker_offset=4 ;;
@@ -124,8 +144,6 @@ case "$cart_choice" in
         cart_file=ballercade-graphics-cart.bin; cart_frames=$GRAPHICS_FRAMES
         cart_records=3; cart_marker_offset=3; cart_align=marker:0x4003 ;;
 esac
-
-root=$(git rev-parse --show-toplevel)
 
 # (1) Locate the reference directory and require that it is not tracked content.
 if [ -n "${BALLERCADE_REFERENCE_DIR:-}" ]; then
@@ -154,13 +172,15 @@ if [ ! -f "$ref/config" ]; then
     exit 4
 fi
 
-# (3) Parse key=value lines without sourcing.
+# (3) Parse key=value lines without sourcing. Bare keys serve the default
+# reference; mame_binary.<name> and pin_note.<name> override them for a
+# declared registry row. Every other key is refused.
 mame_binary=
 pin_note=
 owner_firmware=
-seen_mame=0
-seen_pin=0
-seen_owner=0
+ref_mame=
+ref_pin=
+seen=" "
 resolve() {
     case "$1" in
         /*) printf '%s\n' "$1" ;;
@@ -175,21 +195,39 @@ while IFS= read -r line || [ -n "$line" ]; do
     esac
     key=${line%%=*}
     value=${line#*=}
+    case "$seen" in
+        *" $key "*) printf 'repeated config key: %s\n' "$key" >&2; exit 2 ;;
+    esac
+    seen="$seen$key "
     case "$key" in
         mame_binary)
-            [ "$seen_mame" -eq 0 ] || { printf 'repeated config key: %s\n' "$key" >&2; exit 2; }
-            seen_mame=1; mame_binary=$(resolve "$value") ;;
+            mame_binary=$(resolve "$value") ;;
         pin_note)
-            [ "$seen_pin" -eq 0 ] || { printf 'repeated config key: %s\n' "$key" >&2; exit 2; }
-            seen_pin=1; pin_note=$(resolve "$value") ;;
+            pin_note=$(resolve "$value") ;;
         owner_firmware)
-            [ "$seen_owner" -eq 0 ] || { printf 'repeated config key: %s\n' "$key" >&2; exit 2; }
-            seen_owner=1; owner_firmware=$(resolve "$value") ;;
+            owner_firmware=$(resolve "$value") ;;
+        mame_binary.*|pin_note.*)
+            suffix=${key#*.}
+            if ! awk -F'\t' -v name="$suffix" \
+                    'NR > 1 && $1 == name { found = 1; exit } END { exit !found }' "$registry"; then
+                printf 'unknown config key: %s\n' "$key" >&2
+                exit 2
+            fi
+            if [ "$suffix" = "$reference" ]; then
+                case "$key" in
+                    mame_binary.*) ref_mame=$(resolve "$value") ;;
+                    pin_note.*) ref_pin=$(resolve "$value") ;;
+                esac
+            fi ;;
         *) printf 'unknown config key: %s\n' "$key" >&2; exit 2 ;;
     esac
 done < "$ref/config"
 
-if [ "$firmware_mode" = owner ] && [ "$seen_owner" -eq 0 ]; then
+# The selected reference's keys win over the bare keys when both are present.
+if [ -n "$ref_mame" ]; then mame_binary=$ref_mame; fi
+if [ -n "$ref_pin" ]; then pin_note=$ref_pin; fi
+
+if [ "$firmware_mode" = owner ] && [ -z "$owner_firmware" ]; then
     printf 'owner firmware requested but the config has no owner_firmware key\n' >&2
     exit 2
 fi
@@ -219,7 +257,7 @@ if [ "$candidate_only" -eq 0 ]; then
     note_version=$(note_value version_line)
     [ -n "$note_commit" ] && [ -n "$note_digest" ] && [ -n "$note_version" ] \
         || refuse "pin note lacks commit, binary_sha256 or version_line"
-    [ "$note_commit" = "$PIN_COMMIT" ] || refuse "pin note commit is not the pinned commit"
+    [ "$note_commit" = "$ref_commit" ] || refuse "pin note commit is not the pinned commit"
     [ -n "$mame_binary" ] && [ -f "$mame_binary" ] && [ -x "$mame_binary" ] \
         || refuse "MAME binary is missing or not executable"
     actual_digest=$(sha256_of "$mame_binary")
@@ -253,7 +291,7 @@ if [ "$prove_live" -eq 1 ]; then
     trap 'exit 130' INT
     trap 'exit 143' TERM
     live_rc=0
-    sh "$0" --firmware "$firmware_mode" --cart "$cart_choice" >"$live_tmp/base.out" 2>&1 || live_rc=$?
+    sh "$0" --reference "$reference" --firmware "$firmware_mode" --cart "$cart_choice" >"$live_tmp/base.out" 2>&1 || live_rc=$?
     cat "$live_tmp/base.out"
     case "$live_rc" in 0|1) ;; *) printf 'harness error: baseline comparison exited %s\n' "$live_rc" >&2; exit 6 ;; esac
     if [ "$live_rc" -eq 0 ]; then live_base=equal; else live_base=difference; fi
@@ -267,8 +305,8 @@ if [ "$prove_live" -eq 1 ]; then
     cat "$live_tmp/build.out"
     wrong=$(sed -n 's/^wrong-candidate=//p' "$live_tmp/build.out")
     live_rc=0
-    sh "$0" --firmware "$firmware_mode" --cart "$cart_choice" --candidate-binary "$wrong" \
-        >"$live_tmp/wrong.out" 2>&1 || live_rc=$?
+    sh "$0" --reference "$reference" --firmware "$firmware_mode" --cart "$cart_choice" \
+        --candidate-binary "$wrong" >"$live_tmp/wrong.out" 2>&1 || live_rc=$?
     cat "$live_tmp/wrong.out"
     grep '^difference ' "$live_tmp/wrong.out" | sort > "$live_tmp/wrong.diff" || : > "$live_tmp/wrong.diff"
     new=$(comm -13 "$live_tmp/base.diff" "$live_tmp/wrong.diff" | sed -n '1p')
@@ -363,6 +401,7 @@ rm -f "$run/mame-dump.txt"
 mame_args="astrocde -rompath roms -cart cart.bin -video none -sound none -nothrottle -skip_gameinfo -noreadconfig -seconds_to_run 20 -autoboot_script capture.lua -cfg_directory mame/cfg -nvram_directory mame/nvram -snapshot_directory mame/snap -homepath mame/home"
 mame_cmd="$mame_binary $mame_args"
 {
+    printf 'reference=%s\n' "$reference"
     printf 'pin_commit=%s\n' "$note_commit"
     printf 'mame_binary_sha256=%s\n' "$actual_digest"
     printf 'cart_kind=%s\n' "$cart_choice"
