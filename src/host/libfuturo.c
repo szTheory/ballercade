@@ -8,6 +8,16 @@
 #include <stddef.h>
 #include <string.h>
 
+/* The pinned v1 sizes are the 64-bit layout. A 32-bit build shrinks the pointer
+   fields, which silently rejects every v1 caller and misreads the v2 tail, so
+   refuse it at compile time beside the offsets the dispatch below relies on. */
+_Static_assert(sizeof(size_t) == 8U, "the v1 contract assumes a 64-bit size_t");
+_Static_assert(sizeof(void *) == 8U, "the v1 contract assumes 64-bit pointers");
+_Static_assert(offsetof(lf_input, value_count) == LF_INPUT_V1_SIZE,
+               "lf_input's v1 size must end where its appended tail begins");
+_Static_assert(offsetof(lf_load_request, slot_count) == LF_LOAD_REQUEST_V1_SIZE,
+               "lf_load_request's v1 size must end where its appended tail begins");
+
 #ifndef LF_BUILD_ID
 #define LF_BUILD_ID "unversioned"
 #endif
