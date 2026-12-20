@@ -401,9 +401,13 @@ def main(argv: list[str] | None = None) -> int:
             block = render_doc(rows)
             path = args.check_doc if args.check_doc is not None else args.doc
             existing_text = read_bytes(path, "control profile doc").decode("utf-8")
-            expected = replace_doc_block(existing_text, block)
+            # A Windows checkout may carry CRLF; the generated block is LF, so
+            # normalize BOTH sides before comparing rather than calling an
+            # identical doc stale on one platform only.
+            normalized = existing_text.replace("\r\n", "\n")
+            expected = replace_doc_block(normalized, block)
             if args.check_doc is not None:
-                if existing_text != expected:
+                if normalized != expected:
                     fail(f"generated control table in {path} is stale; regenerate it")
             else:
                 try:
