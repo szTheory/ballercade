@@ -145,7 +145,7 @@ The controller subset reads four independent active-high digital ports at
 | `0x08` | Right |
 | `0x10` | Trigger |
 
-The Libretro adapter drives port 0 only. These switch bits are normally zero.
+The Libretro adapter drives player one on guest port 0 and player two on guest ports 1–3. These switch bits are normally zero.
 Four absolute rotary bytes and a separate 24-key bitmap are part of the native
 input value; reads at `0x1c..0x1f` return the rotary bytes, while keypad columns
 occupy `0x14..0x17`. Keypad bit `b` appears at port `0x14 + b/6`, bit `b%6`.
