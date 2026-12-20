@@ -9,13 +9,19 @@ and the exact candidate digests carry through to the public download.
 Run: python3 -I tests/test_release_closeout.py
 """
 
+import os
 import re
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-NOTES = ROOT / "docs/release-notes-v1.5.md"
-EVIDENCE = ROOT / "docs/release-evidence-v1.5.md"
+# The release workflow sets this to the tag it is publishing, so a future v*
+# release is gated by the same checks instead of only the pinned v1.5 files.
+RELEASE_TAG = os.environ.get("BALLERCADE_RELEASE_TAG", "v1.5")
+NOTES = ROOT / f"docs/release-notes-{RELEASE_TAG}.md"
+EVIDENCE = ROOT / f"docs/release-evidence-{RELEASE_TAG}.md"
 WORKFLOW = ROOT / ".github/workflows/release.yml"
 GUARD = ROOT / "tools/check-public-tree.sh"
 BOUNDARY = ROOT / "tests/test_public_boundary.py"
@@ -350,6 +356,20 @@ class EvidenceTransitions(unittest.TestCase):
             transition_errors(self.record(status="released")), [])
 
 
+class TagSelection(unittest.TestCase):
+    def test_gate_follows_the_release_tag(self) -> None:
+        # A tag with no notes/record must fail rather than silently checking
+        # the pinned v1.5 files.
+        env = dict(os.environ, BALLERCADE_RELEASE_TAG="v9.9")
+        # -k selects a data test, so the child never re-runs this one.
+        result = subprocess.run(
+            [sys.executable, "-I", str(Path(__file__).resolve()),
+             "-k", "test_notes_have_no_private_data"],
+            env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("v9.9", result.stdout + result.stderr)
+
+
 class ReleaseWorkflow(unittest.TestCase):
     def setUp(self) -> None:
         self.text = WORKFLOW.read_text(encoding="utf-8")
@@ -378,7 +398,7 @@ class ReleaseWorkflow(unittest.TestCase):
         self.assertRegex(self.text, r"on:\s*\n\s*push:\s*\n\s*tags: \[\"v\*\"\]")
 
     def test_runs_the_same_gates_as_a_pull_request(self) -> None:
-        self.assertIn("uses: ./.github/workflows/ci.yml", self.text)
+        self.assertIn("uses: ./.github/workflows/public-history.yml", self.text)
 
     def test_downloads_the_immutable_candidate_artifact(self) -> None:
         self.assertIn("actions/artifacts/$artifact_id/zip", self.text)
@@ -402,8 +422,12 @@ class ReleaseWorkflow(unittest.TestCase):
     def test_rejects_a_substituted_archive_before_and_after_publication(self) -> None:
         # The tested digests are enforced on the draft asset and again on the
         # public download; a substituted archive fails either check.
+        # The accepted candidate's copy is extracted once (two path mentions on
+        # the extraction lines), then invoked three times: artifact, draft and
+        # public download.
         self.assertEqual(
-            self.text.count("verify-deck-candidate.py"), 3, self.text)
+            self.text.count("verify-deck-candidate.py"), 5, self.text)
+        self.assertIn('git show "$candidate:tools/verify-deck-candidate.py"', self.text)
         self.assertIn("Verify the draft asset before publishing", self.text)
         self.assertIn("Verify the public download matches the tested digests", self.text)
         self.assertLess(
@@ -414,8 +438,37 @@ class ReleaseWorkflow(unittest.TestCase):
             self.text.index("Verify the public download matches the tested digests"))
         self.assertIn("Roll back a failed public verification", self.text)
 
+    def test_rollback_only_reverts_this_runs_publication(self) -> None:
+        # A failed gate on a re-run must never re-draft a live release.
+        self.assertIn("id: publish", self.text)
+        self.assertIn("if: failure() && steps.publish.outcome == 'success'", self.text)
+
+    def test_record_fields_are_read_from_the_field_block(self) -> None:
+        # The closeout gate parses only the ~~~text block; the workflow must
+        # read the same block, not the first matching line anywhere.
+        self.assertIn("sed -n '/^~~~text$/,/^~~~$/p'", self.text)
+
+    def test_runs_the_accepted_candidates_verifier(self) -> None:
+        self.assertIn('git show "$candidate:tools/verify-deck-candidate.py"', self.text)
+
+    def test_release_reuses_the_pull_request_gate_workflow(self) -> None:
+        self.assertIn("uses: ./.github/workflows/public-history.yml", self.text)
+        self.assertFalse((ROOT / ".github/workflows/ci.yml").exists())
+
     def test_publish_job_is_serialized_per_tag(self) -> None:
         self.assertRegex(self.text, r"concurrency:\s*\n\s*group: release-\$\{\{ github\.ref \}\}")
+
+
+class ProviderManifestTemplate(unittest.TestCase):
+    def test_absolute_install_dirs_honor_destdir(self) -> None:
+        # The install(CODE) rule includes DESTDIR for absolute dirs; the
+        # manifest writer must agree or a staged install aborts.
+        template = (ROOT / "cmake/BallercadeProviderManifest.cmake.in").read_text(
+            encoding="utf-8")
+        self.assertIn('set(_ballercade_libdir "$ENV{DESTDIR}@BALLERCADE_PROVIDER_LIBDIR@")',
+                      template)
+        self.assertIn('"$ENV{DESTDIR}@BALLERCADE_PROVIDER_DATADIR@/libfuturo"',
+                      template)
 
 
 class PublicTreeAllowList(unittest.TestCase):

@@ -314,7 +314,9 @@ descendant of the accepted candidate rather than the candidate itself:
    source commit, and prints the record fields.
 2. Run the Deck acceptance on those exact bytes and record `status: accepted`
    with that commit as `candidate_source_sha`.
-3. Commit the record and tag that commit. Pushing the tag is the approval.
+3. Commit the record and merge the candidate pull request with a **merge
+   commit** (not squash or rebase, which would drop the candidate from the
+   tag's ancestry), then tag the merge commit. Pushing the tag is the approval.
 4. `release.yml` runs every gate on the tagged commit, proves the tag descends
    from `candidate_source_sha`, refuses any change to a package input
    (`tools/release-package-inputs.txt`), re-downloads the accepted artifact,

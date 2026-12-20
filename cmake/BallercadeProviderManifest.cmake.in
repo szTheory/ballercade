@@ -12,7 +12,8 @@
 # `cmake --install --prefix` writes the manifest where the files landed.
 
 if(@BALLERCADE_PROVIDER_LIBDIR_ABSOLUTE@)
-  set(_ballercade_libdir "@BALLERCADE_PROVIDER_LIBDIR@")
+  # An absolute dir is not prefixed, but a DESTDIR staging root still applies.
+  set(_ballercade_libdir "$ENV{DESTDIR}@BALLERCADE_PROVIDER_LIBDIR@")
 else()
   set(_ballercade_libdir
     "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/@BALLERCADE_PROVIDER_LIBDIR@")
@@ -26,7 +27,7 @@ endif()
 file(SHA256 "${_ballercade_archive}" _ballercade_archive_sha256)
 
 if(@BALLERCADE_PROVIDER_DATADIR_ABSOLUTE@)
-  set(_ballercade_manifest_dir "@BALLERCADE_PROVIDER_DATADIR@/libfuturo")
+  set(_ballercade_manifest_dir "$ENV{DESTDIR}@BALLERCADE_PROVIDER_DATADIR@/libfuturo")
 else()
   set(_ballercade_manifest_dir
     "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/@BALLERCADE_PROVIDER_DATADIR@/libfuturo")

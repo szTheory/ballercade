@@ -117,6 +117,19 @@ class PublicTreeGuard(GitCase):
                 self.git("commit", "-q", "-m", "leak", repo=repo)
                 self.assertFalse(self.accepts("--history", "HEAD", repo=repo))
 
+    def test_nested_reserved_private_paths_are_refused(self) -> None:
+        # :(top) alone matches only the root, so a nested src/.local or
+        # docs/.planning used to pass both modes.
+        for number, relative in enumerate(("src/.local/cart.bin",
+                                           "docs/.planning/STATE.md",
+                                           "tools/.gsd/state.json")):
+            with self.subTest(relative):
+                repo = self.new_repo(f"nested-{number}")
+                self.add_text(relative, "secret\n", repo)
+                self.assertFalse(self.accepts("--index", repo=repo))
+                self.git("commit", "-q", "-m", "nested", repo=repo)
+                self.assertFalse(self.accepts("--history", "HEAD", repo=repo))
+
     def test_deleted_private_file_is_still_refused_in_history(self) -> None:
         self.add(".local/input.bin")
         self.git("commit", "-q", "-m", "leak")
@@ -927,7 +940,7 @@ class WorkflowHygiene(unittest.TestCase):
         release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
         platforms = (ROOT / ".github/workflows/platforms.yml").read_text(encoding="utf-8")
         self.assertEqual(self.timeout(deck, "candidate"), 10)
-        self.assertIn("uses: ./.github/workflows/ci.yml", release)
+        self.assertIn("uses: ./.github/workflows/public-history.yml", release)
         self.assertEqual(self.timeout(release, "publish"), 10)
         self.assertEqual(self.timeout(platforms, "macos"), 10)
         self.assertEqual(self.timeout(platforms, "windows"), 10)

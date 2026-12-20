@@ -26,7 +26,7 @@ concurrency:
 jobs:
   # The same gates a pull request runs, on the exact tagged commit.
   gates:
-    uses: ./.github/workflows/ci.yml
+    uses: ./.github/workflows/public-history.yml
     permissions:
       contents: read
 
@@ -68,7 +68,9 @@ jobs:
           notes="docs/release-notes-$TAG.md"
           test -s "$record"
           test -s "$notes"
-          field() { sed -n "s/^$1: *//p" "$record" | head -1; }
+          field() {
+            sed -n '/^~~~text$/,/^~~~$/p' "$record" | sed -n "s/^$1: *//p" | head -1
+          }
           test "$(field status)" = accepted
           candidate="$(field candidate_source_sha)"
           test -n "$candidate"
@@ -84,7 +86,9 @@ jobs:
         run: |
           set -eu
           record="docs/release-evidence-$TAG.md"
-          field() { sed -n "s/^$1: *//p" "$record" | head -1; }
+          field() {
+            sed -n '/^~~~text$/,/^~~~$/p' "$record" | sed -n "s/^$1: *//p" | head -1
+          }
           artifact_id="$(field candidate_artifact_id)"
           archive_sha="$(field candidate_archive_sha256)"
           core_sha="$(field candidate_core_sha256)"
@@ -94,7 +98,9 @@ jobs:
           package="$RUNNER_TEMP/ballercade-$TAG-linux-x86_64.zip"
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id/zip" > "$package"
           echo "$archive_sha  $package" | sha256sum --check --strict
-          python3 -I tools/verify-deck-candidate.py "$package" \
+          git show "$candidate:tools/verify-deck-candidate.py" \
+            > "$RUNNER_TEMP/verify-deck-candidate.py"
+          python3 -I "$RUNNER_TEMP/verify-deck-candidate.py" "$package" \
             --archive-sha "$archive_sha" --core-sha "$core_sha"
           candidate="$(field candidate_source_sha)"
           built="$(unzip -p "$package" candidate-manifest.json |
@@ -113,20 +119,27 @@ jobs:
               --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
               --title "Ballercade $TAG" --notes-file "$notes"
           fi
+      - name: Run the release closeout gate on this tag
+        env:
+          BALLERCADE_RELEASE_TAG: ${{ env.TAG }}
+        run: python3 -I tests/test_release_closeout.py
       - name: Verify the draft asset before publishing
         run: |
           set -eu
           record="docs/release-evidence-$TAG.md"
-          field() { sed -n "s/^$1: *//p" "$record" | head -1; }
+          field() {
+            sed -n '/^~~~text$/,/^~~~$/p' "$record" | sed -n "s/^$1: *//p" | head -1
+          }
           archive_sha="$(field candidate_archive_sha256)"
           core_sha="$(field candidate_core_sha256)"
           package="ballercade-$TAG-linux-x86_64.zip"
           mkdir -p "$RUNNER_TEMP/draft"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
             --pattern "$package" --dir "$RUNNER_TEMP/draft"
-          python3 -I tools/verify-deck-candidate.py "$RUNNER_TEMP/draft/$package" \
+          python3 -I "$RUNNER_TEMP/verify-deck-candidate.py" "$RUNNER_TEMP/draft/$package" \
             --archive-sha "$archive_sha" --core-sha "$core_sha"
       - name: Publish the draft
+        id: publish
         run: |
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false \
             --title "Ballercade $TAG" --notes-file "docs/release-notes-$TAG.md"
@@ -134,23 +147,29 @@ jobs:
         run: |
           set -eu
           record="docs/release-evidence-$TAG.md"
-          field() { sed -n "s/^$1: *//p" "$record" | head -1; }
+          field() {
+            sed -n '/^~~~text$/,/^~~~$/p' "$record" | sed -n "s/^$1: *//p" | head -1
+          }
           archive_sha="$(field candidate_archive_sha256)"
           core_sha="$(field candidate_core_sha256)"
           package="ballercade-$TAG-linux-x86_64.zip"
           mkdir -p "$RUNNER_TEMP/public"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
             --pattern "$package" --dir "$RUNNER_TEMP/public"
-          python3 -I tools/verify-deck-candidate.py "$RUNNER_TEMP/public/$package" \
+          python3 -I "$RUNNER_TEMP/verify-deck-candidate.py" "$RUNNER_TEMP/public/$package" \
             --archive-sha "$archive_sha" --core-sha "$core_sha"
       - name: Roll back a failed public verification
-        if: failure()
-        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=true || true
+        # Only this run's own publication may be re-drafted: a failed gate on a
+        # re-run must never hide a release that is already live.
+        if: failure() && steps.publish.outcome == 'success'
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=true
       - name: Write the publication receipt
         run: |
           set -eu
           record="docs/release-evidence-$TAG.md"
-          field() { sed -n "s/^$1: *//p" "$record" | head -1; }
+          field() {
+            sed -n '/^~~~text$/,/^~~~$/p' "$record" | sed -n "s/^$1: *//p" | head -1
+          }
           {
             echo "release_tag=$TAG"
             echo "release_run_id=$GITHUB_RUN_ID"

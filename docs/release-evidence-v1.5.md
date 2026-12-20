@@ -60,9 +60,9 @@ public_download_verified: verified 2026-12-20
 - Carried forward on 2026-12-20 to candidate `cd6d756b`. Its core and every
   smoke cart are byte-identical to the accepted `114fff5` candidate (the core
   SHA-256 is unchanged). The archive digest differs only in
-  `docs/steam-deck-candidate.md` (the release-path section), `SHA256SUMS` and
-  the manifest's source SHA, so the host observations above apply to the same
-  running bytes.
+  `docs/steam-deck-candidate.md` (the release-path section), `SHA256SUMS`, and
+  the manifest, which records the source SHA and the candidate run identity
+  fields. The host observations above apply to the same running bytes.
 
 ## Status meanings
 

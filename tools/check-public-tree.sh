@@ -25,7 +25,12 @@ case "${1:-}" in
     *) printf '%s\n' "Usage: $0 --index | --history <commit>" >&2; exit 2 ;;
 esac
 
-set -- "$@" ':(top,icase).planning' ':(top,icase).local' ':(top,icase).gsd'
+# Reserved private paths at the root and at any depth: :(top) alone matches
+# only the root, so a nested src/.local or docs/.planning slipped through.
+set -- "$@" ':(top,icase).planning' ':(top,icase).local' ':(top,icase).gsd' \
+    ':(glob,icase)**/.planning' ':(glob,icase)**/.planning/**' \
+    ':(glob,icase)**/.local' ':(glob,icase)**/.local/**' \
+    ':(glob,icase)**/.gsd' ':(glob,icase)**/.gsd/**'
 mode=$1
 shift
 if [ "$mode" = --index ]; then
