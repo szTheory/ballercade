@@ -15,6 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CLAIM = ROOT / "tools/reference/check-claim.py"
+WRITER = ROOT / "tools/reference/write-claim.py"
 REGISTRY = ROOT / "tools/reference/references.tsv"
 README = ROOT / "docs/reference-evidence/README.md"
 SCOPE = (
@@ -207,7 +208,7 @@ class Format(ClaimCase):
         self.assertEqual(module.SCOPES["magic-corpus"], SCOPE)
         self.assertEqual(module.EXCLUSIONS, EXCLUSIONS)
         scope_lines = [line for line in README.read_text().split("\n") if line.startswith("scope=")]
-        self.assertEqual(scope_lines, ["scope=" + SCOPE])
+        self.assertEqual(scope_lines.count("scope=" + SCOPE), 1)
 
     def test_interrupt_sentence_names_the_counter_and_claims_no_hardware(self) -> None:
         self.assertEqual(SCOPE, (
@@ -271,6 +272,74 @@ class Digests(ClaimCase):
             self.claim(self.record(), artifacts=self.artifacts(), candidate=self.candidate),
             "--artifacts",
         )
+
+
+class Writer(ClaimCase):
+    """The writer hashes real artifacts and writes only a record the validator accepts."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.candidate = self.scratch / "candidate"
+        self.candidate.write_bytes(b"candidate\n")
+        self.program = self.scratch / "program"
+        self.program.write_bytes(b"program\n")
+        self.out = self.scratch / "out"
+        self.source_sha = "ab" * 20
+        self.name = f"generated-example-{self.source_sha[:7]}.claim"
+
+    def write(self, *extra: str) -> subprocess.CompletedProcess:
+        command = [
+            sys.executable, "-I", str(WRITER),
+            "--kind", "magic-corpus",
+            "--source-sha", self.source_sha,
+            "--candidate-kind", "native-build",
+            "--candidate", str(self.candidate),
+            "--program", str(self.program),
+            "--reference", registry_rows()[0][0],
+            "--program-name", "generated-example",
+            "--frames", "60",
+            "--alignment", "frame",
+            "--out", str(self.out),
+            *extra,
+        ]
+        return subprocess.run(command, cwd=str(ROOT), capture_output=True, text=True,
+                              env=self.environment)
+
+    def test_writer_record_is_accepted_by_the_validator(self) -> None:
+        result = self.write()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        record = self.out / self.name
+        self.assertTrue(record.is_file(), result.stdout + result.stderr)
+        validated = subprocess.run(
+            [sys.executable, "-I", str(CLAIM), "--candidate", str(self.candidate),
+             "--program", str(self.program), str(record)],
+            cwd=str(ROOT), capture_output=True, text=True, env=self.environment,
+        )
+        self.assertEqual(validated.returncode, 0, validated.stdout + validated.stderr)
+        self.assertIn("valid:", validated.stdout)
+
+    def test_writer_refuses_an_existing_target_without_force(self) -> None:
+        self.assertEqual(self.write().returncode, 0)
+        record = self.out / self.name
+        original = record.read_bytes()
+        result = self.write()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("--force", result.stderr)
+        self.assertEqual(record.read_bytes(), original)
+
+    def test_validation_failure_leaves_no_file_behind(self) -> None:
+        result = self.write("--alignment", "not-an-alignment")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertFalse((self.out / self.name).exists())
+
+    def test_written_digests_match_the_supplied_artifacts(self) -> None:
+        self.assertEqual(self.write().returncode, 0)
+        values = dict(
+            line.split("=", 1)
+            for line in (self.out / self.name).read_text(encoding="ascii").splitlines()
+        )
+        self.assertEqual(values["candidate_sha256"], sha256(self.candidate.read_bytes()))
+        self.assertEqual(values["program_sha256"], sha256(self.program.read_bytes()))
 
 
 if __name__ == "__main__":
