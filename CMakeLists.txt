@@ -246,34 +246,34 @@ if(BUILD_TESTING)
     COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_claims.py")
   set_tests_properties(ballercade_claims PROPERTIES LABELS ballercade TIMEOUT 180)
   add_test(NAME ballercade_content_identity_fixtures
-    COMMAND ballercade_content_tests --case identity_fixtures --cart "${BALLERCADE_CART_FILE}")
+    COMMAND ballercade_content_tests --case identity_fixtures --cart "${BALLERCADE_CART_FILE}" --pin "${CMAKE_CURRENT_SOURCE_DIR}/data/mame/PIN.txt")
   set_tests_properties(ballercade_content_identity_fixtures PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_content_sha1
-    COMMAND ballercade_content_tests --case sha1 --cart "${BALLERCADE_CART_FILE}")
+    COMMAND ballercade_content_tests --case sha1 --cart "${BALLERCADE_CART_FILE}" --pin "${CMAKE_CURRENT_SOURCE_DIR}/data/mame/PIN.txt")
   set_tests_properties(ballercade_content_sha1 PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_content_identity
-    COMMAND ballercade_content_tests --case identity --cart "${BALLERCADE_CART_FILE}")
+    COMMAND ballercade_content_tests --case identity --cart "${BALLERCADE_CART_FILE}" --pin "${CMAKE_CURRENT_SOURCE_DIR}/data/mame/PIN.txt")
   set_tests_properties(ballercade_content_identity PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_content_table_provenance
-    COMMAND ballercade_content_tests --case table_provenance --cart "${BALLERCADE_CART_FILE}")
+    COMMAND ballercade_content_tests --case table_provenance --cart "${BALLERCADE_CART_FILE}" --pin "${CMAKE_CURRENT_SOURCE_DIR}/data/mame/PIN.txt")
   set_tests_properties(ballercade_content_table_provenance PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_content_preset_default
-    COMMAND ballercade_content_tests --case preset_default --cart "${BALLERCADE_CART_FILE}")
+    COMMAND ballercade_content_tests --case preset_default --cart "${BALLERCADE_CART_FILE}" --pin "${CMAKE_CURRENT_SOURCE_DIR}/data/mame/PIN.txt")
   set_tests_properties(ballercade_content_preset_default PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_content_preset_validate
-    COMMAND ballercade_content_tests --case preset_validate --cart "${BALLERCADE_CART_FILE}")
+    COMMAND ballercade_content_tests --case preset_validate --cart "${BALLERCADE_CART_FILE}" --pin "${CMAKE_CURRENT_SOURCE_DIR}/data/mame/PIN.txt")
   set_tests_properties(ballercade_content_preset_validate PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_content_preset_port
-    COMMAND ballercade_content_tests --case preset_port --cart "${BALLERCADE_CART_FILE}")
+    COMMAND ballercade_content_tests --case preset_port --cart "${BALLERCADE_CART_FILE}" --pin "${CMAKE_CURRENT_SOURCE_DIR}/data/mame/PIN.txt")
   set_tests_properties(ballercade_content_preset_port PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_content_control_map
-    COMMAND ballercade_content_tests --case control_map_parse --cart "${BALLERCADE_CART_FILE}")
+    COMMAND ballercade_content_tests --case control_map_parse --cart "${BALLERCADE_CART_FILE}" --pin "${CMAKE_CURRENT_SOURCE_DIR}/data/mame/PIN.txt")
   set_tests_properties(ballercade_content_control_map PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_content_control_map_reject
-    COMMAND ballercade_content_tests --case control_map_reject --cart "${BALLERCADE_CART_FILE}")
+    COMMAND ballercade_content_tests --case control_map_reject --cart "${BALLERCADE_CART_FILE}" --pin "${CMAKE_CURRENT_SOURCE_DIR}/data/mame/PIN.txt")
   set_tests_properties(ballercade_content_control_map_reject PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_content_control_resolve
-    COMMAND ballercade_content_tests --case control_resolve --cart "${BALLERCADE_CART_FILE}")
+    COMMAND ballercade_content_tests --case control_resolve --cart "${BALLERCADE_CART_FILE}" --pin "${CMAKE_CURRENT_SOURCE_DIR}/data/mame/PIN.txt")
   set_tests_properties(ballercade_content_control_resolve PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_public_boundary
     COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_public_boundary.py")

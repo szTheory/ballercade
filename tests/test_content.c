@@ -136,7 +136,27 @@ static bool identity_case(void) {
     return true;
 }
 
-static bool table_provenance(void) {
+/* The provenance prefix is derived from the pin record, never hardcoded, so a
+   pin move updates the table and this test together. */
+static bool pin_prefix(const char *pin_path, char prefix[15]) {
+    FILE *file = fopen(pin_path, "r");
+    if (file == NULL) return false;
+    char line[256];
+    bool found = false;
+    while (fgets(line, sizeof(line), file) != NULL) {
+        if (strncmp(line, "mame_commit: ", 13) == 0) {
+            snprintf(prefix, 15, "mame:%.8s:", line + 13); /* 5 + 8 + 1 */
+            found = true;
+            break;
+        }
+    }
+    if (fclose(file) != 0) found = false;
+    return found;
+}
+
+static bool table_provenance(const char *pin_path) {
+    char prefix[15];
+    REQUIRE(pin_prefix(pin_path, prefix));
     size_t count = ballercade_control_row_count();
     REQUIRE(count == TABLE_ROWS);
     size_t clone_rows = 0;
@@ -148,7 +168,7 @@ static bool table_provenance(void) {
         REQUIRE(row->shortname != NULL && row->shortname[0] != '\0');
         REQUIRE(row->preset_id != NULL && strcmp(row->preset_id, "default") == 0);
         REQUIRE(row->provenance != NULL && row->provenance[0] != '\0');
-        if (strncmp(row->provenance, "mame:148ff819:", 14) == 0) {
+        if (strncmp(row->provenance, prefix, 14) == 0) {
             REQUIRE(strstr(row->provenance, ";assign:") != NULL);
             if (row->cloneof != NULL) {
                 REQUIRE(row->cloneof[0] != '\0');
@@ -178,7 +198,7 @@ static bool table_provenance(void) {
     const ballercade_control_row *zzap = ballercade_control_find_shortname("280zzap");
     REQUIRE(zzap != NULL);
     REQUIRE(zzap->size == IMAGE_2K_BYTES);
-    REQUIRE(strncmp(zzap->provenance, "mame:148ff819:", 14) == 0);
+    REQUIRE(strncmp(zzap->provenance, prefix, 14) == 0);
     REQUIRE(ballercade_control_find_shortname("no-such-cart") == NULL);
     REQUIRE(ballercade_control_find_shortname(NULL) == NULL);
     return true;
@@ -868,20 +888,22 @@ static bool control_resolve_case(const char *cart_path) {
 int main(int argc, char **argv) {
     const char *case_name = NULL;
     const char *cart_path = NULL;
+    const char *pin_path = NULL;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--case") == 0 && i + 1 < argc) case_name = argv[++i];
         else if (strcmp(argv[i], "--cart") == 0 && i + 1 < argc) cart_path = argv[++i];
+        else if (strcmp(argv[i], "--pin") == 0 && i + 1 < argc) pin_path = argv[++i];
         else { fprintf(stderr, "unknown test argument\n"); return 2; }
     }
-    if (case_name == NULL || cart_path == NULL) {
-        fprintf(stderr, "test requires --case and --cart\n");
+    if (case_name == NULL || cart_path == NULL || pin_path == NULL) {
+        fprintf(stderr, "test requires --case, --cart and --pin\n");
         return 2;
     }
     bool ok = false;
     if (strcmp(case_name, "sha1") == 0) ok = sha1_case(cart_path);
     else if (strcmp(case_name, "identity") == 0) ok = identity_case();
     else if (strcmp(case_name, "identity_fixtures") == 0) ok = identity_fixtures(cart_path);
-    else if (strcmp(case_name, "table_provenance") == 0) ok = table_provenance();
+    else if (strcmp(case_name, "table_provenance") == 0) ok = table_provenance(pin_path);
     else if (strcmp(case_name, "preset_default") == 0) ok = preset_default_case();
     else if (strcmp(case_name, "preset_validate") == 0) ok = preset_validate_case();
     else if (strcmp(case_name, "preset_port") == 0) ok = preset_port_case();
