@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Refuse a release tag that changes any candidate package input.
+
+The candidate archive embeds the commit it was built from, so committing the
+acceptance record necessarily changes the archive. The release path therefore
+tags a DESCENDANT of the accepted candidate and proves, mechanically, that
+nothing which can reach the package changed in between.
+
+Run: python3 -I tools/check-release-inputs.py [--record PATH]
+     [--candidate-sha SHA] [--tag-ref REF] [--inputs PATH] [--repo PATH]
+
+Exit 0: the tag descends from the accepted candidate and no package input
+changed. Exit 1: refuse (a package input changed, the tag is not a descendant,
+or the record is not accepted). Exit 2: usage or unreadable input.
+"""
+
+import argparse
+import subprocess
+import sys
+from pathlib import Path
+
+DEFAULT_RECORD = "docs/release-evidence-v1.5.md"
+DEFAULT_INPUTS = "tools/release-package-inputs.txt"
+
+
+def fail(message: str, code: int = 1) -> "NoReturn":
+    print(message, file=sys.stderr)
+    raise SystemExit(code)
+
+
+def git(repo: Path, *arguments: str) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(repo), *arguments],
+        capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        fail(f"git {' '.join(arguments)} failed: {result.stderr.strip()}", 2)
+    return result.stdout.strip()
+
+
+def record_field(text: str, key: str) -> str:
+    for line in text.splitlines():
+        if line.startswith(f"{key}:"):
+            return line.split(":", 1)[1].strip()
+    return ""
+
+
+def parse_inputs(text: str, source: str) -> list[str]:
+    patterns = []
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            patterns.append(line)
+    if not patterns:
+        fail(f"package input list is empty: {source}", 2)
+    return patterns
+
+
+def matches(path: str, pattern: str) -> bool:
+    if pattern.endswith("/**"):
+        return path.startswith(pattern[:-3] + "/")
+    return path == pattern
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--record", default=DEFAULT_RECORD)
+    parser.add_argument("--candidate-sha", default="")
+    parser.add_argument("--tag-ref", default="HEAD")
+    parser.add_argument("--inputs", default=DEFAULT_INPUTS)
+    parser.add_argument("--repo", default=".")
+    args = parser.parse_args()
+
+    repo = Path(args.repo).resolve()
+    # Both files are read at the commit that must carry them, never from the
+    # working tree: an acceptance commit cannot weaken its own rules, and a
+    # checkout of the wrong ref cannot answer for the tag.
+    record_rel = args.record
+    inputs_rel = args.inputs
+
+    tag = git(repo, "rev-parse", "--verify", f"{args.tag_ref}^{{commit}}")
+    fields = git(repo, "show", f"{tag}:{record_rel}")
+
+    status = record_field(fields, "status")
+    if status != "accepted":
+        fail(f"REFUSE: the evidence record status is '{status}', not 'accepted'.")
+
+    candidate = record_field(fields, "candidate_source_sha")
+    if len(candidate) != 40 or any(c not in "0123456789abcdef" for c in candidate):
+        fail("REFUSE: the evidence record has no valid candidate_source_sha.")
+    if args.candidate_sha and args.candidate_sha != candidate:
+        fail("REFUSE: --candidate-sha does not match the evidence record.")
+
+    if subprocess.run(
+        ["git", "-C", str(repo), "merge-base", "--is-ancestor", candidate, tag],
+        capture_output=True,
+    ).returncode != 0:
+        fail(f"REFUSE: the tag {tag[:12]} does not descend from the accepted "
+             f"candidate {candidate[:12]}.")
+
+    changed = [line for line in git(
+        repo, "diff", "--name-only", f"{candidate}..{tag}").splitlines() if line]
+    # The accepted candidate defines which paths can reach the package; read
+    # the list there so a later commit cannot edit the rules it is judged by.
+    listed = subprocess.run(
+        ["git", "-C", str(repo), "show", f"{candidate}:{inputs_rel}"],
+        capture_output=True, text=True)
+    if listed.returncode != 0:
+        fail(f"REFUSE: the accepted candidate {candidate[:12]} predates the "
+             f"package input list ({inputs_rel}); re-accept on a candidate that "
+             "carries it, so the unchanged-input claim can be proven.")
+    patterns = parse_inputs(listed.stdout, f"{candidate}:{inputs_rel}")
+    changed_inputs = sorted(
+        path for path in changed
+        if any(matches(path, pattern) for pattern in patterns))
+
+    print(f"candidate {candidate[:12]} -> tag {tag[:12]}: "
+          f"{len(changed)} changed path(s)")
+    for path in changed:
+        marker = "INPUT " if path in changed_inputs else "record"
+        print(f"  {marker} {path}")
+
+    if changed_inputs:
+        fail("REFUSE: package inputs changed since the accepted candidate; "
+             "rebuild and requalify the affected behavior on the new bytes:\n  "
+             + "\n  ".join(changed_inputs))
+
+    print("OK: no package input changed; the tag carries only non-input changes.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

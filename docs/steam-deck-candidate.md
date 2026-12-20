@@ -303,6 +303,24 @@ The tracked acceptance and publication record for this release is
 candidate package. Raw logs and owner content stay local; the record holds only
 the public candidate digests, host versions and outcomes.
 
+## Release path
+
+The candidate archive embeds the commit it was built from, so committing the
+acceptance record necessarily changes the archive. The release therefore tags a
+descendant of the accepted candidate rather than the candidate itself:
+
+1. Build the candidate from the final code commit and record its digests.
+2. Run the Deck acceptance on those exact bytes and record `status: accepted`
+   with that commit as `candidate_source_sha`.
+3. Commit the record and tag that commit.
+4. `release.yml` proves the tag descends from `candidate_source_sha`, refuses
+   any change to a package input (`tools/release-package-inputs.txt`), matches
+   the package manifest's `source_sha` to the record, and verifies the archive
+   and core digests before publication and again from the public download.
+
+`python3 -I tools/check-release-inputs.py --tag-ref <tag>` runs the same input
+check locally and names anything that needs requalification.
+
 ## Roll back
 
 Quit the game, then restore its previous per-game emulator selection and

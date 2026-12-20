@@ -1,0 +1,25 @@
+# Paths whose content can change the candidate archive or a packaged file.
+#
+# A release tag may descend from the accepted candidate only when no path below
+# changed between the candidate commit and the tag. Anything else must be
+# requalified on the new bytes. A pattern is an exact path or a directory
+# prefix ending in "/**".
+#
+# Deliberately absent: docs/release-evidence-v1.5.md (the acceptance record),
+# docs/release-notes-v1.5.md, other docs, .planning, and the workflows other
+# than the candidate builder. None of them reaches the archive.
+CMakeLists.txt
+cmake/**
+core/**
+data/**
+docs/control-profiles.md
+docs/libretro-harness.md
+docs/steam-deck-candidate.md
+docs/stock-home.md
+include/**
+src/**
+tests/**
+tools/generate-control-table.py
+LICENSE
+THIRD-PARTY-NOTICES.md
+.github/workflows/deck-candidate.yml

@@ -67,25 +67,40 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Require the draft's Linux package, built from this commit
+      - name: Require an accepted record and the tested digests
         run: |
           set -eu
+          record=docs/release-evidence-v1.5.md
+          test -s "$record"
+          field() { sed -n "s/^$1: *//p" "$record" | head -1; }
+          test "$(field status)" = accepted
+          candidate="$(field candidate_source_sha)"
+          test -n "$candidate"
+          test "$(field candidate_archive_sha256)" = "$ARCHIVE_SHA256"
+          test "$(field candidate_core_sha256)" = "$CORE_SHA256"
+          # The tag may descend from the accepted candidate, but nothing that
+          # can reach the package may change in between.
+          python3 -I tools/check-release-inputs.py \
+            --record "$record" --tag-ref "$GITHUB_SHA" --candidate-sha "$candidate"
+      - name: Require the draft's package, built from the accepted candidate
+        run: |
+          set -eu
+          record=docs/release-evidence-v1.5.md
+          candidate="$(sed -n 's/^candidate_source_sha: *//p' "$record" | head -1)"
           package="ballercade-$TAG-linux-x86_64.zip"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$package" --dir "$RUNNER_TEMP/release"
           python3 -I tools/verify-deck-candidate.py "$RUNNER_TEMP/release/$package" --archive-sha "$ARCHIVE_SHA256" --core-sha "$CORE_SHA256"
           built="$(unzip -p "$RUNNER_TEMP/release/$package" candidate-manifest.json |
               python3 -I -c 'import json, sys; print(json.load(sys.stdin)["source_sha"])')"
-          test "$built" = "$GITHUB_SHA"
+          test "$built" = "$candidate"
       - name: Require the tracked release notes
         run: test -s docs/release-notes-v1.5.md
-      - name: Require an accepted evidence record for this exact source
-        run: |
-          set -eu
-          record=docs/release-evidence-v1.5.md
-          test -s "$record"
-          status="$(sed -n 's/^status: *//p' "$record" | head -1)"
-          test "$status" = accepted
-          sha="$(sed -n 's/^candidate_source_sha: *//p' "$record" | head -1)"
-          test "$sha" = "$GITHUB_SHA"
       - name: Publish the draft
         run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --notes-file docs/release-notes-v1.5.md
+      - name: Verify the public download matches the tested digests
+        run: |
+          set -eu
+          package="ballercade-$TAG-linux-x86_64.zip"
+          mkdir -p "$RUNNER_TEMP/public"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$package" --dir "$RUNNER_TEMP/public"
+          python3 -I tools/verify-deck-candidate.py "$RUNNER_TEMP/public/$package" --archive-sha "$ARCHIVE_SHA256" --core-sha "$CORE_SHA256"

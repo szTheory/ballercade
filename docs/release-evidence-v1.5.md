@@ -22,10 +22,10 @@ steamos_version: 3.9.8
 retroarch_version: 1.22.2 Flatpak
 es_de_version: 3.5.0 r52
 route: ES-DE Bally Astrocade -> Ballercade Smoke
-smoke_pair_result: passed - both carts load and unload; tone, Right cue, trigger cue and quit observed
+smoke_pair_result: passed - both carts load and unload; tone and Right dot observed on the pad; quit via View+Menu
 per_title_outcome: none qualified; every cart uses the safe default
 override_result: reason=map observed; map removed
-hotkey_collision: none - RetroPad A produced no RetroArch action; View+Menu returned to ES-DE; Start/L3 routing is scripted-verified
+hotkey_collision: none - physical Xbox A produced no RetroArch action; View+Menu returned to ES-DE; Start/L3 routing is scripted-verified only; the guest response to Xbox A was not separately observed
 accepted_by: maintainer
 accepted_at: 2026-12-19
 release_tag: pending
@@ -38,18 +38,27 @@ public_download_verified: pending
 ## Deck QA detail
 
 - Hosted ZIP and core verified against the candidate digests.
-- Bundled smoke carts: 180-frame offscreen load/unload passed in RetroArch Flatpak 1.22.2.
-- ES-DE loaded and unloaded the staged candidate through Bally Astrocade -> Ballercade Smoke.
-- On the pad: Tone A audible; Right lit the left half of the four-pixel strip block; the trigger lit its right half and stayed lit while held. The trigger is RetroPad A, which is the physical B button under RetroArch's standard Xbox layout; the core does not remap the frontend.
+- Bundled smoke carts: 180-frame offscreen load/unload passed in RetroArch
+  Flatpak 1.22.2. This is a scripted harness result, not a pad observation.
+- ES-DE loaded and unloaded the staged candidate through Bally Astrocade ->
+  Ballercade Smoke.
+- On the pad, as reported by the owner: a tone was audible, pressing Right
+  added a dot, and View + Menu returned to ES-DE.
+- Physical Xbox A produced no RetroArch action. RetroPad A is the physical B
+  button under RetroArch's standard Xbox layout, and the core does not remap
+  the frontend. The guest response to Xbox A and the standalone Start/L3 bank
+  routing were not separately observed on the pad; those behaviors rest on the
+  scripted tests only.
 - Isolated override reported `reason=map`; the map was removed afterwards.
-- View+Menu returned to ES-DE.
 
 ## Status meanings
 
 - `pending-acceptance`: no host run is recorded yet. Every acceptance and
   publication field stays pending.
-- `accepted`: the Deck acceptance is recorded on the exact candidate. The
-  publication fields stay pending.
+- `accepted`: the Deck acceptance is recorded on the exact candidate named by
+  `candidate_source_sha`. The release tag may be a descendant that carries this
+  record, provided no package input changed in between. The publication fields
+  stay pending until the release runs.
 - `published`: the release workflow published the tracked notes, and the public
   download matches the candidate archive and core digests.
 

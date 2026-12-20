@@ -360,10 +360,29 @@ class ReleaseWorkflow(unittest.TestCase):
         # names the source the acceptance was taken on, and that source is the
         # one the release tag and package must match.
         self.assertIn("docs/release-evidence-v1.5.md", self.text)
-        self.assertRegex(self.text, r"s/\^status: \*/")
-        self.assertRegex(self.text, r'test "\$status" = accepted')
-        self.assertRegex(self.text, r"s/\^candidate_source_sha: \*/")
-        self.assertRegex(self.text, r'test "\$sha" = "\$GITHUB_SHA"')
+        self.assertRegex(self.text, r'test "\$\(field status\)" = accepted')
+        self.assertRegex(
+            self.text, r'test "\$\(field candidate_archive_sha256\)" = "\$ARCHIVE_SHA256"')
+        self.assertRegex(
+            self.text, r'test "\$\(field candidate_core_sha256\)" = "\$CORE_SHA256"')
+
+    def test_requires_the_tag_to_descend_from_the_accepted_candidate(self) -> None:
+        # The record commit changes the archive's embedded source SHA, so the
+        # tag descends from the candidate and proves the package inputs unchanged.
+        self.assertIn("tools/check-release-inputs.py", self.text)
+        self.assertIn('--tag-ref "$GITHUB_SHA"', self.text)
+        self.assertIn('--candidate-sha "$candidate"', self.text)
+        self.assertIn('test "$built" = "$candidate"', self.text)
+
+    def test_rejects_a_substituted_archive_before_and_after_publication(self) -> None:
+        # The tested digests are enforced on the draft asset and again on the
+        # public download; a substituted archive fails either check.
+        self.assertEqual(
+            self.text.count("verify-deck-candidate.py"), 2, self.text)
+        self.assertIn("Verify the public download matches the tested digests", self.text)
+        self.assertLess(
+            self.text.index("Publish the draft"),
+            self.text.index("Verify the public download matches the tested digests"))
 
     def test_publish_job_is_serialized_per_tag(self) -> None:
         self.assertRegex(self.text, r"concurrency:\s*\n\s*group: release-\$\{\{ inputs\.tag \}\}")
