@@ -194,15 +194,25 @@ class GeneratorCase(unittest.TestCase):
         self.assertIn("No title is qualified in this release.", text)
         self.assertNotIn("Test Game", text)
 
-    def test_path_like_verification_source_is_refused(self) -> None:
+    def test_non_token_verification_source_is_refused(self) -> None:
+        # Paths, bare filenames, drive-relative values and leading-dot forms all
+        # publish something a reader cannot resolve to evidence.
         for source in ("data/controls/README.md", "docs\\notes.md",
-                       "~/notes.md", "./observer.txt"):
+                       "~/notes.md", "./observer.txt", "README.md",
+                       "owner-notes.txt", "C:notes", "c:notes", ".hidden"):
             with self.subTest(source):
                 result = self.run_assigned(
                     f"test-game\tdefault\t{source}\n",
                     ["--output", str(self.directory / "out.inc")])
                 self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn("verification source must be path-free", result.stderr)
+                self.assertIn("verification source must be a namespaced token",
+                              result.stderr)
+
+    def test_namespaced_verification_source_is_accepted(self) -> None:
+        result = self.run_assigned(
+            "test-game\tdefault\tobserver:wizard_qualified_on_default\n",
+            ["--output", str(self.directory / "out.inc")])
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_whitespace_only_verification_source_is_refused(self) -> None:
         result = self.run_assigned(

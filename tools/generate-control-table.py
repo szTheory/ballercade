@@ -8,6 +8,7 @@ rights-cleared generated fixture rows, and renders deterministic LF-only C data.
 
 import argparse
 import hashlib
+import re
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -20,6 +21,10 @@ ASSIGNMENTS_PATH = "data/controls/assignments.tsv"
 GENERATED_PATH = "data/controls/generated_fixtures.tsv"
 HEX_DIGITS = frozenset("0123456789abcdef")
 KNOWN_LICENSES = frozenset({"CC0-1.0"})
+# A verification source is a namespaced token, never a path or bare filename.
+# The namespace is at least two lowercase characters so a drive-relative value
+# such as "C:notes" (or "c:notes" on a case-insensitive host) cannot qualify.
+SOURCE_TOKEN = re.compile(r"^[a-z][a-z0-9-]+:[a-z0-9][a-z0-9._-]*$")
 DOC_BEGIN = "<!-- BEGIN GENERATED CONTROL TABLE: tools/generate-control-table.py -->"
 DOC_END = "<!-- END GENERATED CONTROL TABLE -->"
 
@@ -173,12 +178,14 @@ def parse_assignments(path: Path, mame_names: set[str],
         if preset not in PRESETS:
             fail(f"{path}:{number}: unknown preset {preset}")
         # The source names where the binding was verified and ships publicly, so
-        # it must be a token, never a path. Checked after the row and duplicate
-        # checks so a stale assignment still reports the more specific error.
+        # it must be a namespaced token, never a path or bare filename. Checked
+        # after the row and duplicate checks so a stale assignment still reports
+        # the more specific error.
         if not source.strip():
             fail(f"{path}:{number}: empty verification source")
-        if source.startswith(".") or any(char in source for char in ("/", "\\", "~")):
-            fail(f"{path}:{number}: verification source must be path-free")
+        if SOURCE_TOKEN.fullmatch(source) is None:
+            fail(f"{path}:{number}: verification source must be a namespaced token "
+                 "(namespace:identifier), never a path")
         assignments[name] = (preset, source)
     return assignments
 
