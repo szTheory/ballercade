@@ -263,8 +263,9 @@ independent CPU, memory, timing, input, video, audio, and trace state.
 
 Cartridge identity is `(size, SHA-1)` over the exact bytes passed to
 `ballercade_load`, before the `0xFF` padding. A filename or display title never
-selects a preset. Phase 17 ships only the `default` preset, so every unverified
-title falls back to it.
+selects a preset. Phase 17 ships only the `default` preset, so every title
+resolves to it: a title with a shipped table row resolves by identity, and a
+cart with no row, map entry or option falls back.
 
 The per-call guest-work cap is 29,803 T-states. The optional trace is bounded by
 the caller's record capacity; it reports memory and I/O bus events, interrupt

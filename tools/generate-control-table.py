@@ -321,8 +321,9 @@ def render_doc(rows: list[dict]) -> str:
     """Render the per-title table from the same rows as the shipped table.
 
     A title is qualified only when it has an assignment with a non-empty,
-    path-free verification source. Every other title is unverified and resolves
-    to the default through the fallback rule.
+    namespaced verification source. Every other title resolves to the safe
+    default: a title with a shipped table row resolves by identity, and only a
+    cart with no table row, map entry or option falls back.
     """
     qualified = [row for row in rows if row.get("source")]
     lines = [
@@ -333,12 +334,15 @@ def render_doc(rows: list[dict]) -> str:
         "not edit by hand._",
         "",
     ]
+    resolution = ("a title with a shipped table row resolves by identity "
+                  "(reason `identity`), and only a cart with no table row, map "
+                  "entry or option falls back (reason `fallback`)")
     if qualified:
-        lines.append("Qualified titles only. Every other title is unverified and "
-                     "falls back to the safe `default` preset.")
+        lines.append("Qualified titles only. Every other title resolves to the "
+                     f"safe `default` preset: {resolution}.")
     else:
-        lines.append("No title is qualified in this release. Every other title is "
-                     "unverified and falls back to the safe `default` preset.")
+        lines.append("No title is qualified in this release. Every title resolves "
+                     f"to the safe `default` preset: {resolution}.")
     lines.append("")
     lines.append("| Title | Preset | Verification source |")
     lines.append("| --- | --- | --- |")
