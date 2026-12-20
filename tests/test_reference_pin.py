@@ -12,6 +12,7 @@ Run: python3 -I tests/test_reference_pin.py
 import hashlib
 import importlib.util
 import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -146,6 +147,48 @@ class ReferencePinCase(unittest.TestCase):
             self.assertEqual(checked["preset"], row["preset"], row["name"])
             self.assertEqual(checked["cloneof"], row["cloneof"], row["name"])
             self.assertEqual(checked["provenance"], row["provenance"], row["name"])
+
+
+class PinCitations(unittest.TestCase):
+    """Every tracked pin citation names the current commit, and the superseded
+    commit survives only where it is deliberate. Both commits are read from the
+    pin and the registry, so this file carries no 40-hex literal."""
+
+    def setUp(self) -> None:
+        self.new = pin_values(PIN)["mame_commit"]
+        self.old = dict(registry_rows(REGISTRY))["mame-148ff81"]
+
+    def citing_files(self, commit: str) -> set[str]:
+        result = subprocess.run(
+            ["git", "-C", str(ROOT), "grep", "-l", "-e", commit],
+            capture_output=True, text=True, check=False)
+        self.assertIn(result.returncode, (0, 1), result.stderr)
+        return {line for line in result.stdout.splitlines() if line}
+
+    def test_superseded_commit_appears_only_in_the_allow_list(self) -> None:
+        allowed = {
+            "tools/reference/references.tsv",
+            "docs/reference-oracle-spike.md",
+            # The old record may already be deleted by plan 22-06 in the same
+            # wave, so its presence is permitted and its absence is not a
+            # failure.
+            "docs/reference-evidence/generated-magic-04-2439e80.claim",
+        }
+        self.assertEqual(self.citing_files(self.old) - allowed, set())
+
+    def test_new_commit_covers_every_citing_file(self) -> None:
+        required = {
+            "data/mame/PIN.txt",
+            "src/content/control_table.inc",
+            "THIRD-PARTY-NOTICES.md",
+            "docs/stock-home.md",
+            "docs/reference-oracle-spike.md",
+            "tools/reference/README.md",
+            "tools/reference/references.tsv",
+        }
+        # Claim records are written by plan 22-06 in the same wave, so they are
+        # not required here.
+        self.assertEqual(required - self.citing_files(self.new), set())
 
 
 if __name__ == "__main__":
