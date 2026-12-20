@@ -112,7 +112,11 @@ if [ "$mode" = --index ]; then
 else
     # --text: without it git prints "Binary files ... differ" instead of the
     # content, so a literal added inside a binary blob would never be tested.
-    if hex_patch=$(git log --full-history -m -p --no-ext-diff --no-textconv --text --format= \
+    # --no-renames: a 100% rename has no added lines, so without it a literal
+    # moved out of an allow-listed path into an unscanned one would pass. With
+    # it, the rename is a delete plus an add under the new path and the added
+    # lines are tested.
+    if hex_patch=$(git log --full-history -m --no-renames -p --no-ext-diff --no-textconv --text --format= \
         "$revision" -- src tests data include docs tools "$hex_exclude" 2>"$hex_err"); then
         if [ -s "$hex_err" ]; then scan_failed; fi
     else

@@ -436,6 +436,19 @@ class PublicTreeGuard(GitCase):
         self.assertTrue(self.accepts("--index"))
         self.assertFalse(self.accepts("--history", "HEAD"))
 
+    def test_identity_literal_renamed_out_of_an_allow_listed_path_is_refused(self) -> None:
+        # A 100% rename is detected as a rename with no added lines, so the
+        # history scan used to miss a literal moved from an allow-listed path to
+        # an unscanned one. --no-renames exposes it as a delete plus an add.
+        self.add_text("data/mame/astrocde.xml", f"note={'a' * 40}\n")
+        self.git("commit", "-q", "-m", "allow-listed literal")
+        self.assertTrue(self.accepts("--history", "HEAD"))
+        (self.repo / "src").mkdir()
+        self.git("mv", "data/mame/astrocde.xml", "src/leak.txt")
+        self.git("commit", "-q", "-m", "rename")
+        self.assertFalse(self.accepts("--index"))
+        self.assertFalse(self.accepts("--history", "HEAD"))
+
     def test_allow_listed_identity_literal_added_then_removed_is_accepted(self) -> None:
         self.add_text("src/content/control_table.inc", f"note={'a' * 40}\n")
         self.git("commit", "-q", "-m", "allowed")
