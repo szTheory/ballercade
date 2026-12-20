@@ -24,6 +24,7 @@ GENERATED = ROOT / "data/controls/generated_fixtures.tsv"
 TABLE = ROOT / "src/content/control_table.inc"
 REGISTRY = ROOT / "tools/reference/references.tsv"
 GENERATOR = ROOT / "tools/generate-control-table.py"
+HARNESS = ROOT / "tools/run-reference-compare.sh"
 
 # The generator renders one row across four lines. Each C string may carry the
 # generator's escapes for backslash, quote and question mark.
@@ -122,6 +123,18 @@ class ReferencePinCase(unittest.TestCase):
         name, commit = rows[0]
         self.assertEqual(commit, self.commit)
         self.assertEqual(name, f"mame-{self.commit[:7]}")
+
+    def test_harness_default_reference_names_the_pinned_row(self) -> None:
+        # The orchestrator's default is a literal in the script. On the next pin
+        # move, updating the registry and the citations could leave it pointing
+        # at the superseded row with no failing test; tie it to both sources.
+        match = re.search(r"(?m)^default_reference=(\S+)$",
+                          HARNESS.read_text(encoding="utf-8"))
+        self.assertIsNotNone(match, "run-reference-compare.sh has no default_reference")
+        rows = registry_rows(REGISTRY)
+        self.assertTrue(rows, "the reference registry has no data row")
+        self.assertEqual(match.group(1), rows[0][0])
+        self.assertEqual(match.group(1), f"mame-{self.commit[:7]}")
 
     def test_every_mame_row_carries_the_pin_prefix(self) -> None:
         mame_rows = [row for row in self.rows.values()
