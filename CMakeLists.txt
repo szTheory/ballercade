@@ -244,7 +244,8 @@ if(BUILD_TESTING)
   set_tests_properties(ballercade_control_table_generator PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_claims
     COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_claims.py")
-  set_tests_properties(ballercade_claims PROPERTIES LABELS ballercade TIMEOUT 180)
+  set_tests_properties(ballercade_claims PROPERTIES LABELS ballercade TIMEOUT 180
+    ENVIRONMENT "BALLERCADE_GRAPHICS_CART=${BALLERCADE_GRAPHICS_CART_FILE};BALLERCADE_REQUIRE_GRAPHICS_CART=1")
   add_test(NAME ballercade_reference_pin
     COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_reference_pin.py")
   set_tests_properties(ballercade_reference_pin PROPERTIES LABELS ballercade TIMEOUT 60)

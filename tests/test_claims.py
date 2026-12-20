@@ -17,8 +17,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CLAIM = ROOT / "tools/reference/check-claim.py"
 WRITER = ROOT / "tools/reference/write-claim.py"
+GENERATOR = ROOT / "tools/reference/generate-magic-corpus.py"
 REGISTRY = ROOT / "tools/reference/references.tsv"
-README = ROOT / "docs/reference-evidence/README.md"
+EVIDENCE = ROOT / "docs/reference-evidence"
+README = EVIDENCE / "README.md"
 SCOPE = (
     "Reference-verified only: screen RAM, palette and port 0x08 value equal the "
     "pinned reference at the compared points of the named generated program."
@@ -384,6 +386,102 @@ class Writer(ClaimCase):
         )
         self.assertEqual(values["candidate_sha256"], sha256(self.candidate.read_bytes()))
         self.assertEqual(values["program_sha256"], sha256(self.program.read_bytes()))
+
+
+class CommittedRecordDigests(unittest.TestCase):
+    """The public gate regenerates each committed program and checks its digest.
+
+    The Magic corpus and the graphics cart are deterministic, so the gate
+    supplies them as --program. candidate_sha256 names a local build that is
+    not shipped: it is verified when an artifact is supplied, never against a
+    committed record alone.
+    """
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.scratch = Path(temporary.name)
+
+    def record(self, pattern: str) -> Path:
+        matches = sorted(EVIDENCE.glob(pattern))
+        self.assertEqual(
+            len(matches), 1, f"expected exactly one {pattern} in docs/reference-evidence"
+        )
+        return matches[0]
+
+    def validate(self, record: Path, program: Path) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, "-I", str(CLAIM), "--program", str(program), str(record)],
+            cwd=str(ROOT), capture_output=True, text=True,
+        )
+
+    def mutated(self, source: Path, name: str) -> Path:
+        data = bytearray(source.read_bytes())
+        data[0] ^= 0xFF
+        target = self.scratch / name
+        target.write_bytes(bytes(data))
+        return target
+
+    def regenerate_magic(self) -> Path:
+        output = Path(tempfile.mkdtemp(dir=self.scratch))
+        result = subprocess.run(
+            [sys.executable, "-I", str(GENERATOR), str(output)],
+            cwd=str(ROOT), capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return output / "magic-04.bin"
+
+    def graphics_cart(self) -> Path:
+        value = os.environ.get("BALLERCADE_GRAPHICS_CART")
+        required = bool(os.environ.get("BALLERCADE_REQUIRE_GRAPHICS_CART"))
+        if not value:
+            if required:
+                self.fail(
+                    "BALLERCADE_REQUIRE_GRAPHICS_CART is set but "
+                    "BALLERCADE_GRAPHICS_CART is missing or not a file"
+                )
+            self.skipTest("BALLERCADE_GRAPHICS_CART is set by the ballercade_claims CTest entry")
+        cart = Path(value)
+        if not cart.is_file():
+            self.fail("BALLERCADE_GRAPHICS_CART is missing or not a file")
+        return cart
+
+    def test_exactly_one_record_per_program_and_no_stale_record(self) -> None:
+        self.record("generated-magic-04-*.claim")
+        self.record("graphics-cart-*.claim")
+        self.assertFalse(
+            (EVIDENCE / "generated-magic-04-2439e80.claim").exists(),
+            "the stale Magic record must be deleted, not left beside its replacement",
+        )
+
+    def test_magic_record_digest_matches_the_regenerated_program(self) -> None:
+        result = self.validate(self.record("generated-magic-04-*.claim"), self.regenerate_magic())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("valid:", result.stdout)
+
+    def test_mutated_magic_program_is_refused(self) -> None:
+        program = self.mutated(self.regenerate_magic(), "magic-04-mutated.bin")
+        self.assert_refused(self.validate(self.record("generated-magic-04-*.claim"), program))
+
+    def test_graphics_record_digest_matches_the_built_cart(self) -> None:
+        cart = self.graphics_cart()
+        result = self.validate(self.record("graphics-cart-*.claim"), cart)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("valid:", result.stdout)
+
+    def test_mutated_graphics_cart_is_refused(self) -> None:
+        cart = self.mutated(self.graphics_cart(), "graphics-cart-mutated.bin")
+        self.assert_refused(self.validate(self.record("graphics-cart-*.claim"), cart))
+
+    def test_readme_states_the_candidate_split(self) -> None:
+        text = " ".join(README.read_text(encoding="utf-8").split())
+        self.assertIn("a local build that is not shipped", text)
+        self.assertIn("whenever a candidate artifact is supplied", text)
+        self.assertIn("A committed record cannot re-verify that digest without the artifact.", text)
+
+    def assert_refused(self, result: subprocess.CompletedProcess) -> None:
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("program_sha256", result.stderr)
 
 
 class WhooshExplanation(unittest.TestCase):
