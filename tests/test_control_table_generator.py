@@ -85,6 +85,18 @@ class GeneratorCase(unittest.TestCase):
             capture_output=True, text=True,
         )
 
+    def run_assigned(self, assignments_text: str, actions: list[str],
+                     *, xml: bytes | None = None) -> subprocess.CompletedProcess:
+        mame_path, pin, assignments, generated = self.inputs(xml=xml)
+        assignments.write_text(assignments_text, encoding="utf-8", newline="\n")
+        return subprocess.run(
+            [sys.executable, "-I", str(GENERATOR),
+             "--mame", str(mame_path), "--pin", str(pin),
+             "--assignments", str(assignments), "--generated", str(generated),
+             *actions],
+            capture_output=True, text=True,
+        )
+
     def run_generator(self, *, license: str = "CC0-1.0", xml: bytes | None = None,
                       source: str = "https://example.invalid/source") -> tuple[subprocess.CompletedProcess, Path]:
         output = self.directory / "out.inc"
@@ -147,15 +159,57 @@ class GeneratorCase(unittest.TestCase):
             "size": 2048,
             "sha1": SHA1,
             "cloneof": None,
-            "preset": "title-preset",
-            "provenance": "mame:bbbbbbbb:qualified-game;assign:title-preset",
+            "preset": "default",
+            "source": "observer:qualified_game",
+            "provenance": "mame:bbbbbbbb:qualified-game;assign:default",
         }]
         text = module.render_doc(rows)
         self.assertIn("Qualified titles only.", text)
         self.assertNotIn("No title is qualified", text)
         self.assertIn(
-            "| Qualified \\| Game | title-preset "
-            "| mame:bbbbbbbb:qualified-game;assign:title-preset |", text)
+            "| Qualified \\| Game | default | observer:qualified_game |", text)
+
+    def test_assigned_default_row_is_qualified(self) -> None:
+        # The safe default is a shipped preset; the rule is the assignment and
+        # its source, not the preset id, so a default row with a source is
+        # qualified.
+        path = self.doc()
+        result = self.run_assigned(
+            "test-game\tdefault\tobserver:test_game\n", ["--doc", str(path)])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("Qualified titles only.", text)
+        self.assertIn("| Test Game | default | observer:test_game |", text)
+        self.assertNotIn("No title is qualified", text)
+
+    def test_unassigned_row_is_not_qualified(self) -> None:
+        # The same title without an assignment still reaches the shipped table
+        # but must not appear in the qualified list.
+        output = self.directory / "out.inc"
+        path = self.doc()
+        result = self.run_assigned("", ["--output", str(output), "--doc", str(path)])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("test-game", output.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("No title is qualified in this release.", text)
+        self.assertNotIn("Test Game", text)
+
+    def test_path_like_verification_source_is_refused(self) -> None:
+        for source in ("data/controls/README.md", "docs\\notes.md",
+                       "~/notes.md", "./observer.txt"):
+            with self.subTest(source):
+                result = self.run_assigned(
+                    f"test-game\tdefault\t{source}\n",
+                    ["--output", str(self.directory / "out.inc")])
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("verification source must be path-free", result.stderr)
+
+    def test_whitespace_only_verification_source_is_refused(self) -> None:
+        result = self.run_assigned(
+            "test-game\tdefault\t   \n",
+            ["--output", str(self.directory / "out.inc")])
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("empty verification source", result.stderr)
 
     def test_crlf_doc_checkout_is_not_stale(self) -> None:
         # A Windows checkout may carry CRLF; the generated block is LF. An

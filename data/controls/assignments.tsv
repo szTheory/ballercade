@@ -1,3 +1,4 @@
 # Ballercade control assignments v1
-# name<TAB>preset<TAB>provenance
-# Phase 17 ships the safe default only; per-title rows land in Phase 18.
+# name<TAB>preset<TAB>verification source
+# Phase 23 assigns The Incredible Wizard to the safe default; its headless observer proves the binding.
+wizard	default	observer:ballercade_control_wizard

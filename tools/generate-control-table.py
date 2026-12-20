@@ -158,7 +158,7 @@ def parse_assignments(path: Path, mame_names: set[str],
         parts = line.split("\t")
         if len(parts) != 3:
             fail(f"{path}:{number}: expected three tab-separated columns")
-        name, preset, provenance = parts
+        name, preset, source = parts
         reject_control(line, f"{path}:{number}")
         if name not in mame_names:
             fail(f"{path}:{number}: unknown MAME name {name}")
@@ -172,9 +172,14 @@ def parse_assignments(path: Path, mame_names: set[str],
             fail(f"{path}:{number}: duplicate assignment for {name}")
         if preset not in PRESETS:
             fail(f"{path}:{number}: unknown preset {preset}")
-        if not provenance:
-            fail(f"{path}:{number}: empty provenance")
-        assignments[name] = (preset, provenance)
+        # The source names where the binding was verified and ships publicly, so
+        # it must be a token, never a path. Checked after the row and duplicate
+        # checks so a stale assignment still reports the more specific error.
+        if not source.strip():
+            fail(f"{path}:{number}: empty verification source")
+        if source.startswith(".") or any(char in source for char in ("/", "\\", "~")):
+            fail(f"{path}:{number}: verification source must be path-free")
+        assignments[name] = (preset, source)
     return assignments
 
 
@@ -230,6 +235,7 @@ def build_rows(mame_rows: list[dict], assignments: dict[str, tuple[str, str]],
         rows.append({
             **row,
             "preset": preset,
+            "source": assigned[1] if assigned is not None else None,
             "provenance": f"mame:{prefix}:{row['name']};assign:{suffix}",
         })
     rows.extend(generated_rows)
@@ -307,11 +313,11 @@ def doc_cell(value: str) -> str:
 def render_doc(rows: list[dict]) -> str:
     """Render the per-title table from the same rows as the shipped table.
 
-    A title is qualified only when its preset is not the safe default. Every
-    other title is unverified and resolves to the default through the fallback
-    rule.
+    A title is qualified only when it has an assignment with a non-empty,
+    path-free verification source. Every other title is unverified and resolves
+    to the default through the fallback rule.
     """
-    qualified = [row for row in rows if row["preset"] != "default"]
+    qualified = [row for row in rows if row.get("source")]
     lines = [
         DOC_BEGIN,
         "",
@@ -331,7 +337,7 @@ def render_doc(rows: list[dict]) -> str:
     lines.append("| --- | --- | --- |")
     for row in qualified:
         lines.append(f"| {doc_cell(row['description'])} | {doc_cell(row['preset'])} "
-                     f"| {doc_cell(row['provenance'])} |")
+                     f"| {doc_cell(row['source'])} |")
     lines.append(DOC_END)
     return "\n".join(lines) + "\n"
 

@@ -5,7 +5,7 @@
  * mame_xml_sha256: 64dda6fae85790de881b0e3c4656b59930f9b70bfaacfbd293f10c98866f5e63
  * license: CC0-1.0
  * assignments: data/controls/assignments.tsv
- * assignments_sha256: 850bc8005d5ea2ba133f61eaf6f9f09212f27564a11cb6e408d9165ac4b628e6
+ * assignments_sha256: 2ff240ded65a2fb7193a48f23130908c10429b431fb6f090d4be4626e65020af
  * generated_fixtures: data/controls/generated_fixtures.tsv
  * generated_fixtures_sha256: da2e524025dc2a5ba57c190e9974a5a1492fc01aec85dfc4815aba518ffbac8b
  * rows: 110
@@ -433,7 +433,7 @@ BALLERCADE_TABLE_ROW(8192u, "1d0d0ebf38b89ab9da95540d8c797c05388777e7",
 BALLERCADE_TABLE_ROW(8192u, "da366390c91e24206b5034bc525e98f2a3ce5f86",
                      "wizard", "The Incredible Wizard",
                      "default", NULL,
-                     "mame:bb68346e:wizard;assign:none")
+                     "mame:bb68346e:wizard;assign:default")
 BALLERCADE_TABLE_ROW(2048u, "9608f05556461ee4da7a7eda74bd6ac6683e874e",
                      "yesternv", "Yesterday (prototype, no vibrato)",
                      "default", NULL,
