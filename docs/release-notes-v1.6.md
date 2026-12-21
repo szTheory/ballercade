@@ -1,4 +1,4 @@
-# Ballercade v1.6 (accuracy evidence and release hardening) — release notes draft
+# Ballercade v1.6 (accuracy evidence and release hardening) - release notes draft
 
 This is the tracked release body. The release workflow publishes this file as
 the release body after the host acceptance is recorded.
