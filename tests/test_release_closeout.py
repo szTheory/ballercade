@@ -2,9 +2,10 @@
 """The release closeout gate: tracked notes, evidence record, release workflow
 and public-tree allow-list.
 
-The gate keeps the v1.5 claim defensible: the release body is the tracked notes
-file, the evidence record holds only public candidate and publication values,
-and the exact candidate digests carry through to the public download.
+The gate keeps each release claim defensible: the release body is the tracked
+notes file, the evidence record holds only public candidate and publication
+values, and the exact candidate digests carry through to the public download.
+The release it checks is tag-driven, so the same gate serves every v* release.
 
 Run: python3 -I tests/test_release_closeout.py
 """
@@ -17,14 +18,85 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# The release workflow sets this to the tag it is publishing, so a future v*
-# release is gated by the same checks instead of only the pinned v1.5 files.
-RELEASE_TAG = os.environ.get("BALLERCADE_RELEASE_TAG", "v1.5")
+STATE = ROOT / ".planning/workstreams/first-playable-prerelease/STATE.md"
+PROFILES = ROOT / "docs/control-profiles.md"
+GENERATED_BEGIN = "<!-- BEGIN GENERATED CONTROL TABLE"
+GENERATED_END = "<!-- END GENERATED CONTROL TABLE"
+
+
+def _version(tag: str) -> tuple[int, ...]:
+    """A tag's numeric version tuple, so v1.10 sorts above v1.9."""
+    match = re.fullmatch(r"v([0-9]+(?:\.[0-9]+)*)", tag)
+    if match is None:
+        raise AssertionError(f"release tag is not vN or vN.N: {tag!r}")
+    return tuple(int(part) for part in match.group(1).split("."))
+
+
+def resolve_release_tag() -> str:
+    """Resolve the release the gate checks: environment, milestone, then notes.
+
+    The release workflow always sets BALLERCADE_RELEASE_TAG; a pull-request run
+    does not. The public checkout has no .planning directory, so the newest
+    tracked notes file is the fallback there. There is never a hardcoded
+    version: an unresolved tag is an error, not a silent v1.5.
+    """
+    tag = os.environ.get("BALLERCADE_RELEASE_TAG", "").strip()
+    if tag:
+        return tag
+    if STATE.exists():
+        match = re.search(
+            r"^milestone:\s*(v[0-9][0-9.]*)\s*$", STATE.read_text(encoding="utf-8"), re.M)
+        if match is not None:
+            return match.group(1)
+    try:
+        listed = subprocess.run(
+            ["git", "ls-files", "-z", "--", "docs/release-notes-v*.md"],
+            cwd=ROOT, capture_output=True, text=True, check=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        listed = ""
+    tags = []
+    for name in listed.split("\0"):
+        match = re.fullmatch(r"docs/release-notes-(v[0-9]+(?:\.[0-9]+)*)\.md", name)
+        if match is not None:
+            tags.append((_version(match.group(1)), match.group(1)))
+    if tags:
+        return max(tags)[1]
+    raise RuntimeError(
+        "cannot resolve the release tag: set BALLERCADE_RELEASE_TAG or add a "
+        "tracked docs/release-notes-v*.md file")
+
+
+RELEASE_TAG = resolve_release_tag()
 NOTES = ROOT / f"docs/release-notes-{RELEASE_TAG}.md"
 EVIDENCE = ROOT / f"docs/release-evidence-{RELEASE_TAG}.md"
 WORKFLOW = ROOT / ".github/workflows/release.yml"
 GUARD = ROOT / "tools/check-public-tree.sh"
 BOUNDARY = ROOT / "tests/test_public_boundary.py"
+
+
+def generated_qualified_titles() -> list[str]:
+    """The first cell of every data row in the generated qualified-titles block.
+
+    The block carries a provenance line, a prose line, a header row and a
+    separator row before its data rows, so only the remaining first cells are
+    titles. An empty block (the v1.5 tree) yields no titles.
+    """
+    text = PROFILES.read_text(encoding="utf-8")
+    begin = text.find(GENERATED_BEGIN)
+    end = text.find(GENERATED_END, begin + 1) if begin != -1 else -1
+    if begin == -1 or end == -1:
+        raise AssertionError("docs/control-profiles.md has no generated control table")
+    titles = []
+    for line in text[begin:end].splitlines():
+        line = line.strip()
+        if not line.startswith("|"):
+            continue
+        first = line.strip("|").split("|")[0].strip()
+        if first == "Title" or re.fullmatch(r"-+", first):
+            continue
+        titles.append(first)
+    return titles
 
 FIELD_KEYS = (
     "status",
@@ -216,13 +288,23 @@ class ReleaseNotes(unittest.TestCase):
         self.assertIsNotNone(match, f"missing release-notes section: {heading}")
         return match.group(1)
 
-    def test_qualified_titles_are_none(self) -> None:
-        self.assertRegex(self.section("Qualified titles"), r"(?i)\bnone\b")
+    def test_qualified_titles_match_the_generated_table(self) -> None:
+        # The notes must name exactly the titles the generated control table
+        # qualifies; an empty block still requires the word "none".
+        section = self.section("Qualified titles")
+        titles = generated_qualified_titles()
+        if titles:
+            for title in titles:
+                self.assertIn(title, section)
+        else:
+            self.assertRegex(section, r"(?i)\bnone\b")
 
-    def test_safe_default_names_default_and_alpha_4(self) -> None:
+    def test_safe_default_names_default_and_a_universal(self) -> None:
+        # Both the v1.5 "every cartridge" and the v1.6 "every other cartridge"
+        # statements say the same thing: one safe layout for the rest.
         section = self.section("Safe default")
         self.assertIn("default", section)
-        self.assertIn("alpha.4", section)
+        self.assertRegex(section, r"(?i)\b(?:every|each|all)\b")
 
     def test_what_is_not_claimed_is_present(self) -> None:
         self.section("What is not claimed")
@@ -472,14 +554,18 @@ class ProviderManifestTemplate(unittest.TestCase):
 
 
 class PublicTreeAllowList(unittest.TestCase):
+    def record(self) -> str:
+        # Derive the path from the resolved record, so a v1.6 run checks the
+        # v1.6 entry and a historical v1.5 run still checks the v1.5 entry.
+        return EVIDENCE.relative_to(ROOT).as_posix()
+
     def test_guard_allow_lists_the_evidence_record(self) -> None:
         lines = GUARD.read_text(encoding="utf-8").splitlines()
         allow = next(line for line in lines if line.startswith("hex_allowed_list="))
-        self.assertIn(" docs/release-evidence-v1.5.md ", allow)
+        self.assertIn(f" {self.record()} ", allow)
 
     def test_boundary_test_allow_lists_the_evidence_record(self) -> None:
-        self.assertIn(
-            "docs/release-evidence-v1.5.md", BOUNDARY.read_text(encoding="utf-8"))
+        self.assertIn(self.record(), BOUNDARY.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -61,7 +61,7 @@ fi
 # legitimate pins in hex_allowed_list.
 # One list drives both the index and history scans so they cannot drift.
 hex_pattern='(^|[^0-9a-fA-F])[0-9a-fA-F]{40}([0-9a-fA-F]{24})?([^0-9a-fA-F]|$)'
-hex_allowed_list=' data/mame/astrocde.xml data/mame/PIN.txt data/controls/generated_fixtures.tsv src/content/control_table.inc tests/sha1_vectors.inc docs/libfuturo-contract-v2-proposal.md docs/libfuturo-fit.md docs/libfuturo-qualification.md docs/libretro-harness.md docs/reference-oracle-spike.md docs/stock-home.md docs/release-evidence-v1.5.md tools/reference/README.md tools/reference/references.tsv tools/reference/test-oracle-guards.sh tools/run-reference-compare.sh tools/test-libfuturo-provider.sh tools/verify-deck-candidate.py '
+hex_allowed_list=' data/mame/astrocde.xml data/mame/PIN.txt data/controls/generated_fixtures.tsv src/content/control_table.inc tests/sha1_vectors.inc docs/libfuturo-contract-v2-proposal.md docs/libfuturo-fit.md docs/libfuturo-qualification.md docs/libretro-harness.md docs/reference-oracle-spike.md docs/stock-home.md docs/release-evidence-v1.5.md docs/release-evidence-v1.6.md tools/reference/README.md tools/reference/references.tsv tools/reference/test-oracle-guards.sh tools/run-reference-compare.sh tools/test-libfuturo-provider.sh tools/verify-deck-candidate.py '
 hex_exclude=':(exclude)docs/reference-evidence'
 hex_allowed() {
     case "$hex_allowed_list" in

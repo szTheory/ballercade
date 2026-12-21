@@ -396,6 +396,7 @@ class PublicTreeGuard(GitCase):
             "docs/libretro-harness.md",
             "docs/reference-oracle-spike.md",
             "docs/release-evidence-v1.5.md",
+            "docs/release-evidence-v1.6.md",
             "docs/stock-home.md",
             "tools/reference/README.md",
             "tools/reference/references.tsv",
