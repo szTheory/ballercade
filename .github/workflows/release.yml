@@ -92,6 +92,7 @@ jobs:
           artifact_id="$(field candidate_artifact_id)"
           archive_sha="$(field candidate_archive_sha256)"
           core_sha="$(field candidate_core_sha256)"
+          candidate="$(field candidate_source_sha)"
           case "$artifact_id" in
             ''|*[!0-9]*) echo "candidate_artifact_id is not a number: $artifact_id" >&2; exit 1 ;;
           esac
@@ -102,7 +103,6 @@ jobs:
             > "$RUNNER_TEMP/verify-deck-candidate.py"
           python3 -I "$RUNNER_TEMP/verify-deck-candidate.py" "$package" \
             --archive-sha "$archive_sha" --core-sha "$core_sha"
-          candidate="$(field candidate_source_sha)"
           built="$(unzip -p "$package" candidate-manifest.json |
               python3 -I -c 'import json, sys; print(json.load(sys.stdin)["source_sha"])')"
           test "$built" = "$candidate"
