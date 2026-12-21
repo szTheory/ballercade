@@ -20,6 +20,8 @@ esac
 
 root=$(git rev-parse --show-toplevel)
 cd "$root"
+# Cheap and read-only: refuse a CRLF or attribute regression before configure.
+sh tools/check-eol.sh
 tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/ballercade-public.XXXXXX")
 cleanup() { rm -rf "$tmp_root"; }
 trap cleanup EXIT
