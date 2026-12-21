@@ -28,14 +28,15 @@ PRE_FIX_COMMIT = "6c9859f"
 def cr_offenders(root: Path, relatives: list[str]) -> list[str]:
     """Tracked paths that hold a CR and that `git grep -I` would not exempt.
 
-    Mirrors check-eol.sh step 3: `git grep -I` skips any NUL-bearing content,
-    declared binary or not, so the byte scan must use the same criterion or the
-    test and the gate can disagree on an undeclared binary asset.
+    Mirrors check-eol.sh step 3: `git grep -I` skips content whose first 8000
+    bytes hold a NUL, declared binary or not, so the byte scan must use the same
+    criterion or the test and the gate can disagree on an undeclared binary
+    asset.
     """
     offenders = []
     for relative in relatives:
         data = (root / relative).read_bytes()
-        if b"\0" in data:
+        if b"\0" in data[:8000]:
             continue
         if b"\r" in data:
             offenders.append(relative)
