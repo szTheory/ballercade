@@ -18,7 +18,6 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-STATE = ROOT / ".planning/workstreams/first-playable-prerelease/STATE.md"
 PROFILES = ROOT / "docs/control-profiles.md"
 GENERATED_BEGIN = "<!-- BEGIN GENERATED CONTROL TABLE"
 GENERATED_END = "<!-- END GENERATED CONTROL TABLE"
@@ -33,21 +32,15 @@ def _version(tag: str) -> tuple[int, ...]:
 
 
 def resolve_release_tag() -> str:
-    """Resolve the release the gate checks: environment, milestone, then notes.
+    """Resolve the release the gate checks: environment, then notes.
 
     The release workflow always sets BALLERCADE_RELEASE_TAG; a pull-request run
-    does not. The public checkout has no .planning directory, so the newest
-    tracked notes file is the fallback there. There is never a hardcoded
-    version: an unresolved tag is an error, not a silent v1.5.
+    does not, so the newest tracked notes file is the fallback there. There is
+    never a hardcoded version: an unresolved tag is an error, not a silent v1.5.
     """
     tag = os.environ.get("BALLERCADE_RELEASE_TAG", "").strip()
     if tag:
         return tag
-    if STATE.exists():
-        match = re.search(
-            r"^milestone:\s*(v[0-9][0-9.]*)\s*$", STATE.read_text(encoding="utf-8"), re.M)
-        if match is not None:
-            return match.group(1)
     try:
         listed = subprocess.run(
             ["git", "ls-files", "-z", "--", "docs/release-notes-v*.md"],
