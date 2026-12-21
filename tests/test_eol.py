@@ -232,6 +232,15 @@ class FreshClone(unittest.TestCase):
         self.clone = Path(temporary.name) / "clone"
         self.environment = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         self.environment.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        # Skip only when ROOT is not a git repository at all (e.g. an extracted
+        # source tree). Any other clone failure must fail the lane rather than
+        # silently dropping the fresh-checkout control.
+        probe = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "--git-dir"],
+            env=self.environment, capture_output=True, text=True,
+        )
+        if probe.returncode != 0:
+            self.skipTest(f"{ROOT} is not a git repository")
         # A local file:// clone reads committed objects only, so this measures
         # the repository as a fresh checkout would see it. Pass autocrlf
         # explicitly because the clean environment has no user config.
@@ -241,7 +250,7 @@ class FreshClone(unittest.TestCase):
             env=self.environment, capture_output=True, text=True,
         )
         if cloned.returncode != 0:
-            self.skipTest(f"cannot clone {ROOT} locally: {cloned.stderr.strip()}")
+            self.fail(f"cannot clone {ROOT} locally: {cloned.stderr.strip()}")
 
     def git(self, *arguments: str) -> str:
         return subprocess.run(
