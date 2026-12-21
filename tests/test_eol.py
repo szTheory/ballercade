@@ -118,10 +118,34 @@ class EolScan(EolCase):
 
     def test_over_broad_binary_glob_fails(self) -> None:
         # `binary` leaves eol=lf and only unsets text, so an eol-only assertion
-        # would accept a markdown file swallowed by *.md binary.
+        # would accept a markdown file swallowed by *.md binary. Its bytes are
+        # text (no NUL), so the text=unset exemption must refuse it.
         with (self.repo / ".gitattributes").open("a") as attributes:
             attributes.write("*.md binary\n")
         self.assert_failed(self.run_scan(), "text=unset")
+
+    def test_declared_binary_with_nul_passes(self) -> None:
+        # A binary glob exists to let a real asset be tracked. A NUL-bearing
+        # file is genuinely binary, so the text=unset rule exempts it, and the
+        # CR bytes prove step 1 and the lone-CR scan exempt it too. This is the
+        # positive counterpart to test_over_broad_binary_glob_fails.
+        with (self.repo / ".gitattributes").open("a") as attributes:
+            attributes.write("*.png binary\n")
+        (self.repo / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\r")
+        self.git("add", "-f", "shot.png")
+        result = self.run_scan()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("check-eol: passed", result.stdout)
+
+    def test_colon_space_path_is_not_skipped(self) -> None:
+        # Step 2 parses check-attr output positionally. awk -F': ' gave NF == 4
+        # for a path containing ": " and silently ignored its eol rule, letting
+        # a non-lf rule hide behind the filename.
+        with (self.repo / ".gitattributes").open("a") as attributes:
+            attributes.write("x*.txt text eol=crlf\n")
+        (self.repo / "x: y.txt").write_text("a\nb\n", newline="\n")
+        self.git("add", "-f", "x: y.txt")
+        self.assert_failed(self.run_scan(), "x: y.txt eol=crlf")
 
     def test_attrs_source_pre_fix_fails(self) -> None:
         guard = subprocess.run(
@@ -168,11 +192,20 @@ class FreshClone(unittest.TestCase):
         ]
         self.assertEqual(offenders, [], "\n".join(offenders))
         # A lone CR makes git classify the file -text, so the four-state scan
-        # above cannot see it; read the checked-out bytes directly.
-        with_cr = [
-            relative for relative in self.git("ls-files", "-z").split("\0")
-            if relative and b"\r" in (self.clone / relative).read_bytes()
-        ]
+        # above cannot see it; read the checked-out bytes directly. A declared
+        # binary asset may legitimately hold CR bytes; only a text-content file
+        # hidden behind a binary glob is a failure.
+        with_cr = []
+        for relative in self.git("ls-files", "-z").split("\0"):
+            if not relative:
+                continue
+            data = (self.clone / relative).read_bytes()
+            if b"\r" not in data:
+                continue
+            attributes = self.git("check-attr", "text", "--", relative).strip()
+            if attributes.endswith(": unset") and b"\0" in data:
+                continue
+            with_cr.append(relative)
         self.assertEqual(with_cr, [], "lone CR in tracked files: " + ", ".join(with_cr))
 
     def test_renormalize_stages_no_tracked_blob_change(self) -> None:
