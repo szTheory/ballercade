@@ -287,6 +287,9 @@ if(BUILD_TESTING)
   add_test(NAME ballercade_release_closeout
     COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_release_closeout.py")
   set_tests_properties(ballercade_release_closeout PROPERTIES LABELS ballercade TIMEOUT 60)
+  add_test(NAME ballercade_eol
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_eol.py")
+  set_tests_properties(ballercade_eol PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_release_inputs
     COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_release_inputs.py")
   set_tests_properties(ballercade_release_inputs PROPERTIES LABELS ballercade TIMEOUT 60)

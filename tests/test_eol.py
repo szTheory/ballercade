@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""The tracked-file EOL scan must accept a clean global-rule checkout and refuse
+every planted bad state, including the pre-6c9859f attribute set.
+
+Run: python3 -I tests/test_eol.py (needs git and sh).
+"""
+
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "tools/check-eol.sh"
+FIXTURE = ROOT / "tests/fixtures/gitattributes-pre-6c9859f"
+GLOBAL = "* text=auto eol=lf\n"
+PRE_FIX_COMMIT = "6c9859f"
+
+
+class EolCase(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.repo = Path(temporary.name) / "repo"
+        self.repo.mkdir()
+        self.environment = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.environment.update(
+            GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+            GIT_AUTHOR_NAME="Test", GIT_AUTHOR_EMAIL="test@example.invalid",
+            GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test@example.invalid",
+        )
+        self.git("init", "-q", "-b", "main")
+        # Every control starts from the committed global rule and has files for
+        # each scan to classify; only then does the control plant its bad state.
+        (self.repo / ".gitattributes").write_text(GLOBAL)
+        (self.repo / "README.md").write_text("public\n")
+        (self.repo / "notes.txt").write_text("notes\n")
+        self.git("add", ".gitattributes", "README.md", "notes.txt")
+        self.git("commit", "-q", "-m", "global rule")
+
+    def git(self, *arguments: str) -> str:
+        return subprocess.run(
+            ["git", *arguments], cwd=self.repo, env=self.environment,
+            check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+    def run_scan(self, *arguments: str, repo: Path | None = None) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["sh", str(SCRIPT), *arguments], cwd=repo or self.repo,
+            env=self.environment, capture_output=True, text=True,
+        )
+
+    def plant_index(self, relative: str, data: bytes) -> None:
+        # Bypass normalization so the index blob itself carries the bad bytes.
+        blob = subprocess.run(
+            ["git", "hash-object", "-w", "--no-filters", "--stdin"],
+            cwd=self.repo, env=self.environment, input=data, check=True,
+            capture_output=True,
+        ).stdout.decode().strip()
+        self.git("update-index", "--add", "--cacheinfo", f"100644,{blob},{relative}")
+
+    def assert_failed(self, result: subprocess.CompletedProcess, fragment: str) -> None:
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(fragment, result.stderr)
+
+
+class EolScan(EolCase):
+    def test_clean_checkout_passes(self) -> None:
+        result = self.run_scan()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("check-eol: passed", result.stdout)
+
+    def test_index_crlf_fails(self) -> None:
+        self.plant_index("planted.txt", b"a\r\nb\r\n")
+        self.assert_failed(self.run_scan(), "planted.txt")
+
+    def test_index_mixed_fails(self) -> None:
+        self.plant_index("planted.txt", b"a\r\nb\n")
+        self.assert_failed(self.run_scan(), "planted.txt")
+
+    def test_worktree_crlf_fails(self) -> None:
+        (self.repo / "notes.txt").write_bytes(b"a\r\nb\r\n")
+        self.git("add", "-f", "notes.txt")
+        self.assert_failed(self.run_scan(), "notes.txt")
+
+    def test_worktree_mixed_fails(self) -> None:
+        (self.repo / "notes.txt").write_bytes(b"a\r\nb\n")
+        self.git("add", "-f", "notes.txt")
+        self.assert_failed(self.run_scan(), "notes.txt")
+
+    def test_lone_cr_in_index_fails(self) -> None:
+        # A lone CR makes git classify the blob i/-text w/-text, which the
+        # four-state scan cannot see; only the byte scan catches it.
+        self.plant_index("planted.txt", b"a\rb\nc\n")
+        self.assert_failed(self.run_scan(), "planted.txt")
+
+    def test_lone_cr_in_worktree_fails(self) -> None:
+        (self.repo / "notes.txt").write_bytes(b"a\rb\n")
+        self.assert_failed(self.run_scan(), "notes.txt")
+
+    def test_pre_fix_fixture_fails(self) -> None:
+        # The fixture has no global rule, so every path outside its three rules
+        # is unspecified; references.tsv is the path the v1.6 fix was written for.
+        (self.repo / ".gitattributes").write_bytes(FIXTURE.read_bytes())
+        for relative in (
+            "tools/reference/references.tsv",
+            "docs/reference-evidence/generated-example-abababa.claim",
+            "docs/reference-evidence/graphics-cart-abababa.claim",
+        ):
+            path = self.repo / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("clean\n")
+            self.git("add", "-f", relative)
+        self.assert_failed(self.run_scan(), "tools/reference/references.tsv")
+
+    def test_over_broad_binary_glob_fails(self) -> None:
+        # `binary` leaves eol=lf and only unsets text, so an eol-only assertion
+        # would accept a markdown file swallowed by *.md binary.
+        with (self.repo / ".gitattributes").open("a") as attributes:
+            attributes.write("*.md binary\n")
+        self.assert_failed(self.run_scan(), "text=unset")
+
+    def test_attrs_source_pre_fix_fails(self) -> None:
+        guard = subprocess.run(
+            ["git", "-C", str(ROOT), "cat-file", "-e", f"{PRE_FIX_COMMIT}^^{{commit}}"],
+            env=self.environment, capture_output=True,
+        )
+        if guard.returncode != 0:
+            self.skipTest(f"{PRE_FIX_COMMIT}^ is absent from this checkout")
+        result = self.run_scan("--attrs-source", f"{PRE_FIX_COMMIT}^", repo=ROOT)
+        self.assert_failed(result, "tools/reference/references.tsv")
+
+
+if __name__ == "__main__":
+    unittest.main()
