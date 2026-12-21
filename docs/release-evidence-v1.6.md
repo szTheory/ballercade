@@ -25,13 +25,15 @@ frames and unloaded cleanly. The Wizard cartridge identity equals the public
 MAME-published Wizard row. Direct callbacks showed one unsupported-device
 refusal with no second message on the next call, a successful load after
 restoring the supported device, private map selection, and a reload after the
-map was removed.
+map was removed. The owner then played The Incredible Wizard with no gameplay
+issues, saw no tested button trigger a RetroArch function instead of gameplay,
+and quit back to ES-DE; launch readback confirmed the exact candidate and the
+safe `default` preset.
 
 ### Pending before acceptance
 
-Physical Wizard play (three X presses to start, the setup screen, and play from
-the pad), the hotkey collision check, and interactive quit and relaunch on the
-candidate. Acceptance is not granted; the record stays `pending-acceptance`.
+An interactive relaunch on the candidate: the queued relaunch was not confirmed
+in the logs. Acceptance is not granted; the record stays `pending-acceptance`.
 
 ## Record
 
