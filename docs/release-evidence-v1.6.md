@@ -38,7 +38,7 @@ Every session item is observed, so the candidate is accepted.
 ## Record
 
 ~~~text
-status: accepted
+status: published
 candidate_source_sha: 6c9859f6bdeb8e9b8e2a83b948e08145381d9c24
 candidate_archive_sha256: e6d40a17930fce11d6263ba25c84c15998f5eadbb1c27e3a78fc83e292fe8203
 candidate_core_sha256: 0db7c72fa033e740646800f178f798486c460868836f38fc8c7e68f6bbf47970
@@ -54,11 +54,11 @@ override_result: reason=map observed; map removed
 hotkey_collision: none - no tested button triggered a RetroArch function instead of gameplay
 accepted_by: maintainer
 accepted_at: 2026-12-20
-release_tag: pending
-release_run_id: pending
-public_archive_sha256: pending
-public_core_sha256: pending
-public_download_verified: pending
+release_tag: v1.6
+release_run_id: 50712134171
+public_archive_sha256: e6d40a17930fce11d6263ba25c84c15998f5eadbb1c27e3a78fc83e292fe8203
+public_core_sha256: 0db7c72fa033e740646800f178f798486c460868836f38fc8c7e68f6bbf47970
+public_download_verified: verified 2026-12-20
 ~~~
 
 ## Status meanings
