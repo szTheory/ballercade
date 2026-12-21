@@ -12,10 +12,13 @@ descriptor that declares `save_state = "false"`.
 
 The core registers one RetroArch core option, `ballercade_control_preset`, with
 the values `auto` and `default` and the default `auto`. `auto` uses the
-cartridge identity; `default` forces the alpha.4-safe layout. No per-title
-preset ships yet, so every cartridge resolves to `default`. An owner can place
-an optional `ballercade-controls.txt` override map in the frontend system
-directory; it is opt-in and non-fatal on any error. See
+cartridge identity; `default` forces the alpha.4-safe layout. The Incredible
+Wizard is the first qualified title on the safe `default` preset, verified by
+`observer:wizard_qualified_on_default`; every other cartridge resolves to the
+same safe `default`. No per-title preset is shipped: the single `default` layout
+serves every cartridge, and a qualified title's shipped table row names it. An
+owner can place an optional `ballercade-controls.txt` override map in the
+frontend system directory; it is opt-in and non-fatal on any error. See
 [control profiles](control-profiles.md) for the full preset table, precedence,
 map grammar and bounds. The core never writes `.opt`, remap or configuration
 files.
@@ -256,6 +259,23 @@ Broader retail compatibility, analog audio levels
 and hardware equivalence remain unqualified. Save-state
 exports are unsupported.
 
+## Qualified-title owner session
+
+This is the acceptance procedure for the one v1.6 owner session. Run it on the
+exact candidate bytes and record the result in `docs/release-evidence-v1.6.md`.
+
+1. Start The Incredible Wizard from the stock home screen with three X presses,
+   reach its setup screen, and play from the pad.
+2. Exercise exactly one control refusal across a refused load followed by a
+   `retro_run`, so one actual device change speaks once.
+3. Observe the local override resolve as `reason=map`, then remove it.
+4. Quit and relaunch the same game once.
+5. Compare the tested cart's SHA-1 to the public MAME-published Wizard row and
+   report equality or a discrepancy. A discrepancy is recorded and the row is
+   not claimed.
+6. Record the accepting owner label and the acceptance date in the record's
+   `accepted_by` and `accepted_at` fields.
+
 ## Use the existing Bally Astrocade entry in ES-DE
 
 Keep the existing Bally Astrocade system and game entry. When a Deck run
@@ -299,7 +319,7 @@ publication remain pending until both installed routes have been reported and
 reviewed separately.
 
 The tracked acceptance and publication record for this release is
-`docs/release-evidence-v1.5.md` in the repository. It is not part of the
+`docs/release-evidence-v1.6.md` in the repository. It is not part of the
 candidate package. Raw logs and owner content stay local; the record holds only
 the public candidate digests, host versions and outcomes.
 
