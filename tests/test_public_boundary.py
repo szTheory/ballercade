@@ -372,6 +372,17 @@ class PublicTreeGuard(GitCase):
                 self.git("commit", "-q", "-m", "leak", repo=repo)
                 self.assertFalse(self.accepts("--history", "HEAD", repo=repo))
 
+    def test_owner_derived_digest_without_a_provenance_row_is_refused(self) -> None:
+        # A shipped source file carrying an owner-derived identity literal has no
+        # provenance row, so the gate must refuse it at the index and in history.
+        repo = self.new_repo("owner-derived")
+        literal = "e" * 40
+        self.add_text("src/host/owner-derived.c",
+                      f'static const char *digest = "{literal}";\n', repo)
+        self.assertFalse(self.accepts("--index", repo=repo))
+        self.git("commit", "-q", "-m", "owner digest", repo=repo)
+        self.assertFalse(self.accepts("--history", "HEAD", repo=repo))
+
     def test_identity_literal_in_a_binary_file_is_refused(self) -> None:
         # A tracked binary under the scanned paths can carry an ASCII 40-hex run.
         # git grep -I and a binary diff both skipped it, so the literal passed.
@@ -491,7 +502,8 @@ def record_lines(sha: str = "ab" * 20, program: str = "generated-example",
 
 
 class ClaimRunner(GitCase):
-    def claim(self, text: str, name: str | None = None, repo: Path | None = None) -> subprocess.CompletedProcess:
+    def claim(self, text: str, name: str | None = None, repo: Path | None = None,
+              program: Path | None = None) -> subprocess.CompletedProcess:
         lines = text.split("\n")
         values = dict(line.split("=", 1) for line in lines if "=" in line)
         name = name or f"{values.get('program', 'x')}-{values.get('source_sha', '0000000')[:7]}.claim"
@@ -501,6 +513,8 @@ class ClaimRunner(GitCase):
         command = [sys.executable, "-I", str(CLAIM)]
         if repo is not None:
             command += ["--repo", str(repo)]
+        if program is not None:
+            command += ["--program", str(program)]
         return subprocess.run(command + [str(path)], capture_output=True, text=True, env=self.environment)
 
     def assert_claim_refused(self, result: subprocess.CompletedProcess, fragment: str) -> None:
@@ -718,6 +732,25 @@ class ClaimRecordCurrency(ClaimRunner):
         self.assert_claim_refused(self.claim(self.record(sha), repo=repo), "stale")
         self.commit_file("src/machine/machine.c", original)
         self.assertEqual(self.claim(self.record(sha), repo=repo).returncode, 0)
+
+
+class PublicGateRefusals(ClaimRunner):
+    """The public gate refuses an undeclared reference and a mismatched digest."""
+
+    def test_undeclared_reference_is_refused(self) -> None:
+        lines = [
+            "reference_name=example-reference" if line.startswith("reference_name=") else line
+            for line in record_lines()
+        ]
+        self.assert_claim_refused(self.claim("\n".join(lines) + "\n"), "reference_name")
+
+    def test_mismatched_claim_digest_is_refused(self) -> None:
+        program = self.scratch / "wrong-program"
+        program.write_bytes(b"not the recorded program\n")
+        self.assert_claim_refused(
+            self.claim("\n".join(record_lines()) + "\n", program=program),
+            "program_sha256",
+        )
 
 
 @lru_cache(maxsize=None)
