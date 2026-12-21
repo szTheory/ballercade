@@ -144,6 +144,11 @@ class EolScan(EolCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("check-eol: passed", result.stdout)
 
+    @unittest.skipIf(
+        os.name == "nt",
+        "colon is not a legal Windows filename (open() would target an NTFS "
+        "alternate data stream on a missing base file)",
+    )
     def test_colon_space_path_is_not_skipped(self) -> None:
         # Step 2 parses check-attr output positionally. awk -F': ' gave NF == 4
         # for a path containing ": " and silently ignored its eol rule, letting
