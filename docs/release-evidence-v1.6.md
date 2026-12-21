@@ -61,6 +61,14 @@ public_core_sha256: 0db7c72fa033e740646800f178f798486c460868836f38fc8c7e68f6bbf4
 public_download_verified: verified 2026-12-20
 ~~~
 
+## Post-publication host check
+
+After publication, the public core was confirmed identical to the Deck-qualified
+Wizard binary. Both authored smoke carts completed the Deck probes on that
+stage, and the normal Incredible Wizard entry now launches the verified v1.6
+stage. The physical Wizard observations recorded above therefore apply to the
+same core bytes that the public download carries.
+
 ## Status meanings
 
 - `pending-acceptance`: no host run is recorded yet. Every acceptance and
