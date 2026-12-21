@@ -2,6 +2,13 @@
 """The tracked-file EOL scan must accept a clean global-rule checkout and refuse
 every planted bad state, including the pre-6c9859f attribute set.
 
+Most controls build a temp repository from the committed global rule and run in
+a depth-1 checkout. The exception is test_attrs_source_pre_fix_fails, which
+needs the historical commit 6c9859f^ in this checkout; it skips where that
+commit is absent (every shallow CI checkout) or where Git lacks
+check-attr --source, so the --attrs-source plumbing is covered locally rather
+than in CI.
+
 Run: python3 -I tests/test_eol.py (needs git and sh).
 """
 
@@ -148,6 +155,14 @@ class EolScan(EolCase):
         self.assert_failed(self.run_scan(), "x: y.txt eol=crlf")
 
     def test_attrs_source_pre_fix_fails(self) -> None:
+        # git check-attr --source landed in Git 2.40; an older Git fails
+        # argument parsing rather than skipping, so probe the capability first.
+        capability = subprocess.run(
+            ["git", "-C", str(ROOT), "check-attr", "--source=HEAD", "text", "--", "."],
+            env=self.environment, capture_output=True,
+        )
+        if capability.returncode != 0:
+            self.skipTest("git check-attr --source is unsupported by this Git")
         guard = subprocess.run(
             ["git", "-C", str(ROOT), "cat-file", "-e", f"{PRE_FIX_COMMIT}^^{{commit}}"],
             env=self.environment, capture_output=True,
