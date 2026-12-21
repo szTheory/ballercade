@@ -151,7 +151,7 @@ class ClaimCase(unittest.TestCase):
         directory = Path(tempfile.mkdtemp(dir=self.scratch))
         validator = directory / "check-claim.py"
         validator.write_bytes(CLAIM.read_bytes())
-        (directory / "references.tsv").write_text(registry_text, encoding="ascii")
+        (directory / "references.tsv").write_bytes(registry_text.encode("ascii"))
         return validator
 
 

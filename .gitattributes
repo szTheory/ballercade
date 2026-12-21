@@ -1,3 +1,5 @@
 data/** text eol=lf
 src/content/control_table.inc text eol=lf
 docs/control-profiles.md text eol=lf
+tools/reference/references.tsv text eol=lf
+docs/reference-evidence/*.claim text eol=lf
