@@ -30,30 +30,30 @@ issues, saw no tested button trigger a RetroArch function instead of gameplay,
 and quit back to ES-DE; launch readback confirmed the exact candidate and the
 safe `default` preset.
 
-### Pending before acceptance
+### Relaunch
 
-An interactive relaunch on the candidate: the queued relaunch was not confirmed
-in the logs. Acceptance is not granted; the record stays `pending-acceptance`.
+The owner relaunched The Incredible Wizard on the same candidate and quit again.
+Every session item is observed, so the candidate is accepted.
 
 ## Record
 
 ~~~text
-status: pending-acceptance
-candidate_source_sha: pending
-candidate_archive_sha256: pending
-candidate_core_sha256: pending
-candidate_run_id: pending
-candidate_artifact_id: pending
-steamos_version: pending
-retroarch_version: pending
-es_de_version: pending
-route: pending
-smoke_pair_result: pending
-per_title_outcome: pending
-override_result: pending
-hotkey_collision: pending
-accepted_by: pending
-accepted_at: pending
+status: accepted
+candidate_source_sha: 6c9859f6bdeb8e9b8e2a83b948e08145381d9c24
+candidate_archive_sha256: e6d40a17930fce11d6263ba25c84c15998f5eadbb1c27e3a78fc83e292fe8203
+candidate_core_sha256: 0db7c72fa033e740646800f178f798486c460868836f38fc8c7e68f6bbf47970
+candidate_run_id: 50706631277
+candidate_artifact_id: 17398533181
+steamos_version: 3.9.8
+retroarch_version: 1.22.2 Flatpak
+es_de_version: 3.5.0 r52
+route: Private Flatpak profile -> The Incredible Wizard
+smoke_pair_result: passed - both authored smoke carts ran 180 frames and unloaded cleanly
+per_title_outcome: The Incredible Wizard qualified on default; every other cartridge uses the safe default
+override_result: reason=map observed; map removed
+hotkey_collision: none - no tested button triggered a RetroArch function instead of gameplay
+accepted_by: maintainer
+accepted_at: 2026-12-20
 release_tag: pending
 release_run_id: pending
 public_archive_sha256: pending
