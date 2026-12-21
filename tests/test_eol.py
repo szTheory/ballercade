@@ -33,9 +33,11 @@ class EolCase(unittest.TestCase):
         self.git("init", "-q", "-b", "main")
         # Every control starts from the committed global rule and has files for
         # each scan to classify; only then does the control plant its bad state.
-        (self.repo / ".gitattributes").write_text(GLOBAL)
-        (self.repo / "README.md").write_text("public\n")
-        (self.repo / "notes.txt").write_text("notes\n")
+        # Pin the newline: Path.write_text defaults to newline=None, which
+        # writes CRLF on Windows and would fail the "clean" control there.
+        (self.repo / ".gitattributes").write_text(GLOBAL, newline="\n")
+        (self.repo / "README.md").write_text("public\n", newline="\n")
+        (self.repo / "notes.txt").write_text("notes\n", newline="\n")
         self.git("add", ".gitattributes", "README.md", "notes.txt")
         self.git("commit", "-q", "-m", "global rule")
 
@@ -110,7 +112,7 @@ class EolScan(EolCase):
         ):
             path = self.repo / relative
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("clean\n")
+            path.write_text("clean\n", newline="\n")
             self.git("add", "-f", relative)
         self.assert_failed(self.run_scan(), "tools/reference/references.tsv")
 
