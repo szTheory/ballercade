@@ -107,6 +107,12 @@ edits = {
          "        game->size != BALLERCADE_CART_4K_BYTES && game->size != BALLERCADE_CART_BYTES)\n",
          "    if (game->size != BALLERCADE_CART_4K_BYTES && game->size != BALLERCADE_CART_BYTES)\n"),
     ],
+    "refusal_rearms_on_identical_set": [
+        ("src/host/libretro.c",
+         "    /* Only an actual value change re-arms the refusal. */\n"
+         "    if (device == core.controller_device) return;\n",
+         ""),
+    ],
 }
 
 for relative, original, mutant in edits[name]:
@@ -156,9 +162,15 @@ cmake -S "$source_dir" -B "$mutant_build" -DBALLERCADE_LIBRETRO=ON \
 
 check_mutant hash_ignored ballercade_content_identity_fixtures CONTROL_HASH_ORACLE
 check_mutant option_key_renamed ballercade_libretro_options CONTROL_PRESET_KEY_ORACLE
+# Wizard-binding proof: the wizard_qualified_on_default observer proves Wizard
+# resolves by identity to the default preset, so the default preset's X alias
+# (bit 22) is the Wizard start binding. This mutant changes it to bit 21 and
+# must fail the marked CONTROL_KEYPAD_ORACLE assertion. No second Wizard
+# mutant is added: a duplicate edit would be byte-identical.
 check_mutant keypad_x_bit_wrong ballercade_content_preset_default CONTROL_KEYPAD_ORACLE
 check_mutant map_override_broken ballercade_content_control_resolve CONTROL_OVERRIDE_ORACLE
 check_mutant cart_size_2k_refused ballercade_libretro_boundaries CONTROL_SIZE_ORACLE
+check_mutant refusal_rearms_on_identical_set ballercade_libretro_players 'screen_messages == expected_messages'
 
 printf 'Control mutation check passed: clean oracles passed; every single-rule mutant failed at its intended assertion (sanitizers=%s).\n' \
     "$sanitizers"
