@@ -25,6 +25,23 @@ GLOBAL = "* text=auto eol=lf\n"
 PRE_FIX_COMMIT = "6c9859f"
 
 
+def cr_offenders(root: Path, relatives: list[str]) -> list[str]:
+    """Tracked paths that hold a CR and that `git grep -I` would not exempt.
+
+    Mirrors check-eol.sh step 3: `git grep -I` skips any NUL-bearing content,
+    declared binary or not, so the byte scan must use the same criterion or the
+    test and the gate can disagree on an undeclared binary asset.
+    """
+    offenders = []
+    for relative in relatives:
+        data = (root / relative).read_bytes()
+        if b"\0" in data:
+            continue
+        if b"\r" in data:
+            offenders.append(relative)
+    return offenders
+
+
 class EolCase(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
@@ -158,6 +175,20 @@ class EolScan(EolCase):
         self.assertIn("shot.png text=unset", result.stderr)
         self.assertNotIn("CRLF or mixed line endings in tracked files", result.stderr)
 
+    def test_cr_scan_exempts_nul_exactly_like_git_grep(self) -> None:
+        # WR-02: the fresh-clone byte scan must exempt exactly what `git grep -I`
+        # exempts — any NUL-bearing content, declared or not. An undeclared
+        # binary asset (extension outside every glob) with a CR passes the gate,
+        # so it must not be reported by the scan.
+        (self.repo / "asset.dat").write_bytes(b"\x00\r")
+        self.git("add", "asset.dat")
+        (self.repo / "notes.txt").write_bytes(b"a\rb\n")
+        relatives = [r for r in self.git("ls-files", "-z").split("\0") if r]
+        self.assertEqual(cr_offenders(self.repo, relatives), ["notes.txt"])
+        self.assertEqual(
+            self.git("grep", "-I", "-l", "-e", "\r").splitlines(), ["notes.txt"]
+        )
+
     @unittest.skipIf(
         os.name == "nt",
         "colon is not a legal Windows filename (open() would target an NTFS "
@@ -226,20 +257,11 @@ class FreshClone(unittest.TestCase):
         ]
         self.assertEqual(offenders, [], "\n".join(offenders))
         # A lone CR makes git classify the file -text, so the four-state scan
-        # above cannot see it; read the checked-out bytes directly. A declared
-        # binary asset may legitimately hold CR bytes; only a text-content file
-        # hidden behind a binary glob is a failure.
-        with_cr = []
-        for relative in self.git("ls-files", "-z").split("\0"):
-            if not relative:
-                continue
-            data = (self.clone / relative).read_bytes()
-            if b"\r" not in data:
-                continue
-            attributes = self.git("check-attr", "text", "--", relative).strip()
-            if attributes.endswith(": unset") and b"\0" in data:
-                continue
-            with_cr.append(relative)
+        # above cannot see it; read the checked-out bytes directly. Exempt any
+        # NUL-bearing content, exactly as `git grep -I` does, so the test and
+        # the gate cannot disagree on an undeclared binary asset.
+        relatives = [r for r in self.git("ls-files", "-z").split("\0") if r]
+        with_cr = cr_offenders(self.clone, relatives)
         self.assertEqual(with_cr, [], "lone CR in tracked files: " + ", ".join(with_cr))
 
     def test_renormalize_stages_no_tracked_blob_change(self) -> None:
