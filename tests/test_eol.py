@@ -132,5 +132,53 @@ class EolScan(EolCase):
         self.assert_failed(result, "tools/reference/references.tsv")
 
 
+class FreshClone(unittest.TestCase):
+    """EOL-01: a fresh core.autocrlf=true checkout of this repository is LF."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.clone = Path(temporary.name) / "clone"
+        self.environment = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.environment.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        # A local file:// clone reads committed objects only, so this measures
+        # the repository as a fresh checkout would see it. Pass autocrlf
+        # explicitly because the clean environment has no user config.
+        cloned = subprocess.run(
+            ["git", "-c", "core.autocrlf=true", "clone", "-q", "--depth", "1",
+             ROOT.as_uri(), str(self.clone)],
+            env=self.environment, capture_output=True, text=True,
+        )
+        if cloned.returncode != 0:
+            self.skipTest(f"cannot clone {ROOT} locally: {cloned.stderr.strip()}")
+
+    def git(self, *arguments: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(self.clone), *arguments], env=self.environment,
+            check=True, capture_output=True, text=True,
+        ).stdout
+
+    def test_fresh_autocrlf_checkout_is_lf_without_lone_cr(self) -> None:
+        eol = self.git("ls-files", "--eol").splitlines()
+        offenders = [
+            line for line in eol
+            if set(line.split()[:2]) & {"i/crlf", "i/mixed", "w/crlf", "w/mixed"}
+        ]
+        self.assertEqual(offenders, [], "\n".join(offenders))
+        # A lone CR makes git classify the file -text, so the four-state scan
+        # above cannot see it; read the checked-out bytes directly.
+        with_cr = [
+            relative for relative in self.git("ls-files", "-z").split("\0")
+            if relative and b"\r" in (self.clone / relative).read_bytes()
+        ]
+        self.assertEqual(with_cr, [], "lone CR in tracked files: " + ", ".join(with_cr))
+
+    def test_renormalize_stages_no_tracked_blob_change(self) -> None:
+        # At the committed HEAD a fresh clone needs no renormalization; any
+        # status line here means a tracked blob still carries CRLF.
+        self.git("add", "--renormalize", ".")
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+
 if __name__ == "__main__":
     unittest.main()
