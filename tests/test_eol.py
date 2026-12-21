@@ -144,6 +144,20 @@ class EolScan(EolCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("check-eol: passed", result.stdout)
 
+    def test_declared_binary_index_text_not_masked_by_worktree_nul(self) -> None:
+        # WR-01: tracked-content decisions must read the index blob. A text index
+        # blob carrying CRLF must not be excused by a NUL-bearing working-tree
+        # copy. Step 1 exempts the declared binary, so the refusal has to come
+        # from step 2's index-based NUL test, not from step 1.
+        with (self.repo / ".gitattributes").open("a", newline="\n") as attributes:
+            attributes.write("*.png binary\n")
+        self.plant_index("shot.png", b"a\r\nb\r\n")
+        (self.repo / "shot.png").write_bytes(b"\x00\x00")
+        result = self.run_scan()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("shot.png text=unset", result.stderr)
+        self.assertNotIn("CRLF or mixed line endings in tracked files", result.stderr)
+
     @unittest.skipIf(
         os.name == "nt",
         "colon is not a legal Windows filename (open() would target an NTFS "

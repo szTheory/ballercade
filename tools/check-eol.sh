@@ -25,18 +25,14 @@ cd "$root"
 failed=0
 report() { printf 'check-eol: %s\n' "$*" >&2; failed=1; }
 
-# True when the file's bytes contain a NUL, i.e. the content is genuinely
-# binary. Reads the working-tree file, falling back to the index blob when the
-# path is tracked but absent from the working tree. LC_ALL=C keeps tr from
-# rejecting non-UTF-8 bytes as an illegal sequence.
+# True when the tracked (index) bytes contain a NUL, i.e. the content is
+# genuinely binary. The index blob is authoritative because step 2 judges
+# tracked content: reading the working-tree copy would let a dirty worktree NUL
+# mask an index CRLF (or the reverse). LC_ALL=C keeps tr from rejecting
+# non-UTF-8 bytes as an illegal sequence.
 contains_nul() {
-    if [ -f "$1" ]; then
-        total=$(LC_ALL=C wc -c < "$1" | tr -d ' ')
-        stripped=$(LC_ALL=C tr -d '\000' < "$1" | LC_ALL=C wc -c | tr -d ' ')
-    else
-        total=$(git show ":$1" | LC_ALL=C wc -c | tr -d ' ')
-        stripped=$(git show ":$1" | LC_ALL=C tr -d '\000' | LC_ALL=C wc -c | tr -d ' ')
-    fi
+    total=$(git show ":$1" | LC_ALL=C wc -c | tr -d ' ')
+    stripped=$(git show ":$1" | LC_ALL=C tr -d '\000' | LC_ALL=C wc -c | tr -d ' ')
     [ "$total" -ne "$stripped" ]
 }
 
