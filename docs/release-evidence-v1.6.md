@@ -16,6 +16,23 @@ The owner session is identified by `WIZ-2026-12-20`, dated 2026-12-20. The
 identifier and the date are public. The raw playtest log, the owner cartridge
 and any owner media stay local and are never recorded here or committed.
 
+### Carried forward
+
+The exact candidate named by `candidate_source_sha` and `candidate_core_sha256`
+in the record was staged in a private Flatpak profile on SteamOS 3.9.8 with
+RetroArch 1.22.2 Flatpak and ES-DE 3.5.0 r52. Both authored smoke carts ran 180
+frames and unloaded cleanly. The Wizard cartridge identity equals the public
+MAME-published Wizard row. Direct callbacks showed one unsupported-device
+refusal with no second message on the next call, a successful load after
+restoring the supported device, private map selection, and a reload after the
+map was removed.
+
+### Pending before acceptance
+
+Physical Wizard play (three X presses to start, the setup screen, and play from
+the pad), the hotkey collision check, and interactive quit and relaunch on the
+candidate. Acceptance is not granted; the record stays `pending-acceptance`.
+
 ## Record
 
 ~~~text
