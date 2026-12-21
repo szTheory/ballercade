@@ -127,7 +127,7 @@ class EolScan(EolCase):
         # `binary` leaves eol=lf and only unsets text, so an eol-only assertion
         # would accept a markdown file swallowed by *.md binary. Its bytes are
         # text (no NUL), so the text=unset exemption must refuse it.
-        with (self.repo / ".gitattributes").open("a") as attributes:
+        with (self.repo / ".gitattributes").open("a", newline="\n") as attributes:
             attributes.write("*.md binary\n")
         self.assert_failed(self.run_scan(), "text=unset")
 
@@ -136,7 +136,7 @@ class EolScan(EolCase):
         # file is genuinely binary, so the text=unset rule exempts it, and the
         # CR bytes prove step 1 and the lone-CR scan exempt it too. This is the
         # positive counterpart to test_over_broad_binary_glob_fails.
-        with (self.repo / ".gitattributes").open("a") as attributes:
+        with (self.repo / ".gitattributes").open("a", newline="\n") as attributes:
             attributes.write("*.png binary\n")
         (self.repo / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\r")
         self.git("add", "-f", "shot.png")
@@ -148,7 +148,7 @@ class EolScan(EolCase):
         # Step 2 parses check-attr output positionally. awk -F': ' gave NF == 4
         # for a path containing ": " and silently ignored its eol rule, letting
         # a non-lf rule hide behind the filename.
-        with (self.repo / ".gitattributes").open("a") as attributes:
+        with (self.repo / ".gitattributes").open("a", newline="\n") as attributes:
             attributes.write("x*.txt text eol=crlf\n")
         (self.repo / "x: y.txt").write_text("a\nb\n", newline="\n")
         self.git("add", "-f", "x: y.txt")
