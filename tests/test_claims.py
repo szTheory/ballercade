@@ -334,6 +334,55 @@ class Digests(ClaimCase):
         )
 
 
+class MutationChecks(ClaimCase):
+    """Each claim guard is falsifiable: one wrong value is refused, the match accepted.
+
+    The inputs are distinct from the Registry and Digests cases above: the wrong
+    reference uses the second registry row, the wrong registry entry uses a
+    synthetic two-row registry, and the wrong digest supplies a program whose
+    bytes do not hash to the record. A positive control proves the matching
+    record and artifact are accepted, so a failure is attributable to the
+    mutation rather than the harness.
+    """
+
+    def test_wrong_reference_commit_is_killed(self) -> None:
+        name = registry_rows()[1][0]
+        self.assert_refused(
+            self.claim(self.lines("cd" * 32, "12" * 32, reference_name=name,
+                                  reference_commit="f" * 40)),
+            "reference_commit",
+        )
+
+    def test_wrong_registry_entry_is_killed(self) -> None:
+        registry = "\n".join((
+            HEADER,
+            row("mame-x", "a" * 40),
+            row("mame-y", "b" * 40),
+        )) + "\n"
+        validator = self.validator_with(registry)
+        self.assert_refused(
+            self.claim(self.lines("cd" * 32, "12" * 32, reference_name="mame-x",
+                                  reference_commit="b" * 40), validator=validator),
+            "reference_commit",
+        )
+
+    def test_wrong_claim_digest_is_killed(self) -> None:
+        program = self.scratch / "wrong-program"
+        program.write_bytes(b"not the recorded program\n")
+        self.assert_refused(
+            self.claim(self.lines("cd" * 32, "12" * 32), program=program),
+            "program_sha256",
+        )
+
+    def test_matching_record_and_artifact_are_accepted(self) -> None:
+        program = self.scratch / "matching-program"
+        program.write_bytes(b"the recorded program\n")
+        result = self.claim(
+            self.lines("cd" * 32, sha256(program.read_bytes())), program=program,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
 class Writer(ClaimCase):
     """The writer hashes real artifacts and writes only a record the validator accepts."""
 
