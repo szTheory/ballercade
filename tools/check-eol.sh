@@ -42,9 +42,10 @@ contains_nul() {
 
 # 1. No CRLF or mixed content in the index or the working tree. This scan sees
 # only Git's four line-ending states: a file holding a lone CR is classified
-# i/-text w/-text, so step 3 is the only catcher for that case. A declared
-# binary whose bytes are genuinely binary (NUL) is exempt; a binary glob that
-# swallows a text file is not, and step 2 refuses it as well.
+# i/-text w/-text, so step 3 is the only catcher for that case. A path declared
+# binary (text=unset) is exempt here; step 2 still refuses one whose tracked
+# bytes are text, so an over-broad glob cannot hide a text file, and step 2 owns
+# the NUL test that decides whether a declared binary is genuinely binary.
 states=$(git -c core.quotepath=off ls-files --eol | awk '
     { for (i = 1; i <= 2; i++)
         if ($i == "i/crlf" || $i == "i/mixed" || $i == "w/crlf" || $i == "w/mixed")
@@ -54,7 +55,7 @@ if [ -n "$states" ]; then
     while IFS= read -r line; do
         [ -n "$line" ] || continue
         path=$(printf '%s\n' "$line" | cut -f2-)
-        if git check-attr text -- "$path" | grep -q ': unset$' && contains_nul "$path"; then
+        if git check-attr text -- "$path" | grep -q ': unset$'; then
             continue
         fi
         offenders="${offenders}${line}
