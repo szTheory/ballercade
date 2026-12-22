@@ -538,6 +538,14 @@ class PreflightPolicy(PolicyCase):
         self.assertIn("OK: v1.5 is ready to tag", result.stdout)
 
 
+class ToolPermissions(unittest.TestCase):
+    """The docs invoke the tool directly, so the file must be executable."""
+
+    def test_apply_tool_is_executable(self) -> None:
+        self.assertTrue(os.access(TOOL, os.X_OK),
+                        "tools/apply-branch-policy.sh must be mode 100755")
+
+
 class CheapGateGuards(unittest.TestCase):
     """test_workflow_contract.py cannot guard itself, so this suite does."""
 
