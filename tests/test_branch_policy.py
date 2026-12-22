@@ -440,6 +440,27 @@ class ApplyMode(PolicyCase):
         self.assertIn("-X POST", text)
         self.assertIn("required_signatures", text)
 
+    def test_generated_rollback_is_re_runnable(self) -> None:
+        # The rollback restores protection first, then deletes the ruleset. A
+        # second run sees the ruleset already gone (404) and must still pass.
+        self.modes["STUB_PROTECTION"] = self.fixture(
+            "protection.json", realistic_protection())
+        self.modes["STUB_DELETE"] = self.fixture("delete.json", {})
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        rollback = next((self.repo / ".local/branch-policy").glob("rollback-*.sh"))
+        self.modes["STUB_DELETE"] = "404"
+        environment = dict(self.environment)
+        environment.update(self.modes)
+        environment["STUB_DIR"] = str(self.fixtures)
+        environment["STUB_CALLS"] = str(self.calls)
+        for attempt in range(2):
+            executed = subprocess.run(
+                [shutil.which("sh"), str(rollback)],
+                cwd=self.repo, env=environment, capture_output=True, text=True)
+            self.assertEqual(executed.returncode, 0,
+                             f"attempt {attempt}: {executed.stdout}{executed.stderr}")
+
     def test_legacy_delete_follows_the_verified_gets(self) -> None:
         self.modes["STUB_PROTECTION"] = self.fixture(
             "protection.json", realistic_protection())
