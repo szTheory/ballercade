@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""The required rollup, its manifest, the workflow and the cheap gate must agree.
+
+The `required` job compares `toJSON(needs)` to ci/required-lanes.txt, which is
+independent of the workflow's own `needs:` list. This test proves that the
+manifest equals both the workflow's job set and `required.needs`, that the
+rollup refuses a skipped/cancelled/failed/missing/extra lane, that the cheap
+gate runs before every expensive lane, and that the three tests moved out of
+ctest are not registered there.
+
+Run: python3 -I tests/test_workflow_contract.py
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = ROOT / ".github/workflows/public-history.yml"
+MANIFEST = ROOT / "ci/required-lanes.txt"
+CHECKER = ROOT / "tools/check-required-rollup.py"
+CMAKE = ROOT / "CMakeLists.txt"
+CHEAP_GATE = ROOT / "tools/cheap-gate.sh"
+
+MOVED_TESTS = (
+    "ballercade_release_closeout",
+    "ballercade_release_inputs",
+    "ballercade_replay_scene",
+)
+
+
+def workflow_jobs(text: str) -> dict[str, list[str]]:
+    """Parse the `jobs:` map: each two-space key and the lines of its block."""
+    lines = text.splitlines()
+    start = next(
+        index for index, line in enumerate(lines) if line.rstrip() == "jobs:")
+    jobs: dict[str, list[str]] = {}
+    current = None
+    for line in lines[start + 1:]:
+        if line and not line.startswith(" "):
+            break
+        match = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
+        if match:
+            current = match.group(1)
+            jobs[current] = []
+        elif current is not None:
+            jobs[current].append(line)
+    return jobs
+
+
+def job_needs(block: list[str]) -> list[str]:
+    """Read a job's `needs:` in inline-list, scalar or block-list form."""
+    for index, line in enumerate(block):
+        match = re.match(r"^    needs:\s*\[(.*)\]\s*$", line)
+        if match:
+            return [item.strip() for item in match.group(1).split(",") if item.strip()]
+        match = re.match(r"^    needs:\s*([A-Za-z0-9_-]+)\s*$", line)
+        if match:
+            return [match.group(1)]
+        if re.match(r"^    needs:\s*$", line):
+            names = []
+            for following in block[index + 1:]:
+                item = re.match(r"^      -\s*([A-Za-z0-9_-]+)\s*$", following)
+                if item:
+                    names.append(item.group(1))
+                elif following.strip():
+                    break
+            return names
+    return []
+
+
+def load_manifest() -> list[str]:
+    return sorted(
+        line.strip()
+        for line in MANIFEST.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    )
+
+
+def workflow_problems(text: str, expected: list[str]) -> list[str]:
+    jobs = workflow_jobs(text)
+    problems = []
+
+    actual_jobs = set(jobs) - {"required"}
+    if actual_jobs != set(expected):
+        problems.append(
+            f"workflow jobs differ from the manifest: "
+            f"only-in-workflow={sorted(actual_jobs - set(expected))} "
+            f"only-in-manifest={sorted(set(expected) - actual_jobs)}")
+
+    required = jobs.get("required")
+    if required is None:
+        problems.append("the workflow has no required job")
+        return problems
+
+    required_needs = set(job_needs(required))
+    if required_needs != set(expected):
+        problems.append(
+            f"required.needs differs from the manifest: "
+            f"only-in-needs={sorted(required_needs - set(expected))} "
+            f"only-in-manifest={sorted(set(expected) - required_needs)}")
+
+    required_block = "\n".join(required)
+    for marker in ("if: ${{ always() }}", "toJSON(needs)",
+                   "persist-credentials: false",
+                   "tools/check-required-rollup.py"):
+        if marker not in required_block:
+            problems.append(f"required job lacks {marker!r}")
+
+    cheap_gate = jobs.get("cheap-gate")
+    if cheap_gate is None:
+        problems.append("the workflow has no cheap-gate job")
+    elif "sh tools/cheap-gate.sh" not in "\n".join(cheap_gate):
+        problems.append("cheap-gate job does not run sh tools/cheap-gate.sh")
+
+    for name, block in jobs.items():
+        if name in ("cheap-gate", "required"):
+            continue
+        if "cheap-gate" not in job_needs(block):
+            problems.append(f"{name} does not declare needs: cheap-gate")
+
+    return problems
+
+
+class RollupChecker(unittest.TestCase):
+    """The checker's exit contract: 0 pass, 1 refuse, 2 usage/unreadable."""
+
+    def run_checker(self, needs: str | None,
+                    manifest_text: str = "cheap-gate\npublic-gate\n"):
+        with tempfile.TemporaryDirectory() as temporary:
+            manifest = Path(temporary) / "lanes.txt"
+            manifest.write_text(manifest_text, encoding="utf-8")
+            environment = dict(os.environ)
+            environment.pop("NEEDS", None)
+            if needs is not None:
+                environment["NEEDS"] = needs
+            return subprocess.run(
+                [sys.executable, "-I", str(CHECKER),
+                 "--expected", str(manifest)],
+                capture_output=True, text=True, env=environment,
+            )
+
+    @staticmethod
+    def results(**lanes: str) -> str:
+        return json.dumps({name: {"result": result} for name, result in lanes.items()})
+
+    def test_all_success_passes(self) -> None:
+        result = self.run_checker(self.results(
+            **{"cheap-gate": "success", "public-gate": "success"}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("OK: 2 lanes succeeded", result.stdout)
+
+    def test_failure_is_refused(self) -> None:
+        result = self.run_checker(self.results(
+            **{"cheap-gate": "success", "public-gate": "failure"}))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("public-gate", result.stderr)
+
+    def test_skipped_is_refused(self) -> None:
+        result = self.run_checker(self.results(
+            **{"cheap-gate": "success", "public-gate": "skipped"}))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("skipped", result.stderr)
+
+    def test_cancelled_is_refused(self) -> None:
+        result = self.run_checker(self.results(
+            **{"cheap-gate": "success", "public-gate": "cancelled"}))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("cancelled", result.stderr)
+
+    def test_extra_lane_is_refused(self) -> None:
+        result = self.run_checker(self.results(
+            **{"cheap-gate": "success", "public-gate": "success",
+               "extra-lane": "success"}))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("extra-lane", result.stderr)
+
+    def test_missing_lane_is_refused(self) -> None:
+        result = self.run_checker(self.results(**{"cheap-gate": "success"}))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("public-gate", result.stderr)
+
+    def test_empty_needs_object_is_refused(self) -> None:
+        result = self.run_checker("{}")
+        self.assertEqual(result.returncode, 1, result.stderr)
+
+    def test_empty_manifest_is_usage_error(self) -> None:
+        result = self.run_checker(
+            self.results(**{"cheap-gate": "success"}),
+            manifest_text="# no lanes\n\n")
+        self.assertEqual(result.returncode, 2, result.stderr)
+
+    def test_invalid_json_is_usage_error(self) -> None:
+        result = self.run_checker("not json")
+        self.assertEqual(result.returncode, 2, result.stderr)
+
+
+class WorkflowContract(unittest.TestCase):
+    """The real workflow agrees with the manifest; a new lane does not."""
+
+    def test_real_workflow_matches_the_manifest(self) -> None:
+        text = WORKFLOW.read_text(encoding="utf-8")
+        problems = workflow_problems(text, load_manifest())
+        self.assertEqual(problems, [])
+
+    def test_new_lane_without_a_manifest_update_is_caught(self) -> None:
+        text = WORKFLOW.read_text(encoding="utf-8")
+        broken = text.replace(
+            "jobs:\n",
+            "jobs:\n  extra-lane:\n    runs-on: ubuntu-latest\n", 1)
+        problems = workflow_problems(broken, load_manifest())
+        self.assertTrue(
+            any("extra-lane" in problem for problem in problems), problems)
+
+
+class CheapGateContract(unittest.TestCase):
+    """The moved tests left ctest; the cheap gate runs before every lane."""
+
+    def test_moved_tests_are_absent_from_ctest(self) -> None:
+        cmake = CMAKE.read_text(encoding="utf-8")
+        for name in MOVED_TESTS:
+            with self.subTest(name=name):
+                self.assertNotIn(name, cmake)
+
+    def test_contract_test_is_not_registered_in_ctest(self) -> None:
+        self.assertNotIn("test_workflow_contract",
+                         CMAKE.read_text(encoding="utf-8"))
+
+    def test_every_lane_needs_the_cheap_gate(self) -> None:
+        jobs = workflow_jobs(WORKFLOW.read_text(encoding="utf-8"))
+        for name, block in jobs.items():
+            if name in ("cheap-gate", "required"):
+                continue
+            with self.subTest(name=name):
+                self.assertIn("cheap-gate", job_needs(block))
+
+
+if __name__ == "__main__":
+    unittest.main()

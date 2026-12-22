@@ -35,6 +35,7 @@ fi
 python3 -I tests/test_release_closeout.py || report 'release closeout test failed'
 python3 -I tests/test_release_inputs.py || report 'release inputs test failed'
 python3 -I tests/test_replay_scene.py || report 'replay scene test failed'
+python3 -I tests/test_workflow_contract.py || report 'workflow contract test failed'
 
 [ "$failed" -eq 0 ] || { printf '%s\n' 'cheap-gate: failed' >&2; exit 1; }
 printf '%s\n' 'cheap-gate: passed'
