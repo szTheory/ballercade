@@ -132,6 +132,20 @@ def main() -> int:
         ["git", "-C", str(repo), "merge-base", "--is-ancestor", candidate, tag],
         capture_output=True,
     ).returncode != 0:
+        # A squash or rebase merge rewrites the accepted candidate, so the tag
+        # can never descend from it. The tag commit's parent count names that
+        # cause; only a merge commit can carry the candidate as an ancestor.
+        # `tag` is a resolved commit SHA here, so rev-list accepts it directly.
+        parents = subprocess.run(
+            ["git", "-C", str(repo), "rev-list", "--parents", "-n", "1", tag],
+            capture_output=True, text=True,
+        ).stdout.split()
+        if len(parents) == 2:  # the commit itself plus exactly one parent
+            fail(f"REFUSE: the tag {tag[:12]} is not a merge commit (one parent) "
+                 f"and does not descend from the accepted candidate "
+                 f"{candidate[:12]}. A squash or rebase merge rewrote the "
+                 "accepted candidate, so it can never be an ancestor; land the "
+                 "candidate with a merge commit on main and re-run.")
         fail(f"REFUSE: the tag {tag[:12]} does not descend from the accepted "
              f"candidate {candidate[:12]}.")
 

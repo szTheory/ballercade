@@ -165,6 +165,65 @@ class LocalMode(RepoCase):
         result = self.run_tool()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("does not descend", result.stderr)
+        # A root commit has zero parents, so the parent-count diagnostic cannot
+        # call it a squash-like single-parent commit and says only that the tag
+        # does not descend.
+        self.assertNotIn("is not a merge commit", result.stderr)
+
+    def test_single_parent_non_ancestor_tag_names_the_merge_commit_cause(self) -> None:
+        # A squash or rebase merge leaves one ordinary commit on main, so the
+        # accepted candidate can never be an ancestor. The diagnostic must name
+        # that cause instead of reporting only the ancestry failure.
+        self.git("checkout", "-q", "--orphan", "side")
+        self.git("rm", "-q", "-rf", "--cached", ".")
+        for path in ("README.md", "src/host/example.c", NOTES):
+            self.write(path, "side\n")
+        self.write("tools/release-package-inputs.txt",
+                   INPUTS.read_text(encoding="utf-8"))
+        self.write(RECORD, self.record("accepted", self.candidate))
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "unrelated root")
+        # One further commit gives the tag tip exactly one parent: the
+        # squash-like shape, not the zero-parent root above.
+        self.write("docs/scratch.md", "squashed onto main\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "squash-like commit")
+        tip = self.git("rev-parse", "HEAD")
+        self.assertEqual(
+            len(self.git("rev-list", "--parents", "-n", "1", tip).split()), 2)
+
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("is not a merge commit", result.stderr)
+        self.assertIn("squash or rebase", result.stderr)
+        self.assertIn("merge commit on main", result.stderr)
+        # The generic branch would be this exact sentence and nothing else.
+        generic = (f"REFUSE: the tag {tip[:12]} does not descend from the "
+                   f"accepted candidate {self.candidate[:12]}.")
+        self.assertNotIn(generic, result.stderr)
+
+    def test_two_parent_merge_commit_that_descends_passes(self) -> None:
+        # The positive control: the candidate is accepted on main, a topic
+        # branch changes only a non-package-input path, and a merge commit
+        # brings it back. The tag tip then has two parents and the candidate is
+        # an ancestor, so nothing about the merge is refused.
+        self.write(NOTES, "notes with the accepted outcome\n")
+        self.accept()
+        self.git("switch", "-q", "-c", "topic")
+        self.write("docs/scratch.md", "a change that reaches no package input\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "topic change")
+        self.git("switch", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "merge topic", "topic")
+        self.assertEqual(
+            len(self.git("rev-list", "--parents", "-n", "1", "HEAD").split()), 3)
+
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # The preflight forwards the checker's output only on a refusal, so the
+        # local success line is the proof the ancestry check passed.
+        self.assertIn("OK: v1.5 is ready to tag", result.stdout)
+        self.assertNotIn("merge commit", result.stderr)
 
     def test_changed_package_input_is_refused(self) -> None:
         self.write("src/host/example.c", "int main(void) { return 1; }\n")
