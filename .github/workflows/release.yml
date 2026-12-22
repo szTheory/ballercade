@@ -98,6 +98,17 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Require the tag commit on main
+        run: |
+          set -eu
+          # The release tag must descend from main. Dereference with ^{commit}:
+          # the release tag is annotated, so $TAG alone is the tag object, not
+          # the commit that must be an ancestor of main.
+          git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+          if ! git merge-base --is-ancestor "$(git rev-parse "$TAG^{commit}")" refs/remotes/origin/main; then
+            echo "the tag $TAG is not on main" >&2
+            exit 1
+          fi
       - name: Repeat the external-state checks
         # The tagged tree cannot change between preflight and publish, and gates
         # already ran the cheap gate through workflow_call, so a second tree
@@ -170,18 +181,28 @@ jobs:
         env:
           BALLERCADE_RELEASE_TAG: ${{ env.TAG }}
         run: python3 -I tests/test_release_closeout.py
-      - name: Verify the draft asset before publishing
+      - name: Assert the draft asset set and bytes
         run: |
           set -eu
           record="docs/release-evidence-$TAG.md"
           archive_sha="$(python3 -I tools/release_record.py --record "$record" --field candidate_archive_sha256)"
           core_sha="$(python3 -I tools/release_record.py --record "$record" --field candidate_core_sha256)"
           package="ballercade-$TAG-linux-x86_64.zip"
+          # A draft is mutable: a stale asset from an earlier failed run must
+          # refuse here, and the remedy is to delete the asset or the draft and
+          # re-run, never to publish a set that is not exactly the tested one.
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+                  --json assets --jq '[.assets[].name] | sort | join(" ")')" = "$package"
           mkdir -p "$RUNNER_TEMP/draft"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
             --pattern "$package" --dir "$RUNNER_TEMP/draft"
+          echo "$archive_sha  $RUNNER_TEMP/draft/$package" | sha256sum --check --strict
           python3 -I "$RUNNER_TEMP/verify-deck-candidate.py" "$RUNNER_TEMP/draft/$package" \
             --archive-sha "$archive_sha" --core-sha "$core_sha"
+      # The release attestation is created at publication, so every byte and
+      # identity assertion above must run before this point; nothing provable
+      # may be left until after --draft=false.
       - name: Publish the draft
         id: publish
         run: |

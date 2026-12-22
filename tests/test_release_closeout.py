@@ -498,6 +498,24 @@ class ReleaseWorkflow(unittest.TestCase):
         self.assertIn('--tag-ref "$GITHUB_SHA"', self.text)
         self.assertIn('--candidate-sha "$candidate"', self.text)
 
+    def test_requires_the_tag_commit_on_main(self) -> None:
+        # The tag is annotated, so its commit must be dereferenced before the
+        # ancestry check; the tag-on-main step precedes the draft proof.
+        self.assertIn("merge-base --is-ancestor", self.text)
+        self.assertIn('"$TAG^{commit}"', self.text)
+        self.assertLess(
+            self.text.index("Require the tag commit on main"),
+            self.text.index("Assert the draft asset set and bytes"))
+
+    def test_asserts_the_exact_draft_asset_set(self) -> None:
+        # The draft must be exactly the tested package: one asset, still a
+        # draft, and downloaded bytes that hash to the record digest.
+        self.assertIn("[.assets[].name] | sort | join", self.text)
+        self.assertIn("--json isDraft", self.text)
+        self.assertIn(
+            'echo "$archive_sha  $RUNNER_TEMP/draft/$package" | sha256sum --check --strict',
+            self.text)
+
     def test_rejects_a_substituted_archive_before_and_after_publication(self) -> None:
         # The tested digests are enforced on the draft asset and again on the
         # public download; a substituted archive fails either check.
@@ -507,10 +525,10 @@ class ReleaseWorkflow(unittest.TestCase):
         self.assertEqual(
             self.text.count("verify-deck-candidate.py"), 5, self.text)
         self.assertIn('git show "$candidate:tools/verify-deck-candidate.py"', self.text)
-        self.assertIn("Verify the draft asset before publishing", self.text)
+        self.assertIn("Assert the draft asset set and bytes", self.text)
         self.assertIn("Verify the public download matches the tested digests", self.text)
         self.assertLess(
-            self.text.index("Verify the draft asset before publishing"),
+            self.text.index("Assert the draft asset set and bytes"),
             self.text.index("Publish the draft"))
         self.assertLess(
             self.text.index("Publish the draft"),
