@@ -56,6 +56,19 @@ if [ "$sanitizers" = OFF ]; then
 fi
 
 if [ "$sanitizers" = ON ]; then
+    # A misconfigured sanitizer build would otherwise pass silently: prove the
+    # compiler actually instrumented the machine tests. nm reads the symbol
+    # table, where __asan_/__ubsan_ live; a byte-level scan misses them
+    # (measured: 0 matches on a sanitized binary vs 1000 symbols from nm). The
+    # sanitizer build keeps its default flags (no CMAKE_BUILD_TYPE, no strip),
+    # so the symbol table exists; a stripped binary reports none and fails
+    # closed.
+    binary="$build_dir/ballercade_machine_tests"
+    if ! nm "$binary" 2>/dev/null | grep -qE '__asan_|__ubsan_'; then
+        printf '%s\n' \
+            "Sanitizer build did not instrument ballercade_machine_tests: no __asan_ or __ubsan_ symbol in $binary" >&2
+        exit 1
+    fi
     printf '%s\n' \
         'Public sanitizer gate passed: native, Libretro, and pinned LibFuturo control/reference.'
 else
