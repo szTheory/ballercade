@@ -24,13 +24,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Refuse a wrong, expired or already-published release before any gate spends
+  # time on it. The tag shape is checked before the checkout, so no file path or
+  # gh argument ever sees an unvalidated dispatch value.
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - name: Require a release-shaped tag
+        run: |
+          set -eu
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+(\.[0-9]+)*$'; then
+            echo "not a release tag: $TAG" >&2
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Refuse an expired, replaced or already-published candidate
+        run: python3 -I tools/release-preflight.py --mode ci --tag "$TAG" --repo "$GITHUB_WORKSPACE" --github-repo "$GITHUB_REPOSITORY"
+
   # The same gates a pull request runs, on the exact tagged commit.
   gates:
+    needs: preflight
     uses: ./.github/workflows/public-history.yml
     permissions:
       contents: read
 
   platforms:
+    needs: preflight
     uses: ./.github/workflows/platforms.yml
     permissions:
       actions: read
@@ -39,26 +68,43 @@ jobs:
   publish:
     # Runs even after a failure, then an explicit check: a skipped platform job must fail the release.
     if: ${{ !cancelled() }}
-    needs: [gates, platforms]
+    needs: [preflight, gates, platforms]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
       actions: read
     env:
+      PREFLIGHT: ${{ needs.preflight.result }}
       GATES: ${{ needs.gates.result }}
       PLATFORMS: ${{ needs.platforms.result }}
       TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      # This job still runs after a failed preflight, so it must not trust the
+      # tag either. Validate the shape before any checkout, path or gh use.
+      - name: Require a release-shaped tag
+        run: |
+          set -eu
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+(\.[0-9]+)*$'; then
+            echo "not a release tag: $TAG" >&2
+            exit 1
+          fi
       - name: Require every platform
-        run: test "$GATES" = success && test "$PLATFORMS" = success
+        run: test "$PREFLIGHT" = success && test "$GATES" = success && test "$PLATFORMS" = success
       - name: Require a run from the tag itself
         run: test "$GITHUB_REF" = "refs/tags/$TAG"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Repeat the external-state checks
+        # The tagged tree cannot change between preflight and publish, and gates
+        # already ran the cheap gate through workflow_call, so a second tree
+        # check would add nothing. Only the external facts can move: the
+        # artifact's expiry and identity, and whether the release is already
+        # live. Repeating those is the real time-of-check close.
+        run: python3 -I tools/release-preflight.py --mode ci --tag "$TAG" --repo "$GITHUB_WORKSPACE" --github-repo "$GITHUB_REPOSITORY"
       - name: Require an accepted record on an unchanged package
         run: |
           set -eu

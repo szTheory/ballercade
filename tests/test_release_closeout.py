@@ -541,6 +541,69 @@ class ReleaseWorkflow(unittest.TestCase):
         self.assertRegex(self.text, r"concurrency:\s*\n\s*group: release-\$\{\{ github\.ref \}\}")
 
 
+def _load_workflow_contract():
+    """Load the hand-rolled jobs parser by path; -I keeps no sibling importable."""
+    path = ROOT / "tests/test_workflow_contract.py"
+    spec = importlib.util.spec_from_file_location("test_workflow_contract", path)
+    if spec is None or spec.loader is None:
+        raise AssertionError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class ReleaseJobGraph(unittest.TestCase):
+    """The preflight job gates every lane, and publish repeats only the
+    external-state checks after its checkout."""
+
+    SHAPE = "grep -Eq '^v[0-9]+(\\.[0-9]+)*$'"
+
+    def setUp(self) -> None:
+        self.text = WORKFLOW.read_text(encoding="utf-8")
+        contract = _load_workflow_contract()
+        self.jobs = contract.workflow_jobs(self.text)
+        self.needs = contract.job_needs
+        self.publish = "\n".join(self.jobs["publish"])
+        self.preflight = "\n".join(self.jobs["preflight"])
+
+    def test_preflight_job_exists(self) -> None:
+        self.assertIn("preflight", self.jobs)
+
+    def test_gates_and_platforms_need_preflight(self) -> None:
+        self.assertEqual(self.needs(self.jobs["gates"]), ["preflight"])
+        self.assertEqual(self.needs(self.jobs["platforms"]), ["preflight"])
+
+    def test_publish_needs_all_three(self) -> None:
+        self.assertEqual(
+            set(self.needs(self.jobs["publish"])),
+            {"preflight", "gates", "platforms"})
+
+    def test_ci_mode_runs_once_in_preflight_and_once_in_publish(self) -> None:
+        self.assertEqual(self.publish.count("--mode ci"), 1)
+        self.assertEqual(self.text.count("--mode ci"), 2)
+
+    def test_tag_shape_precedes_the_checkout_and_the_ci_mode_call(self) -> None:
+        self.assertIn(self.SHAPE, self.publish)
+        self.assertLess(self.publish.index(self.SHAPE),
+                        self.publish.index("actions/checkout"))
+        self.assertLess(self.publish.index(self.SHAPE),
+                        self.publish.index("--mode ci"))
+
+    def test_tag_shape_precedes_the_ci_mode_call_in_preflight(self) -> None:
+        self.assertIn(self.SHAPE, self.preflight)
+        self.assertLess(self.preflight.index(self.SHAPE),
+                        self.preflight.index("--mode ci"))
+
+    def test_publish_repeat_runs_after_the_checkout(self) -> None:
+        self.assertIn("Repeat the external-state checks", self.publish)
+        self.assertLess(self.publish.index("actions/checkout"),
+                        self.publish.index("Repeat the external-state checks"))
+
+    def test_preflight_checkout_is_pinned_and_bounded(self) -> None:
+        self.assertIn("persist-credentials: false", self.preflight)
+        self.assertIn("timeout-minutes: 5", self.preflight)
+
+
 class ProviderManifestTemplate(unittest.TestCase):
     def test_absolute_install_dirs_honor_destdir(self) -> None:
         # The install(CODE) rule includes DESTDIR for absolute dirs; the
