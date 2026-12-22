@@ -29,19 +29,13 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 parallelism=${CMAKE_BUILD_PARALLEL_LEVEL:-2}
 source_dir="$tmp_root/source"
-build_dir="$tmp_root/clean-build"
 mutant_build="$tmp_root/mutant-build"
 
-cmake -S . -B "$build_dir" -DBALLERCADE_LIBRETRO=ON \
-    -DBALLERCADE_SANITIZERS="$sanitizers"
-cmake --build "$build_dir" --parallel "$parallelism" \
-    --target ballercade_native_gate ballercade_libretro_gate
-ctest --test-dir "$build_dir" --output-on-failure --stop-on-failure \
-    --no-tests=error -R '^ballercade_(magic|magic_transform|libretro_graphics|port08_dump|intercept|irq_trace)$'
-
+# Every build runs from a private copy. The checkout is never edited.
 mkdir -p "$source_dir/src/machine" "$source_dir/src/host" "$source_dir/src/content" \
-    "$source_dir/include" "$source_dir/tests" "$source_dir/tools"
+    "$source_dir/include" "$source_dir/tests" "$source_dir/tools" "$source_dir/cmake"
 cp CMakeLists.txt "$source_dir/CMakeLists.txt"
+cp cmake/fetch_z80.cmake "$source_dir/cmake/fetch_z80.cmake"
 cp include/ballercade.h "$source_dir/include/ballercade.h"
 cp src/machine/machine.c "$source_dir/src/machine/machine.c"
 cp src/machine/machine_internal.h "$source_dir/src/machine/machine_internal.h"
@@ -55,6 +49,16 @@ cp tests/check_runner.cmake tests/generate_fixture.c tests/test_libretro.c \
     tests/graphics_cart.h tests/host_compat.h tests/generate_graphics_cart.c \
     tests/check_graphics_cart.cmake "$source_dir/tests/"
 cp tools/ballercade-run.c "$source_dir/tools/ballercade-run.c"
+
+# One configure serves the clean baseline and every mutant. The baseline proves
+# the oracles pass before any mutation is applied; each mutant then rebuilds
+# incrementally in the same build directory.
+cmake -S "$source_dir" -B "$mutant_build" -DBALLERCADE_LIBRETRO=ON \
+    -DBALLERCADE_SANITIZERS="$sanitizers"
+cmake --build "$mutant_build" --parallel "$parallelism" \
+    --target ballercade_native_gate ballercade_libretro_gate
+ctest --test-dir "$mutant_build" --output-on-failure --stop-on-failure \
+    --no-tests=error -R '^ballercade_(magic|magic_transform|libretro_graphics|port08_dump|intercept|irq_trace)$'
 
 apply_mutant() {
     cp src/machine/machine.c "$source_dir/src/machine/machine.c"
@@ -126,7 +130,18 @@ check_mutant() {
     log="$tmp_root/$name.log"
 
     apply_mutant "$name"
-    cmake --build "$mutant_build" --parallel "$parallelism" --clean-first \
+    # A mutant written in the same second as the previous build can be judged
+    # fresh by Make 3.81, so delete the object the edit can invalidate instead
+    # of trusting mtimes. Every Magic mutant edits src/machine/machine.c. The
+    # link products go too: the archive and the test binary would otherwise be
+    # compared against the rebuilt object at whole-second resolution and read as
+    # current, leaving the stale clean binary to pass.
+    find "$mutant_build" -name 'machine.c.o' -delete
+    find "$mutant_build" \( -name 'libballercade_machine.a' \
+        -o -name 'libballercade_machine_debug.a' \
+        -o -name 'ballercade_machine_tests' -o -name 'ballercade_libretro_tests' \
+        -o -name 'ballercade_libretro.so' \) -delete
+    cmake --build "$mutant_build" --parallel "$parallelism" \
         --target ballercade_native_gate ballercade_libretro_gate
 
     set +e
@@ -149,9 +164,6 @@ check_mutant() {
     fi
     printf 'mutant=%s test=%s status=killed reason=%s\n' "$name" "$test_name" "$marker"
 }
-
-cmake -S "$source_dir" -B "$mutant_build" -DBALLERCADE_LIBRETRO=ON \
-    -DBALLERCADE_SANITIZERS="$sanitizers"
 
 check_mutant xor_to_and ballercade_magic MAGIC_XOR_ORACLE
 check_mutant shift_amount_off_by_one ballercade_magic_transform 'MAGIC_TRANSFORM_ORACLE shift1:'

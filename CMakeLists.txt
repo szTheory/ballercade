@@ -18,22 +18,36 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
 endif()
 
 set(BALLERCADE_Z80_SHA256 "6ca70ffd91b1bdbaf00f7a41e7092b326145fd1c95dcdd7bb01183370de734f3")
-set(BALLERCADE_Z80_DIR "${CMAKE_CURRENT_BINARY_DIR}/_deps/chips")
-set(BALLERCADE_Z80_HEADER "${BALLERCADE_Z80_DIR}/z80.h")
-file(MAKE_DIRECTORY "${BALLERCADE_Z80_DIR}")
-if(NOT EXISTS "${BALLERCADE_Z80_HEADER}")
-  file(DOWNLOAD
-    "https://raw.githubusercontent.com/floooh/chips/7ef8776f637a6424ac615da64de6b968b06de791/chips/z80.h"
-    "${BALLERCADE_Z80_HEADER}"
-    EXPECTED_HASH "SHA256=${BALLERCADE_Z80_SHA256}"
-    TLS_VERIFY ON
-    STATUS BALLERCADE_Z80_DOWNLOAD_STATUS)
-  list(GET BALLERCADE_Z80_DOWNLOAD_STATUS 0 BALLERCADE_Z80_DOWNLOAD_CODE)
-  if(NOT BALLERCADE_Z80_DOWNLOAD_CODE EQUAL 0)
-    file(REMOVE "${BALLERCADE_Z80_HEADER}")
-    message(FATAL_ERROR "Could not acquire the pinned chips/z80.h (${BALLERCADE_Z80_DOWNLOAD_STATUS})")
-  endif()
+# One pinned header serves every build directory instead of one download per
+# configure. These are plain variables, not cache entries: the environment must
+# take effect on every configure, and a cached empty value would silently win
+# after the first run.
+if(DEFINED ENV{BALLERCADE_DEPS_CACHE})
+  set(BALLERCADE_DEPS_CACHE "$ENV{BALLERCADE_DEPS_CACHE}")
+elseif(DEFINED ENV{XDG_CACHE_HOME})
+  set(BALLERCADE_DEPS_CACHE "$ENV{XDG_CACHE_HOME}/ballercade/deps")
+elseif(WIN32 AND DEFINED ENV{LOCALAPPDATA})
+  set(BALLERCADE_DEPS_CACHE "$ENV{LOCALAPPDATA}/ballercade/deps")
+else()
+  set(BALLERCADE_DEPS_CACHE "$ENV{HOME}/.cache/ballercade/deps")
 endif()
+set(BALLERCADE_Z80_DIR "${BALLERCADE_DEPS_CACHE}/chips")
+set(BALLERCADE_Z80_HEADER "${BALLERCADE_Z80_DIR}/z80.h")
+# The acquisition runs in its own `cmake -P` process so its file(LOCK) covers
+# only the check-download-rename; a lock in this file would serialize two
+# concurrent configures for their whole duration.
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DHEADER=${BALLERCADE_Z80_HEADER}"
+    "-DSHA256=${BALLERCADE_Z80_SHA256}"
+    "-DURL=https://raw.githubusercontent.com/floooh/chips/7ef8776f637a6424ac615da64de6b968b06de791/chips/z80.h"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/fetch_z80.cmake"
+  RESULT_VARIABLE BALLERCADE_Z80_FETCH_RESULT)
+if(NOT BALLERCADE_Z80_FETCH_RESULT EQUAL 0)
+  message(FATAL_ERROR "Could not acquire the pinned chips/z80.h (exit ${BALLERCADE_Z80_FETCH_RESULT})")
+endif()
+# The cache is shared and survives a build directory, so every configure proves
+# the bytes again rather than trusting whoever wrote them first.
 file(SHA256 "${BALLERCADE_Z80_HEADER}" BALLERCADE_Z80_ACTUAL_SHA256)
 if(NOT BALLERCADE_Z80_ACTUAL_SHA256 STREQUAL BALLERCADE_Z80_SHA256)
   message(FATAL_ERROR "Pinned chips/z80.h hash mismatch: ${BALLERCADE_Z80_ACTUAL_SHA256}")
