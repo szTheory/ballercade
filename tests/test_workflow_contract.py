@@ -14,6 +14,7 @@ Run: python3 -I tests/test_workflow_contract.py
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -280,6 +281,50 @@ class ActionlintContract(unittest.TestCase):
         # gate must assert it too, not only the CI workflow.
         self.assertIn("command -v shellcheck",
                       CHEAP_GATE.read_text(encoding="utf-8"))
+
+
+class CheapGateActionlintRequired(unittest.TestCase):
+    """WR-01: with BALLERCADE_REQUIRE_ACTIONLINT=1, an absent actionlint fails.
+
+    The gate runs with a PATH holding only stubs, so actionlint is absent and
+    the other checks are inert. Running the real gate here would re-enter this
+    test (it runs this file), so the stub PATH also keeps the control from
+    recursing.
+    """
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.stub = Path(temporary.name)
+        # `git rev-parse --show-toplevel` must name a directory to cd into; the
+        # other stubs only need to succeed so the actionlint branch decides.
+        for name, body in (("git", f"#!/bin/sh\nprintf '%s\\n' '{ROOT}'\n"),
+                           ("sh", "#!/bin/sh\nexit 0\n"),
+                           ("python3", "#!/bin/sh\nexit 0\n")):
+            stub = self.stub / name
+            stub.write_text(body, encoding="utf-8")
+            stub.chmod(0o755)
+
+    def run_gate(self, *, require: bool) -> subprocess.CompletedProcess:
+        environment = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        environment["PATH"] = str(self.stub)
+        environment.pop("BALLERCADE_REQUIRE_ACTIONLINT", None)
+        if require:
+            environment["BALLERCADE_REQUIRE_ACTIONLINT"] = "1"
+        return subprocess.run(
+            [shutil.which("sh"), str(CHEAP_GATE)],
+            cwd=ROOT, env=environment, capture_output=True, text=True,
+        )
+
+    def test_required_absence_fails(self) -> None:
+        result = self.run_gate(require=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("actionlint is required but not installed", result.stderr)
+
+    def test_unset_absence_skips_and_says_lint_did_not_run(self) -> None:
+        result = self.run_gate(require=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("the workflow lint did not run", result.stderr)
 
 
 if __name__ == "__main__":

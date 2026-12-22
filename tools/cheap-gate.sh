@@ -28,8 +28,12 @@ if command -v actionlint >/dev/null 2>&1; then
         report 'shellcheck is missing; actionlint would silently skip its shell rules'
     fi
     actionlint -no-color || report 'actionlint failed'
+elif [ "${BALLERCADE_REQUIRE_ACTIONLINT:-0}" = 1 ]; then
+    # CI sets this so a missing install or PATH regression fails the required
+    # check instead of passing with zero lint coverage.
+    report 'actionlint is required but not installed'
 else
-    printf '%s\n' 'cheap-gate: actionlint not installed; skipping the workflow lint (CI installs it)' >&2
+    printf '%s\n' 'cheap-gate: actionlint not installed; the workflow lint did not run (CI installs it)' >&2
 fi
 
 python3 -I tests/test_release_closeout.py || report 'release closeout test failed'

@@ -25,6 +25,9 @@ jobs:
       contents: read
     env:
       CHECKED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      # Fail the gate if actionlint is absent; the cheap gate cannot otherwise
+      # tell a local skip from an install/PATH regression in CI.
+      BALLERCADE_REQUIRE_ACTIONLINT: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
