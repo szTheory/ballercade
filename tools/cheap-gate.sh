@@ -43,3 +43,6 @@ python3 -I tests/test_workflow_contract.py || report 'workflow contract test fai
 
 [ "$failed" -eq 0 ] || { printf '%s\n' 'cheap-gate: failed' >&2; exit 1; }
 printf '%s\n' 'cheap-gate: passed'
+
+# Temporary planted failure for the phase 26 skip-propagation control.
+exit 1
