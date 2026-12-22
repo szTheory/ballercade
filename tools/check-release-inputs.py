@@ -6,21 +6,37 @@ acceptance record necessarily changes the archive. The release path therefore
 tags a DESCENDANT of the accepted candidate and proves, mechanically, that
 nothing which can reach the package changed in between.
 
-Run: python3 -I tools/check-release-inputs.py [--record PATH]
+Run: python3 -I tools/check-release-inputs.py --record PATH [--tag TAG]
      [--candidate-sha SHA] [--tag-ref REF] [--inputs PATH] [--repo PATH]
 
 Exit 0: the tag descends from the accepted candidate and no package input
 changed. Exit 1: refuse (a package input changed, the tag is not a descendant,
-or the record is not accepted). Exit 2: usage or unreadable input.
+the record is not accepted, or its release_tag names another tag). Exit 2:
+usage or unreadable input.
 """
 
 import argparse
+import importlib.util
+import re
 import subprocess
 import sys
 from pathlib import Path
 
-DEFAULT_RECORD = "docs/release-evidence-v1.5.md"
 DEFAULT_INPUTS = "tools/release-package-inputs.txt"
+
+
+def _load_record_module():
+    """Load the shared parser by path: -I puts no sibling on sys.path."""
+    path = Path(__file__).resolve().parent / "release_record.py"
+    spec = importlib.util.spec_from_file_location("release_record", path)
+    if spec is None or spec.loader is None:
+        raise SystemExit(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+release_record = _load_record_module()
 
 
 def fail(message: str, code: int = 1) -> "NoReturn":
@@ -36,28 +52,6 @@ def git(repo: Path, *arguments: str) -> str:
     if result.returncode != 0:
         fail(f"git {' '.join(arguments)} failed: {result.stderr.strip()}", 2)
     return result.stdout.strip()
-
-
-def record_block(text: str) -> str:
-    """The single ~~~text field block; the closeout gate parses the same one."""
-    opened = False
-    lines = []
-    for line in text.splitlines():
-        if not opened:
-            if line.strip() == "~~~text":
-                opened = True
-            continue
-        if line.strip() == "~~~":
-            return "\n".join(lines)
-        lines.append(line)
-    fail("REFUSE: the evidence record has no ~~~text field block.")
-
-
-def record_field(block: str, key: str) -> str:
-    for line in block.splitlines():
-        if line.startswith(f"{key}:"):
-            return line.split(":", 1)[1].strip()
-    return ""
 
 
 def parse_inputs(text: str, source: str) -> list[str]:
@@ -79,7 +73,8 @@ def matches(path: str, pattern: str) -> bool:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--record", default=DEFAULT_RECORD)
+    parser.add_argument("--record", required=True)
+    parser.add_argument("--tag", default="")
     parser.add_argument("--candidate-sha", default="")
     parser.add_argument("--tag-ref", default="HEAD")
     parser.add_argument("--inputs", default=DEFAULT_INPUTS)
@@ -94,13 +89,40 @@ def main() -> int:
     inputs_rel = args.inputs
 
     tag = git(repo, "rev-parse", "--verify", f"{args.tag_ref}^{{commit}}")
-    fields = record_block(git(repo, "show", f"{tag}:{record_rel}"))
+    try:
+        fields = release_record.parse_record(
+            git(repo, "show", f"{tag}:{record_rel}"))
+        status = release_record.require(fields, "status")
+    except release_record.RecordError as error:
+        fail(f"REFUSE: {error}")
 
-    status = record_field(fields, "status")
     if status != "accepted":
         fail(f"REFUSE: the evidence record status is '{status}', not 'accepted'.")
 
-    candidate = record_field(fields, "candidate_source_sha")
+    # The record name is the only tag convention the workflow uses, so derive
+    # the expected tag from it; --tag may restate it but must agree.
+    match = re.fullmatch(
+        r"docs/release-evidence-(v[0-9]+(?:\.[0-9]+)*)\.md", record_rel)
+    expected = match.group(1) if match else ""
+    if not expected:
+        fail("cannot determine the tag; pass --tag TAG or name the record "
+             "docs/release-evidence-<tag>.md.", 2)
+    if args.tag and args.tag != expected:
+        fail(f"--tag {args.tag} does not match the record {record_rel}, "
+             f"which names {expected}.", 2)
+
+    try:
+        release_tag = release_record.require(fields, "release_tag")
+    except release_record.RecordError as error:
+        fail(f"REFUSE: {error}")
+    if release_tag not in ("pending", expected):
+        fail(f"REFUSE: the evidence record release_tag is '{release_tag}', "
+             f"neither pending nor the tag being checked ({expected}).")
+
+    try:
+        candidate = release_record.require(fields, "candidate_source_sha")
+    except release_record.RecordError as error:
+        fail(f"REFUSE: {error}")
     if len(candidate) != 40 or any(c not in "0123456789abcdef" for c in candidate):
         fail("REFUSE: the evidence record has no valid candidate_source_sha.")
     if args.candidate_sha and args.candidate_sha != candidate:

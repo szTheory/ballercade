@@ -10,6 +10,7 @@ The release it checks is tag-driven, so the same gate serves every v* release.
 Run: python3 -I tests/test_release_closeout.py
 """
 
+import importlib.util
 import os
 import re
 import subprocess
@@ -130,7 +131,6 @@ PENDING = "pending"
 HEX40 = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{40}(?![0-9a-fA-F])")
 HEX64 = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")
 FIELD_LINE = re.compile(r"^([a-z][a-z0-9_]*): (.*)$")
-FIELD_BLOCK = re.compile(r"^~~~text\n(.*?)^~~~$", re.M | re.S)
 
 PRIVACY = (
     ("absolute local path", re.compile(
@@ -190,23 +190,26 @@ def overclaim_hits(text: str) -> list[str]:
     return hits
 
 
+def _load_record_module():
+    """Load the shared strict parser by path; -I keeps no sibling importable."""
+    path = ROOT / "tools/release_record.py"
+    spec = importlib.util.spec_from_file_location("release_record", path)
+    if spec is None or spec.loader is None:
+        raise AssertionError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+release_record = _load_record_module()
+
+
 def record_fields(text: str) -> dict[str, str]:
-    """Parse the single ~~~text field block into a key/value mapping."""
-    block = FIELD_BLOCK.search(text)
-    if block is None:
-        raise AssertionError("evidence record has no ~~~text field block")
-    fields: dict[str, str] = {}
-    for line in block.group(1).splitlines():
-        if not line.strip():
-            continue
-        match = FIELD_LINE.match(line)
-        if match is None:
-            raise AssertionError(f"malformed evidence field: {line!r}")
-        key, value = match.groups()
-        if key in fields:
-            raise AssertionError(f"duplicate evidence field: {key}")
-        fields[key] = value
-    return fields
+    """Parse the single ~~~text field block through the shared strict parser."""
+    try:
+        return release_record.parse_record(text)
+    except release_record.RecordError as error:
+        raise AssertionError(str(error))
 
 
 def privacy_errors(text: str) -> list[str]:

@@ -337,17 +337,25 @@ descendant of the accepted candidate rather than the candidate itself:
 3. Commit the record and merge the candidate pull request with a **merge
    commit** (not squash or rebase, which would drop the candidate from the
    tag's ancestry), then tag the merge commit. Pushing the tag is the approval.
-4. `release.yml` runs every gate on the tagged commit, proves the tag descends
-   from `candidate_source_sha`, refuses any change to a package input
-   (`tools/release-package-inputs.txt`), re-downloads the accepted artifact,
-   matches the package manifest's `source_sha` to the record, attaches the exact
-   tested archive to the release, publishes it, and verifies the public download
-   against the tested digests.
+4. `release.yml` runs a `preflight` job before any gate: it refuses an expired
+   or replaced candidate artifact, an artifact from another run or head, and a
+   tag that is already published. Every gate then runs on the tagged commit,
+   and the `publish` job reconciles a draft left by an earlier run, proves the
+   tag descends from `candidate_source_sha`, refuses any change to a package
+   input (`tools/release-package-inputs.txt`), re-downloads the accepted
+   artifact, matches the package manifest's `source_sha` to the record, proves
+   the draft asset bytes before publishing, and afterwards detects the live
+   release and reports `LIVE-VERIFIED` or `LIVE-UNVERIFIED`. A digest or byte
+   mismatch is red; an attestation that has not propagated yet is reported and
+   left green.
 
-`python3 -I tools/check-release-inputs.py --tag-ref <tag>` runs the same input
-check locally and names anything that needs requalification. The workflow writes
-the publication receipt (tag, run, public digests) to its job summary; copy
-those values into the record to set `status: published`.
+`python3 -I tools/release-preflight.py --mode local --tag <tag>` runs the same
+pre-tag preflight locally and names anything that needs requalification. The
+package-input check is `python3 -I tools/check-release-inputs.py --record docs/release-evidence-<tag>.md --tag-ref <tag>`.
+The workflow writes the publication receipt (tag, run, public digests and
+`publication=LIVE-VERIFIED|LIVE-UNVERIFIED|NOT-PUBLISHED`) to its job summary;
+copy those values into the record and set `status: published` only when the
+receipt reports `LIVE-VERIFIED`.
 
 ## Roll back
 

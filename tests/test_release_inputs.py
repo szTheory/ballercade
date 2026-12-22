@@ -25,7 +25,7 @@ status: {status}
 candidate_source_sha: {candidate}
 candidate_archive_sha256: {archive}
 candidate_core_sha256: {core}
-release_tag: pending
+release_tag: {release_tag}
 public_download_verified: pending
 ~~~
 """
@@ -65,12 +65,16 @@ class ReleaseInputCase(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
 
-    def record(self, status: str, candidate: str) -> str:
+    def record(self, status: str, candidate: str,
+               release_tag: str = "pending") -> str:
         return BASE_RECORD.format(
-            status=status, candidate=candidate, archive="a" * 64, core="b" * 64)
+            status=status, candidate=candidate, archive="a" * 64, core="b" * 64,
+            release_tag=release_tag)
 
-    def accept(self, candidate: str | None = None) -> None:
-        self.write(RECORD, self.record("accepted", candidate or self.candidate))
+    def accept(self, candidate: str | None = None,
+               release_tag: str = "pending") -> None:
+        self.write(RECORD, self.record(
+            "accepted", candidate or self.candidate, release_tag))
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "acceptance record")
 
@@ -171,6 +175,36 @@ class ReleaseInputCase(unittest.TestCase):
         result = self.run_checker("--candidate-sha", "1" * 40)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("does not match the evidence record", result.stderr)
+
+    def test_missing_record_argument_is_a_usage_error(self) -> None:
+        # A stale default record would silently check the wrong release, so the
+        # record is required and argparse refuses its absence with exit 2.
+        result = subprocess.run(
+            [sys.executable, "-I", str(CHECKER),
+             "--inputs", "tools/release-package-inputs.txt"],
+            cwd=self.repo, env=self.environment, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+
+    def test_release_tag_matching_the_record_name_is_accepted(self) -> None:
+        # A published record names the tag it was published as; the record name
+        # derives the same tag, so the tag being checked matches.
+        self.accept(release_tag="v1.5")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_foreign_release_tag_is_refused(self) -> None:
+        self.accept(release_tag="v9.9")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("release_tag is 'v9.9'", result.stderr)
+        self.assertIn("(v1.5)", result.stderr)
+
+    def test_tag_argument_that_disagrees_with_the_record_name_is_refused(self) -> None:
+        self.accept()
+        result = self.run_checker("--tag", "v9.9")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("v9.9", result.stderr)
+        self.assertIn("v1.5", result.stderr)
 
 
 if __name__ == "__main__":
