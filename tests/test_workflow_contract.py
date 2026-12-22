@@ -37,7 +37,10 @@ MOVED_TESTS = (
 
 # Suites the cheap gate runs that the test_release_*.py glob below would not
 # see. Each must be named in tools/cheap-gate.sh or it has no CI coverage.
-GUARDED_SUITES = ("test_branch_policy.py", "test_stuck_drafts.py")
+# test_workflow_contract.py cannot guard itself, so tests/test_branch_policy.py
+# names it instead.
+GUARDED_SUITES = ("test_branch_policy.py", "test_stuck_drafts.py",
+                  "test_replay_scene.py")
 
 
 def workflow_jobs(text: str) -> dict[str, list[str]]:

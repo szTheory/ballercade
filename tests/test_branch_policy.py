@@ -538,5 +538,15 @@ class PreflightPolicy(PolicyCase):
         self.assertIn("OK: v1.5 is ready to tag", result.stdout)
 
 
+class CheapGateGuards(unittest.TestCase):
+    """test_workflow_contract.py cannot guard itself, so this suite does."""
+
+    def test_workflow_contract_suite_is_named_in_the_cheap_gate(self) -> None:
+        # Deleting its gate line would remove the suite that guards every other
+        # guarded suite, so a different always-running suite must name it.
+        gate = (ROOT / "tools/cheap-gate.sh").read_text(encoding="utf-8")
+        self.assertIn("tests/test_workflow_contract.py", gate)
+
+
 if __name__ == "__main__":
     unittest.main()
