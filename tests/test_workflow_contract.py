@@ -35,6 +35,10 @@ MOVED_TESTS = (
     "ballercade_replay_scene",
 )
 
+# Suites the cheap gate runs that the test_release_*.py glob below would not
+# see. Each must be named in tools/cheap-gate.sh or it has no CI coverage.
+GUARDED_SUITES = ("test_branch_policy.py",)
+
 
 def workflow_jobs(text: str) -> dict[str, list[str]]:
     """Parse the `jobs:` map: each two-space key and the lines of its block."""
@@ -260,6 +264,14 @@ class CheapGateContract(unittest.TestCase):
         # producer, so the gate text must name the checker.
         self.assertIn("tools/check-branch-policy-contexts.py",
                       CHEAP_GATE.read_text(encoding="utf-8"))
+
+    def test_guarded_suites_run_in_the_cheap_gate(self) -> None:
+        # The test_release_*.py glob above would not see these suites, so they
+        # need an explicit guard; deleting a gate line must fail this test.
+        gate = CHEAP_GATE.read_text(encoding="utf-8")
+        for suite in GUARDED_SUITES:
+            with self.subTest(suite=suite):
+                self.assertIn(f"tests/{suite}", gate)
 
 
 class ActionlintContract(unittest.TestCase):

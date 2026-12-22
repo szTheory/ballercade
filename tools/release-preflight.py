@@ -8,12 +8,12 @@ tool reads them once per object and refuses on any ambiguity.
 
 The local mode runs on the maintainer's checkout before the tag exists: it
 checks the record and notes, the accepted status, candidate ancestry, unchanged
-package inputs, the closeout suite when present and, with gh, that the tag is
-not already published. The ci mode runs in the preflight job and again at the
-top of publish, where it refuses a deleted, expired, replaced or wrong-run
-candidate artifact and an already-published release. Publish repeats the
-external-state checks because the tagged tree cannot change between the two
-jobs; only the server facts can.
+package inputs, that the live branch policy matches the checked-in ruleset, the
+closeout suite when present and, with gh, that the tag is not already published.
+The ci mode runs in the preflight job and again at the top of publish, where it
+refuses a deleted, expired, replaced or wrong-run candidate artifact and an
+already-published release. Publish repeats the external-state checks because the
+tagged tree cannot change between the two jobs; only the server facts can.
 
 Run: python3 -I tools/release-preflight.py --mode local --tag TAG [--repo PATH]
      [--commit REF] [--github-repo OWNER/NAME]
@@ -22,7 +22,8 @@ Run: python3 -I tools/release-preflight.py --mode local --tag TAG [--repo PATH]
 
 Exit 0: every check passed (a documented skip in the local mode still passes).
 Exit 1: refuse (a malformed tag, a wrong record, a deleted, expired, replaced
-        or wrong-run candidate, or an already-published release).
+        or wrong-run candidate, branch-policy drift, an unprivileged policy
+        token, or an already-published release).
 Exit 2: usage or unreadable input (an unreadable record or repository, or
         unparseable gh JSON).
 """
@@ -189,6 +190,23 @@ def local(args) -> None:
         sys.stdout.write(checked.stdout)
         sys.stderr.write(checked.stderr)
         raise SystemExit(checked.returncode)
+
+    # POL-03: the live branch policy must match the checked-in ruleset. A 403 is
+    # a refusal, not a skip; only a genuinely absent sh is the documented skip,
+    # because the ci mode stays authoritative for the published-state checks.
+    policy = repo / "tools/apply-branch-policy.sh"
+    shell = shutil.which("sh")
+    if shell is None:
+        print("skipped: sh not available", file=sys.stderr)
+    else:
+        checked_policy = subprocess.run(
+            [shell, str(policy), "--check"],
+            cwd=repo, capture_output=True, text=True,
+        )
+        sys.stdout.write(checked_policy.stdout)
+        sys.stderr.write(checked_policy.stderr)
+        if checked_policy.returncode != 0:
+            raise SystemExit(checked_policy.returncode)
 
     closeout = repo / "tests/test_release_closeout.py"
     if closeout.is_file():
