@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -70,10 +70,11 @@ jobs:
     if: ${{ !cancelled() }}
     needs: [preflight, gates, platforms]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     permissions:
       contents: write
       actions: read
+      attestations: read
     env:
       PREFLIGHT: ${{ needs.preflight.result }}
       GATES: ${{ needs.gates.result }}
@@ -208,7 +209,9 @@ jobs:
         run: |
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false \
             --title "Ballercade $TAG" --notes-file "docs/release-notes-$TAG.md"
-      - name: Verify the public download matches the tested digests
+      - name: Detect the live release
+        id: live
+        if: ${{ steps.publish.outcome == 'success' }}
         run: |
           set -eu
           record="docs/release-evidence-$TAG.md"
@@ -218,25 +221,148 @@ jobs:
           mkdir -p "$RUNNER_TEMP/public"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
             --pattern "$package" --dir "$RUNNER_TEMP/public"
+          # A digest or byte mismatch is red: these checks prove the published
+          # bytes. Only a not-yet-propagated attestation is retried (D-02), and
+          # every gh call needs -R because this runs outside a checkout.
+          echo "$archive_sha  $RUNNER_TEMP/public/$package" | sha256sum --check --strict
           python3 -I "$RUNNER_TEMP/verify-deck-candidate.py" "$RUNNER_TEMP/public/$package" \
             --archive-sha "$archive_sha" --core-sha "$core_sha"
-      - name: Roll back a failed public verification
-        # Only this run's own publication may be re-drafted: a failed gate on a
-        # re-run must never hide a release that is already live.
-        if: failure() && steps.publish.outcome == 'success'
-        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=true
-      - name: Write the publication receipt
+          attempt=1
+          while :; do
+            if out="$(gh release verify-asset "$TAG" "$RUNNER_TEMP/public/$package" -R "$GITHUB_REPOSITORY" 2>&1)"; then
+              break
+            fi
+            case "$out" in
+              *"no attestations"*) ;;
+              *) echo "$out" >&2; exit 1 ;;
+            esac
+            if [ "$attempt" -ge 30 ]; then
+              echo "::warning::attestation not propagated after 30 attempts; reporting LIVE-UNVERIFIED"
+              echo "attestation=unverified" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            attempt=$((attempt + 1))
+            sleep 20
+          done
+          attempt=1
+          while :; do
+            if out="$(gh release verify "$TAG" -R "$GITHUB_REPOSITORY" 2>&1)"; then
+              echo "attestation=verified" >> "$GITHUB_OUTPUT"
+              break
+            fi
+            case "$out" in
+              *"no attestations"*) ;;
+              *) echo "$out" >&2; exit 1 ;;
+            esac
+            if [ "$attempt" -ge 30 ]; then
+              echo "::warning::attestation not propagated after 30 attempts; reporting LIVE-UNVERIFIED"
+              echo "attestation=unverified" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            attempt=$((attempt + 1))
+            sleep 20
+          done
+      - name: Assert the published release is immutable
         run: |
           set -eu
-          record="docs/release-evidence-$TAG.md"
-          archive_sha="$(python3 -I tools/release_record.py --record "$record" --field candidate_archive_sha256)"
-          core_sha="$(python3 -I tools/release_record.py --record "$record" --field candidate_core_sha256)"
+          # Immutability is an owner-only repository setting. GITHUB_TOKEN cannot
+          # change it, so this step only observes it: the owner enabled it, and a
+          # v1.7-or-later release must report true.
+          attempt=1
+          while :; do
+            immutable="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isImmutable --jq .isImmutable 2>/dev/null || printf 'unknown')"
+            if [ "$immutable" = true ]; then exit 0; fi
+            if [ "$attempt" -ge 3 ]; then
+              echo "the release $TAG is not immutable (isImmutable=$immutable); enable release immutability in the repository settings - GITHUB_TOKEN cannot change it." >&2
+              exit 1
+            fi
+            attempt=$((attempt + 1))
+            sleep 5
+          done
+      - name: Report a pre-publish stop
+        id: stop
+        # failure() is not the cancellation signal, so a cancelled run needs
+        # cancelled() explicitly. This covers only a run that did not publish.
+        if: ${{ (failure() || cancelled()) && steps.publish.outcome != 'success' }}
+        run: |
+          set -eu
+          # Validate the tag shape before any tag-derived path or gh argument.
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+(\.[0-9]+)*$'; then
+            echo "not a release tag: $TAG" >&2
+            echo "state=NOT-PUBLISHED" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Capture the read so a 404 or an unreadable release does not abort
+          # under set -e. This step only reads state; the receipt alone writes
+          # the publication state, and nothing here re-drafts a live release.
+          if draft="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)"; then
+            if [ "$draft" = true ]; then
+              echo "state=NOT-PUBLISHED" >> "$GITHUB_OUTPUT"
+            else
+              echo "state=LIVE-UNVERIFIED" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "state=NOT-PUBLISHED" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Write the publication receipt
+        if: ${{ always() }}
+        env:
+          PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
+          LIVE_OUTCOME: ${{ steps.live.outcome }}
+          ATTESTATION: ${{ steps.live.outputs.attestation }}
+          STOP_STATE: ${{ steps.stop.outputs.state }}
+        run: |
+          set -eu
+          # Validate the tag shape before any tag-derived path or gh argument, so
+          # a bad dispatch value never reaches a path, a gh flag or the summary.
+          tag_ok=1
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+(\.[0-9]+)*$'; then
+            tag_ok=0
+            echo "not a release tag: $TAG" >&2
+          fi
+          # Every fact defaults to an honest "unknown" so a failed shape or a
+          # skipped checkout still writes a coherent receipt.
+          release_tag_value=invalid
+          state=NOT-PUBLISHED
+          archive_sha=unknown
+          core_sha=unknown
+          immutable=unknown
+          attestation=unverified
+          download=unverified
+          if [ "$tag_ok" = 1 ]; then
+            release_tag_value="$TAG"
+            record="docs/release-evidence-$TAG.md"
+            # publish runs after a failed preflight, whose checkout is then
+            # skipped, so tools/release_record.py may be absent. A captured
+            # fallback keeps the summary block from aborting under set -eu.
+            archive_sha="$(python3 -I tools/release_record.py --record "$record" --field candidate_archive_sha256 || printf 'unknown')"
+            core_sha="$(python3 -I tools/release_record.py --record "$record" --field candidate_core_sha256 || printf 'unknown')"
+            if [ "$PUBLISH_OUTCOME" = success ]; then
+              if [ "$ATTESTATION" = verified ]; then
+                state=LIVE-VERIFIED
+              else
+                state=LIVE-UNVERIFIED
+              fi
+            elif [ "$STOP_STATE" = LIVE-UNVERIFIED ]; then
+              state=LIVE-UNVERIFIED
+            fi
+            attestation="${ATTESTATION:-unverified}"
+            if [ "$LIVE_OUTCOME" = success ]; then
+              download=verified
+            fi
+            immutable="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isImmutable --jq .isImmutable 2>/dev/null || printf 'unknown')"
+          fi
           {
-            echo "release_tag=$TAG"
+            echo "release_tag=$release_tag_value"
             echo "release_run_id=$GITHUB_RUN_ID"
+            echo "publication=$state"
             echo "public_archive_sha256=$archive_sha"
             echo "public_core_sha256=$core_sha"
-            echo "public_download_verified=verified"
+            echo "public_download_verified=$download"
+            echo "immutable=$immutable"
+            echo "attestation=$attestation"
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "Publication verified. Set status: published in $record with these values." \
-            >> "$GITHUB_STEP_SUMMARY"
+          if [ "$state" = LIVE-VERIFIED ]; then
+            echo "Publication verified. Set status: published in $record with these values." \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi

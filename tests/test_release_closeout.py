@@ -526,19 +526,27 @@ class ReleaseWorkflow(unittest.TestCase):
             self.text.count("verify-deck-candidate.py"), 5, self.text)
         self.assertIn('git show "$candidate:tools/verify-deck-candidate.py"', self.text)
         self.assertIn("Assert the draft asset set and bytes", self.text)
-        self.assertIn("Verify the public download matches the tested digests", self.text)
+        self.assertIn("Detect the live release", self.text)
         self.assertLess(
             self.text.index("Assert the draft asset set and bytes"),
             self.text.index("Publish the draft"))
         self.assertLess(
             self.text.index("Publish the draft"),
-            self.text.index("Verify the public download matches the tested digests"))
-        self.assertIn("Roll back a failed public verification", self.text)
+            self.text.index("Detect the live release"))
+        self.assertIn("Report a pre-publish stop", self.text)
 
     def test_rollback_only_reverts_this_runs_publication(self) -> None:
-        # A failed gate on a re-run must never re-draft a live release.
+        # A failed gate on a re-run must never re-draft a live release: the
+        # pre-publish stop covers failure and cancellation only, and the exact
+        # re-draft invocation is gone.
         self.assertIn("id: publish", self.text)
-        self.assertIn("if: failure() && steps.publish.outcome == 'success'", self.text)
+        self.assertIn(
+            "if: ${{ (failure() || cancelled()) && steps.publish.outcome != 'success' }}",
+            self.text)
+        self.assertIn("Report a pre-publish stop", self.text)
+        self.assertNotIn(
+            'gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=true',
+            self.text)
 
     def test_record_fields_are_read_from_the_field_block(self) -> None:
         # The closeout gate parses only the ~~~text block; the workflow must
@@ -556,7 +564,73 @@ class ReleaseWorkflow(unittest.TestCase):
         self.assertFalse((ROOT / ".github/workflows/ci.yml").exists())
 
     def test_publish_job_is_serialized_per_tag(self) -> None:
-        self.assertRegex(self.text, r"concurrency:\s*\n\s*group: release-\$\{\{ github\.ref \}\}")
+        self.assertRegex(
+            self.text,
+            r"concurrency:\s*\n\s*group: release-\$\{\{ github\.event\.inputs\.tag \|\| github\.ref_name \}\}")
+
+    def test_publish_grants_attestation_read(self) -> None:
+        # gh release verify / verify-asset need the attestations scope.
+        self.assertIn("attestations: read", self.text)
+
+    def test_post_publish_detection_is_bounded(self) -> None:
+        # Only the no-attestations text is retried, the wait is bounded, and a
+        # propagation timeout warns and records attestation=unverified instead
+        # of failing a correct release.
+        self.assertIn('*"no attestations"*', self.text)
+        self.assertIn("sleep 20", self.text)
+        self.assertIn("gh release verify", self.text)
+        self.assertIn("::warning::", self.text)
+        self.assertIn('echo "attestation=unverified" >> "$GITHUB_OUTPUT"', self.text)
+
+    def test_receipt_reports_the_publication_state(self) -> None:
+        for marker in (
+            "always()",
+            "steps.live.outputs.attestation",
+            "steps.stop.outputs.state",
+            "LIVE-VERIFIED",
+            "LIVE-UNVERIFIED",
+            "NOT-PUBLISHED",
+            "immutable=",
+            "attestation=",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.text)
+        # The receipt is the sole writer of the publication state.
+        self.assertEqual(self.text.count("publication="), 1)
+
+    def test_pre_publish_stop_reports_not_published(self) -> None:
+        block = self.text[self.text.index("Report a pre-publish stop"):
+                           self.text.index("Write the publication receipt")]
+        # The tag shape is validated before any tag-derived path or gh argument,
+        # and the release read is captured so a 404 cannot abort the step.
+        shape = "grep -Eq '^v[0-9]+(\\.[0-9]+)*$'"
+        self.assertLess(block.index(shape), block.index("gh release view"))
+        self.assertIn('if draft="$(gh release view', block)
+        self.assertIn('state=NOT-PUBLISHED" >> "$GITHUB_OUTPUT"', block)
+        self.assertNotIn("publication=", block)
+
+    def test_receipt_validates_the_tag_before_any_path(self) -> None:
+        block = self.text[self.text.index("Write the publication receipt"):]
+        # A bad tag never reaches a tag-derived path, a gh argument or the
+        # summary, and every fact defaults to an honest unknown first.
+        self.assertLess(
+            block.index("not a release tag: $TAG"),
+            block.index('record="docs/release-evidence-$TAG.md"'))
+        self.assertLess(
+            block.index("not a release tag: $TAG"),
+            block.index("gh release view"))
+        for marker in (
+            "release_tag_value=invalid",
+            "state=NOT-PUBLISHED",
+            "immutable=unknown",
+            "attestation=unverified",
+        ):
+            with self.subTest(marker=marker):
+                self.assertLess(block.index(marker), block.index('if [ "$tag_ok" = 1 ]'))
+        # A skipped checkout must not abort the summary block.
+        self.assertIn("--field candidate_archive_sha256 || printf 'unknown'", block)
+        self.assertIn("--field candidate_core_sha256 || printf 'unknown'", block)
+        self.assertEqual(self.text.count("publication="), 1)
 
 
 def _load_workflow_contract():
