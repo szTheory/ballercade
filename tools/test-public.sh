@@ -3,16 +3,22 @@ set -eu
 
 usage() {
     printf '%s\n' \
-        "Usage: $0 [--sanitizers]" \
-        "Build and run Ballercade's complete public host gates in a temporary directory." >&2
+        "Usage: $0 [--sanitizers | --mutation-only]" \
+        "Build and run Ballercade's complete public host gates in a temporary directory." \
+        "--mutation-only runs only the concurrent oracle mutation check (the CI mutation-gate lane)." >&2
 }
 
 sanitizers=OFF
+mutation_only=0
 case "${1:-}" in
     "") ;;
     --sanitizers)
         [ "$#" -eq 1 ] || { usage; exit 2; }
         sanitizers=ON
+        ;;
+    --mutation-only)
+        [ "$#" -eq 1 ] || { usage; exit 2; }
+        mutation_only=1
         ;;
     -h|--help) usage; exit 0 ;;
     *) usage; exit 2 ;;
@@ -20,33 +26,13 @@ esac
 
 root=$(git rev-parse --show-toplevel)
 cd "$root"
-# Cheap and read-only: run the shared cheap gate before configure. A CI lane
-# that already ran the `cheap-gate` job sets BALLERCADE_SKIP_CHEAP=1 so it does
-# not repeat the same checks.
-if [ "${BALLERCADE_SKIP_CHEAP:-0}" != 1 ]; then
-    sh tools/cheap-gate.sh
-fi
 tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/ballercade-public.XXXXXX")
 cleanup() { rm -rf "$tmp_root"; }
 trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
-build_dir="$tmp_root/build"
-parallelism=${CMAKE_BUILD_PARALLEL_LEVEL:-2}
 
-printf 'Public gate: source=%s sanitizers=%s\n' "$root" "$sanitizers"
-cmake -S . -B "$build_dir" \
-    -DBALLERCADE_LIBRETRO=ON \
-    -DBALLERCADE_LIBFUTURO_FIT=ON \
-    -DBALLERCADE_SANITIZERS="$sanitizers"
-cmake --build "$build_dir" --parallel "$parallelism" --target \
-    ballercade_native_gate ballercade_libretro_gate ballercade_libfuturo_gate
-ctest --test-dir "$build_dir" --output-on-failure --stop-on-failure \
-    --parallel "${CTEST_PARALLEL_LEVEL:-4}" \
-    --output-junit "$tmp_root/ctest.xml" \
-    --no-tests=error -L '^ballercade$'
-python3 -I tools/check-test-inventory.py --lane linux --junit "$tmp_root/ctest.xml"
 # The mutation check proves that the tests reject wrong rules. One plain run
 # shows that; rebuilding every mutant again under sanitizers adds no coverage of
 # shipped code. The script still accepts --sanitizers for manual use.
@@ -58,7 +44,7 @@ python3 -I tools/check-test-inventory.py --lane linux --junit "$tmp_root/ctest.x
 # goes to a file and is printed only after both waits, so the two streams cannot
 # interleave mid-line. The override variables exist so this failure propagation
 # can be exercised with stub scripts.
-if [ "$sanitizers" = OFF ]; then
+run_mutations() {
     magic_script=${BALLERCADE_MAGIC_MUTATION:-tools/check-magic-mutation.sh}
     controls_script=${BALLERCADE_CONTROLS_MUTATION:-tools/check-controls-mutation.sh}
     sh "$magic_script" >"$tmp_root/magic-mutation.log" 2>&1 &
@@ -74,6 +60,46 @@ if [ "$sanitizers" = OFF ]; then
         printf 'Public gate: a mutation script failed (magic=%s controls=%s).\n' \
             "$magic_status" "$controls_status" >&2
         exit 1
+    fi
+}
+
+if [ "$mutation_only" = 1 ]; then
+    printf 'Public gate: mutation-only source=%s sanitizers=%s\n' "$root" "$sanitizers"
+    run_mutations
+    printf '%s\n' \
+        'Public mutation gate passed: Magic oracle and control oracle mutants were rejected.'
+    exit 0
+fi
+
+# Cheap and read-only: run the shared cheap gate before configure. A CI lane
+# that already ran the `cheap-gate` job sets BALLERCADE_SKIP_CHEAP=1 so it does
+# not repeat the same checks.
+if [ "${BALLERCADE_SKIP_CHEAP:-0}" != 1 ]; then
+    sh tools/cheap-gate.sh
+fi
+build_dir="$tmp_root/build"
+parallelism=${CMAKE_BUILD_PARALLEL_LEVEL:-2}
+
+printf 'Public gate: source=%s sanitizers=%s\n' "$root" "$sanitizers"
+cmake -S . -B "$build_dir" \
+    -DBALLERCADE_LIBRETRO=ON \
+    -DBALLERCADE_LIBFUTURO_FIT=ON \
+    -DBALLERCADE_SANITIZERS="$sanitizers"
+cmake --build "$build_dir" --parallel "$parallelism" --target \
+    ballercade_native_gate ballercade_libretro_gate ballercade_libfuturo_gate
+ctest --test-dir "$build_dir" --output-on-failure --stop-on-failure \
+    --parallel "${CTEST_PARALLEL_LEVEL:-4}" \
+    --output-junit "$tmp_root/ctest.xml" \
+    --no-tests=error -L '^ballercade$'
+python3 -I tools/check-test-inventory.py --lane linux --junit "$tmp_root/ctest.xml"
+if [ "$sanitizers" = OFF ]; then
+    if [ "${BALLERCADE_SKIP_MUTATION:-0}" = 1 ]; then
+        # The mutation-gate lane runs the same check; a success line must not
+        # claim coverage this run did not exercise.
+        printf '%s\n' \
+            'Public gate: mutation checks skipped (BALLERCADE_SKIP_MUTATION=1); the mutation-gate lane owns that coverage.'
+    else
+        run_mutations
     fi
 fi
 
@@ -93,6 +119,9 @@ if [ "$sanitizers" = ON ]; then
     fi
     printf '%s\n' \
         'Public sanitizer gate passed: native, Libretro, and pinned LibFuturo control/reference.'
+elif [ "${BALLERCADE_SKIP_MUTATION:-0}" = 1 ]; then
+    printf '%s\n' \
+        'Public gate passed: native, Libretro, pinned LibFuturo control/reference (mutation coverage runs in the mutation-gate lane).'
 else
     printf '%s\n' \
         'Public gate passed: native, Libretro, pinned LibFuturo control/reference, Magic oracle mutation, and control oracle mutation.'

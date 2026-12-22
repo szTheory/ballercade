@@ -10,6 +10,7 @@
 # One job id per line, sorted; blank lines and lines beginning with `#` are
 # skipped. The checker treats an empty list as a usage error (exit 2).
 cheap-gate
+mutation-gate
 private-paths
 provider
 provider-sanitizers

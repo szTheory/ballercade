@@ -61,6 +61,8 @@ jobs:
     env:
       CHECKED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       BALLERCADE_SKIP_CHEAP: "1"
+      # The mutation-gate lane owns the oracle mutation coverage.
+      BALLERCADE_SKIP_MUTATION: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,6 +76,31 @@ jobs:
         env:
           BALLERCADE_DEPS_CACHE: ${{ runner.temp }}/ballercade-deps
         run: sh tools/test-public.sh
+
+  # The oracle mutation check is the slowest single phase of the public gate, so
+  # it runs as its own lane rather than inside public-gate. public-gate sets
+  # BALLERCADE_SKIP_MUTATION=1 and says so in its success line; this lane runs
+  # only the concurrent mutation block. No test is narrowed.
+  mutation-gate:
+    needs: cheap-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      CHECKED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      BALLERCADE_SKIP_CHEAP: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CHECKED_SHA }}
+          persist-credentials: false
+      - name: Verify the candidate checkout
+        run: test "$(git rev-parse HEAD)" = "$CHECKED_SHA"
+      - name: Run the oracle mutation check
+        env:
+          BALLERCADE_DEPS_CACHE: ${{ runner.temp }}/ballercade-deps
+        run: sh tools/test-public.sh --mutation-only
 
   sanitizer-gate:
     needs: cheap-gate
@@ -187,7 +214,7 @@ jobs:
   # ci/required-lanes.txt, not to this job's own needs: list.
   required:
     if: ${{ always() }}
-    needs: [cheap-gate, public-gate, sanitizer-gate, provider, provider-sanitizers, private-paths]
+    needs: [cheap-gate, public-gate, mutation-gate, sanitizer-gate, provider, provider-sanitizers, private-paths]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
