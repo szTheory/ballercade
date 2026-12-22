@@ -68,11 +68,11 @@ jobs:
           notes="docs/release-notes-$TAG.md"
           test -s "$record"
           test -s "$notes"
-          field() {
-            sed -n '/^~~~text$/,/^~~~$/p' "$record" | sed -n "s/^$1: *//p" | head -1
-          }
-          test "$(field status)" = accepted
-          candidate="$(field candidate_source_sha)"
+          # One strict parser, so a malformed or duplicated field cannot be read
+          # here and refused by the closeout gate.
+          status="$(python3 -I tools/release_record.py --record "$record" --field status)"
+          test "$status" = accepted
+          candidate="$(python3 -I tools/release_record.py --record "$record" --field candidate_source_sha)"
           test -n "$candidate"
           # The tag may descend from the accepted candidate, but nothing that
           # can reach the package may change in between. Run the checker from

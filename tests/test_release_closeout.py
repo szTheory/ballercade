@@ -484,7 +484,8 @@ class ReleaseWorkflow(unittest.TestCase):
         # names the source the acceptance was taken on, and that source is the
         # one the release tag and package must match.
         self.assertIn('record="docs/release-evidence-$TAG.md"', self.text)
-        self.assertRegex(self.text, r'test "\$\(field status\)" = accepted')
+        self.assertIn('--field status', self.text)
+        self.assertIn('test "$status" = accepted', self.text)
         self.assertIn('test "$built" = "$candidate"', self.text)
 
     def test_requires_the_tag_to_descend_from_the_accepted_candidate(self) -> None:
