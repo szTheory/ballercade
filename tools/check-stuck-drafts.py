@@ -33,9 +33,12 @@ def fail(message: str, code: int = 1) -> "NoReturn":
 
 def gh_api(path: str, *options: str):
     """One JSON read per object, parsed here; only HTTP 404 is an absence."""
-    result = subprocess.run(
-        ["gh", "api", *options, path], capture_output=True, text=True,
-    )
+    try:
+        result = subprocess.run(
+            ["gh", "api", *options, path], capture_output=True, text=True,
+        )
+    except FileNotFoundError:
+        fail("REFUSE: gh is not installed", 1)
     if result.returncode != 0:
         if "HTTP 404" in result.stderr:
             return ABSENT
@@ -64,11 +67,14 @@ def flatten_pages(value):
 
 
 def repository() -> str:
-    result = subprocess.run(
-        ["gh", "repo", "view", "--json", "nameWithOwner", "-q",
-         ".nameWithOwner"],
-        capture_output=True, text=True,
-    )
+    try:
+        result = subprocess.run(
+            ["gh", "repo", "view", "--json", "nameWithOwner", "-q",
+             ".nameWithOwner"],
+            capture_output=True, text=True,
+        )
+    except FileNotFoundError:
+        fail("REFUSE: gh is not installed", 1)
     if result.returncode != 0:
         fail(f"REFUSE: gh cannot resolve the repository: {result.stderr.strip()}")
     name = result.stdout.strip()

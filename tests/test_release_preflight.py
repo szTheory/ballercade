@@ -393,6 +393,25 @@ class CiMode(RepoCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("cannot read", result.stderr)
 
+    def test_absent_gh_is_a_clean_refusal(self) -> None:
+        # The ci mode must refuse cleanly, not raise a FileNotFoundError
+        # traceback, when gh is not installed.
+        git_path = shutil.which("git")
+        self.assertIsNotNone(git_path, "git must be on PATH for this suite")
+        git_only = self.root / "git-only"
+        git_only.mkdir()
+        (git_only / "git").symlink_to(git_path)
+        environment = dict(self.environment)
+        environment["PATH"] = str(git_only)
+        result = subprocess.run(
+            [sys.executable, "-I", str(TOOL), "--mode", "ci",
+             "--tag", "v1.5", "--repo", str(self.repo),
+             "--github-repo", "szTheory/ballercade"],
+            cwd=self.repo, env=environment, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("gh is not installed", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
     def test_unparseable_artifact_json_is_a_usage_error(self) -> None:
         result = self.run_ci("bad-json", "404")
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)

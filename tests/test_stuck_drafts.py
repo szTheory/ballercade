@@ -141,6 +141,18 @@ class DraftCase(unittest.TestCase):
         self.assertIn("--paginate", calls.read_text(encoding="utf-8"))
         self.assertIn("--slurp", calls.read_text(encoding="utf-8"))
 
+    def test_absent_gh_is_a_clean_refusal(self) -> None:
+        empty = self.root / "empty"
+        empty.mkdir()
+        environment = dict(self.environment)
+        environment["PATH"] = str(empty)
+        result = subprocess.run(
+            [sys.executable, "-I", str(TOOL)],
+            cwd=self.root, env=environment, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("gh is not installed", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
     def test_unparseable_release_json_is_a_usage_error(self) -> None:
         repo = self.fixture("repo.json", self.repo_object(True))
         result = self.run_tool(repo, "bad-json")

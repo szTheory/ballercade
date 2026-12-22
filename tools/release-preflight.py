@@ -75,10 +75,13 @@ def git(repo: Path, *arguments: str) -> str:
 
 def gh_api(github_repo: str, path: str):
     """One JSON read per object, parsed here; only HTTP 404 is an absence."""
-    result = subprocess.run(
-        ["gh", "api", f"repos/{github_repo}/{path}"],
-        capture_output=True, text=True,
-    )
+    try:
+        result = subprocess.run(
+            ["gh", "api", f"repos/{github_repo}/{path}"],
+            capture_output=True, text=True,
+        )
+    except FileNotFoundError:
+        fail("REFUSE: gh is not installed")
     if result.returncode != 0:
         if "HTTP 404" in result.stderr:
             return ABSENT
