@@ -63,7 +63,10 @@ if [ ! -f "$policy" ]; then
 fi
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/ballercade-branch-policy.XXXXXX")
-trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 needs_admin() {
     printf '%s\n' "REFUSE: this needs a repo admin token: $1" >&2
