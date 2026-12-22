@@ -1,0 +1,17 @@
+# The expected job set of the `required` rollup in
+# .github/workflows/public-history.yml.
+#
+# This file must equal BOTH the workflow's job set (every job except `required`)
+# AND the `required` job's own `needs:` list. It lives outside the workflow on
+# purpose: comparing `toJSON(needs)` to the rollup's own `needs:` list is
+# tautological, so a lane added to the workflow without editing this file would
+# otherwise pass silently. tests/test_workflow_contract.py proves the equality.
+#
+# One job id per line, sorted; blank lines and lines beginning with `#` are
+# skipped. The checker treats an empty list as a usage error (exit 2).
+cheap-gate
+private-paths
+provider
+provider-sanitizers
+public-gate
+sanitizer-gate

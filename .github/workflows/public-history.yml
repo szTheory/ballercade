@@ -15,10 +15,28 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The four gates below are independent and run in parallel. Splitting them
-  # cuts wall time from the sum of the four to the slowest one; the required
-  # rollup still refuses a skipped or failed lane.
+  # The cheap checks run first. Every expensive lane needs this job, so a cheap
+  # failure skips the builds and the required rollup turns red. The five gates
+  # below it are then independent and run in parallel.
+  cheap-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      CHECKED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CHECKED_SHA }}
+          persist-credentials: false
+      - name: Verify the candidate checkout
+        run: test "$(git rev-parse HEAD)" = "$CHECKED_SHA"
+      - name: Run the cheap checks
+        run: sh tools/cheap-gate.sh
+
   public-gate:
+    needs: cheap-gate
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -36,6 +54,7 @@ jobs:
         run: sh tools/test-public.sh
 
   sanitizer-gate:
+    needs: cheap-gate
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -53,6 +72,7 @@ jobs:
         run: sh tools/test-public.sh --sanitizers
 
   provider:
+    needs: cheap-gate
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -88,6 +108,7 @@ jobs:
           if-no-files-found: error
 
   provider-sanitizers:
+    needs: cheap-gate
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -105,6 +126,7 @@ jobs:
         run: sh tools/test-libfuturo-provider.sh --sanitizers
 
   private-paths:
+    needs: cheap-gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -114,22 +136,27 @@ jobs:
           persist-credentials: false
       - run: tools/check-public-tree.sh --history HEAD
 
-  # The one check branch protection needs from this workflow.
+  # The one check branch protection needs from this workflow. `always()` keeps
+  # it running even when a lane failed, so a skipped or failed dependency cannot
+  # turn the required check grey. The runtime job set is compared to
+  # ci/required-lanes.txt, not to this job's own needs: list.
   required:
     if: ${{ always() }}
-    needs: [public-gate, sanitizer-gate, provider, provider-sanitizers, private-paths]
+    needs: [cheap-gate, public-gate, sanitizer-gate, provider, provider-sanitizers, private-paths]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      CHECKED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
-      - env:
-          PUBLIC_GATE: ${{ needs.public-gate.result }}
-          SANITIZER_GATE: ${{ needs.sanitizer-gate.result }}
-          PROVIDER: ${{ needs.provider.result }}
-          PROVIDER_SANITIZERS: ${{ needs.provider-sanitizers.result }}
-          PRIVATE_PATHS: ${{ needs.private-paths.result }}
-        run: |
-          test "$PUBLIC_GATE" = success &&
-          test "$SANITIZER_GATE" = success &&
-          test "$PROVIDER" = success &&
-          test "$PROVIDER_SANITIZERS" = success &&
-          test "$PRIVATE_PATHS" = success
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CHECKED_SHA }}
+          persist-credentials: false
+      - name: Verify the candidate checkout
+        run: test "$(git rev-parse HEAD)" = "$CHECKED_SHA"
+      - name: Assert every lane ran and succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 -I tools/check-required-rollup.py --expected ci/required-lanes.txt
