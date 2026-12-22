@@ -213,7 +213,7 @@ class PolicyCase(unittest.TestCase):
 class ContextChecker(unittest.TestCase):
     """A required context with no pull_request producer is red, without a token."""
 
-    def test_planted_missing_context_is_refused(self) -> None:
+    def run_checker(self, mutate=None) -> subprocess.CompletedProcess:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -225,18 +225,51 @@ class ContextChecker(unittest.TestCase):
         for path in WORKFLOWS.glob("*.yml"):
             shutil.copy(path, root / ".github/workflows" / path.name)
         policy = json.loads(POLICY.read_text(encoding="utf-8"))
-        for rule in policy["rules"]:
-            if rule["type"] == "required_status_checks":
-                rule["parameters"]["required_status_checks"].append(
-                    {"context": "ghost-check", "integration_id": 15368})
+        if mutate is not None:
+            mutate(policy)
         (root / "ci/branch-policy.ruleset.json").write_text(
             json.dumps(policy), encoding="utf-8")
-        result = subprocess.run(
+        return subprocess.run(
             [sys.executable, "-I",
              str(root / "tools/check-branch-policy-contexts.py")],
             capture_output=True, text=True)
+
+    def test_planted_missing_context_is_refused(self) -> None:
+        def mutate(policy: dict) -> None:
+            for rule in policy["rules"]:
+                if rule["type"] == "required_status_checks":
+                    rule["parameters"]["required_status_checks"].append(
+                        {"context": "ghost-check", "integration_id": 15368})
+
+        result = self.run_checker(mutate)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("ghost-check", result.stderr)
+
+    def test_evaluate_enforcement_is_refused(self) -> None:
+        # `evaluate` reports checks without blocking a merge, so every other
+        # policy assertion can pass while main is unprotected.
+        def mutate(policy: dict) -> None:
+            policy["enforcement"] = "evaluate"
+
+        result = self.run_checker(mutate)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("enforcement", result.stderr)
+
+    def test_tag_target_is_refused(self) -> None:
+        def mutate(policy: dict) -> None:
+            policy["target"] = "tag"
+
+        result = self.run_checker(mutate)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("target", result.stderr)
+
+    def test_wrong_default_branch_condition_is_refused(self) -> None:
+        def mutate(policy: dict) -> None:
+            policy["conditions"]["ref_name"]["include"] = ["refs/heads/main"]
+
+        result = self.run_checker(mutate)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("~DEFAULT_BRANCH", result.stderr)
 
 
 class CheckMode(PolicyCase):
