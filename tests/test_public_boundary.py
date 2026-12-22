@@ -1084,9 +1084,10 @@ class WorkflowHygiene(unittest.TestCase):
         platforms = (ROOT / ".github/workflows/platforms.yml").read_text(encoding="utf-8")
         self.assertEqual(self.timeout(deck, "candidate"), 10)
         self.assertIn("uses: ./.github/workflows/public-history.yml", release)
-        # 25 minutes, not 10: the post-publish attestation retry is bounded at
-        # 30 attempts x 20 s, and the always() receipt still has to run after it.
-        self.assertEqual(self.timeout(release, "publish"), 25)
+        # 40 minutes, not 10: two post-publish retries (attestation and
+        # immutability) are each bounded at 30 attempts x 20 s, and the
+        # always() receipt still has to run after both of them.
+        self.assertEqual(self.timeout(release, "publish"), 40)
         self.assertEqual(self.timeout(platforms, "macos"), 10)
         self.assertEqual(self.timeout(platforms, "windows"), 10)
         self.assertEqual(self.timeout(platforms, "changed"), 5)

@@ -82,7 +82,13 @@ jobs:
     if: ${{ !cancelled() }}
     needs: [preflight, gates, platforms]
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # 40 minutes: two bounded post-publish retries (attestation and
+    # immutability) are each 30 attempts x 20 s, which is ~20 minutes of sleep
+    # on a bad day. A job-level timeout force-cancels the job, so the always()
+    # receipt - the sole writer of the publication state - would never run.
+    # Leave room for checkout, the git fetch, three package downloads, the
+    # closeout suite, the publish and the receipt on top of both loops.
+    timeout-minutes: 40
     permissions:
       contents: write
       actions: read

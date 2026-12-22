@@ -670,6 +670,20 @@ class ReleaseWorkflow(unittest.TestCase):
         # Both attestation loops share the 30-attempt bound; removing either
         # bound would make that loop unbounded and kill the job at its timeout.
         self.assertEqual(live.count('[ "$attempt" -ge 30 ]'), 2)
+        # The immutability retry is a third bounded loop with the same hazard:
+        # drop its bound and it spins until the job timeout force-cancels the
+        # job, which would stop the always() receipt from ever running.
+        immutable = self.text[self.text.index("Assert the published release is immutable"):
+                              self.text.index("Report a pre-publish stop")]
+        self.assertEqual(immutable.count('[ "$attempt" -ge 30 ]'), 1)
+
+    def test_stop_reports_live_unproven_for_a_published_release(self) -> None:
+        # A release that is already live but unproven must not be reported as
+        # NOT-PUBLISHED: the stop state feeds publication_state, and collapsing
+        # the two would make a live release look like a run that never published.
+        stop = self.text[self.text.index("Report a pre-publish stop"):
+                         self.text.index("Write the publication receipt")]
+        self.assertIn('echo "state=LIVE-UNPROVEN" >> "$GITHUB_OUTPUT"', stop)
 
     def test_receipt_reports_the_publication_state(self) -> None:
         for marker in (
