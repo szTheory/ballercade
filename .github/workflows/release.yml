@@ -79,6 +79,10 @@ jobs:
           # the accepted candidate, so the tag's copy cannot relax its own rules.
           git show "$candidate:tools/check-release-inputs.py" \
             > "$RUNNER_TEMP/check-release-inputs.py"
+          # The extracted checker loads release_record.py by explicit path, and
+          # -I puts no sibling on sys.path, so the module must sit beside it.
+          git show "$candidate:tools/release_record.py" > "$RUNNER_TEMP/release_record.py" \
+            || { echo "the accepted candidate $candidate predates tools/release_record.py; re-accept on a candidate that carries it." >&2; exit 1; }
           python3 -I "$RUNNER_TEMP/check-release-inputs.py" \
             --repo "$GITHUB_WORKSPACE" --record "$record" \
             --tag-ref "$GITHUB_SHA" --candidate-sha "$candidate"
@@ -86,13 +90,10 @@ jobs:
         run: |
           set -eu
           record="docs/release-evidence-$TAG.md"
-          field() {
-            sed -n '/^~~~text$/,/^~~~$/p' "$record" | sed -n "s/^$1: *//p" | head -1
-          }
-          artifact_id="$(field candidate_artifact_id)"
-          archive_sha="$(field candidate_archive_sha256)"
-          core_sha="$(field candidate_core_sha256)"
-          candidate="$(field candidate_source_sha)"
+          artifact_id="$(python3 -I tools/release_record.py --record "$record" --field candidate_artifact_id)"
+          archive_sha="$(python3 -I tools/release_record.py --record "$record" --field candidate_archive_sha256)"
+          core_sha="$(python3 -I tools/release_record.py --record "$record" --field candidate_core_sha256)"
+          candidate="$(python3 -I tools/release_record.py --record "$record" --field candidate_source_sha)"
           case "$artifact_id" in
             ''|*[!0-9]*) echo "candidate_artifact_id is not a number: $artifact_id" >&2; exit 1 ;;
           esac
@@ -127,11 +128,8 @@ jobs:
         run: |
           set -eu
           record="docs/release-evidence-$TAG.md"
-          field() {
-            sed -n '/^~~~text$/,/^~~~$/p' "$record" | sed -n "s/^$1: *//p" | head -1
-          }
-          archive_sha="$(field candidate_archive_sha256)"
-          core_sha="$(field candidate_core_sha256)"
+          archive_sha="$(python3 -I tools/release_record.py --record "$record" --field candidate_archive_sha256)"
+          core_sha="$(python3 -I tools/release_record.py --record "$record" --field candidate_core_sha256)"
           package="ballercade-$TAG-linux-x86_64.zip"
           mkdir -p "$RUNNER_TEMP/draft"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
@@ -147,11 +145,8 @@ jobs:
         run: |
           set -eu
           record="docs/release-evidence-$TAG.md"
-          field() {
-            sed -n '/^~~~text$/,/^~~~$/p' "$record" | sed -n "s/^$1: *//p" | head -1
-          }
-          archive_sha="$(field candidate_archive_sha256)"
-          core_sha="$(field candidate_core_sha256)"
+          archive_sha="$(python3 -I tools/release_record.py --record "$record" --field candidate_archive_sha256)"
+          core_sha="$(python3 -I tools/release_record.py --record "$record" --field candidate_core_sha256)"
           package="ballercade-$TAG-linux-x86_64.zip"
           mkdir -p "$RUNNER_TEMP/public"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
@@ -167,14 +162,13 @@ jobs:
         run: |
           set -eu
           record="docs/release-evidence-$TAG.md"
-          field() {
-            sed -n '/^~~~text$/,/^~~~$/p' "$record" | sed -n "s/^$1: *//p" | head -1
-          }
+          archive_sha="$(python3 -I tools/release_record.py --record "$record" --field candidate_archive_sha256)"
+          core_sha="$(python3 -I tools/release_record.py --record "$record" --field candidate_core_sha256)"
           {
             echo "release_tag=$TAG"
             echo "release_run_id=$GITHUB_RUN_ID"
-            echo "public_archive_sha256=$(field candidate_archive_sha256)"
-            echo "public_core_sha256=$(field candidate_core_sha256)"
+            echo "public_archive_sha256=$archive_sha"
+            echo "public_core_sha256=$core_sha"
             echo "public_download_verified=verified"
           } >> "$GITHUB_STEP_SUMMARY"
           echo "Publication verified. Set status: published in $record with these values." \

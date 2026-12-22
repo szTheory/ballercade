@@ -37,6 +37,7 @@ else
 fi
 
 python3 -I tests/test_release_closeout.py || report 'release closeout test failed'
+python3 -I tests/test_release_record.py || report 'release record test failed'
 python3 -I tests/test_release_inputs.py || report 'release inputs test failed'
 python3 -I tests/test_replay_scene.py || report 'replay scene test failed'
 python3 -I tests/test_workflow_contract.py || report 'workflow contract test failed'

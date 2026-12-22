@@ -461,8 +461,8 @@ class ReleaseWorkflow(unittest.TestCase):
         # The tested digests come from the tracked record, never from a
         # hand-typed dispatch input.
         for marker in (
-            'field candidate_archive_sha256',
-            'field candidate_core_sha256',
+            '--field candidate_archive_sha256',
+            '--field candidate_core_sha256',
             '--archive-sha "$archive_sha"',
             '--core-sha "$core_sha"',
         ):
@@ -521,8 +521,11 @@ class ReleaseWorkflow(unittest.TestCase):
 
     def test_record_fields_are_read_from_the_field_block(self) -> None:
         # The closeout gate parses only the ~~~text block; the workflow must
-        # read the same block, not the first matching line anywhere.
-        self.assertIn("sed -n '/^~~~text$/,/^~~~$/p'", self.text)
+        # read the same block through the one strict parser, not the first
+        # matching line anywhere and not a second sed reader.
+        self.assertIn("tools/release_record.py", self.text)
+        self.assertIn('--record "$record"', self.text)
+        self.assertNotIn("sed -n '/^~~~text$/,/^~~~$/p'", self.text)
 
     def test_runs_the_accepted_candidates_verifier(self) -> None:
         self.assertIn('git show "$candidate:tools/verify-deck-candidate.py"', self.text)
