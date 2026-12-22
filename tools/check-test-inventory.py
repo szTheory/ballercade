@@ -42,7 +42,19 @@ def executed_names(junit_path: str) -> list[str]:
         root = ElementTree.parse(junit_path).getroot()
     except (OSError, ElementTree.ParseError) as error:
         fail(f"cannot read the JUnit report {junit_path}: {error}", 2)
-    return sorted(element.get("name") for element in root.iter("testcase"))
+    names = []
+    for element in root.iter("testcase"):
+        # A skipped test (e.g. a SKIP_RETURN_CODE test, which ctest counts as
+        # success and keeps the lane green) never executed its body, so it must
+        # not satisfy the manifest. Refuse a nameless testcase rather than drop
+        # it silently: either way the lane's executed set is not what it claims.
+        if element.find("skipped") is not None or element.get("status") == "disabled":
+            continue
+        name = element.get("name")
+        if name is None:
+            fail(f"a <testcase> in {junit_path} has no name attribute", 2)
+        names.append(name)
+    return sorted(names)
 
 
 def inventory_problems(executed: list[str], expected: list[str]) -> list[str]:

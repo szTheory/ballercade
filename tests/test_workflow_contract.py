@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/public-history.yml"
 MANIFEST = ROOT / "ci/required-lanes.txt"
 CHECKER = ROOT / "tools/check-required-rollup.py"
+INVENTORY = ROOT / "tools/check-test-inventory.py"
 CMAKE = ROOT / "CMakeLists.txt"
 CHEAP_GATE = ROOT / "tools/cheap-gate.sh"
 
@@ -325,6 +326,57 @@ class CheapGateActionlintRequired(unittest.TestCase):
         result = self.run_gate(require=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("the workflow lint did not run", result.stderr)
+
+
+class TestInventoryChecker(unittest.TestCase):
+    """WR-02: a skipped, disabled or nameless testcase is not silently trusted.
+
+    The checker reads `ci/test-inventory-<lane>.txt` relative to the working
+    directory, so each control runs it inside a scratch tree.
+    """
+
+    def run_checker(self, report: str,
+                    names: list[str]) -> subprocess.CompletedProcess:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        (root / "ci").mkdir()
+        (root / "ci/test-inventory-linux.txt").write_text(
+            "\n".join(names) + "\n", encoding="utf-8")
+        junit = root / "junit.xml"
+        junit.write_text(report, encoding="utf-8")
+        return subprocess.run(
+            [sys.executable, "-I", str(INVENTORY),
+             "--lane", "linux", "--junit", str(junit)],
+            cwd=root, capture_output=True, text=True,
+        )
+
+    def test_executed_set_matches(self) -> None:
+        report = ('<testsuite><testcase name="a"/>'
+                  '<testcase name="b"/></testsuite>')
+        result = self.run_checker(report, ["a", "b"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_skipped_testcase_is_not_executed(self) -> None:
+        report = ('<testsuite><testcase name="a"/>'
+                  '<testcase name="b"><skipped message="Skipped"/></testcase>'
+                  '</testsuite>')
+        result = self.run_checker(report, ["a", "b"])
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("not executed=['b']", result.stderr)
+
+    def test_disabled_testcase_is_not_executed(self) -> None:
+        report = ('<testsuite><testcase name="a"/>'
+                  '<testcase name="b" status="disabled"/></testsuite>')
+        result = self.run_checker(report, ["a", "b"])
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("not executed=['b']", result.stderr)
+
+    def test_nameless_testcase_is_a_usage_error(self) -> None:
+        report = '<testsuite><testcase name="a"/><testcase/></testsuite>'
+        result = self.run_checker(report, ["a"])
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("has no name attribute", result.stderr)
 
 
 if __name__ == "__main__":
