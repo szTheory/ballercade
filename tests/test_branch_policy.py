@@ -525,6 +525,18 @@ class PreflightPolicy(PolicyCase):
         self.assertIn("skipped: sh not available", result.stderr)
         self.assertIn("OK: v1.5 is ready to tag", result.stdout)
 
+    def test_gh_absent_skips_the_policy_check(self) -> None:
+        # `sh` is present, so before the fix the preflight ran the apply tool,
+        # which refuses without gh; the documented gh-absent skip was dead.
+        self.link("git")
+        self.link("sh")
+        (self.bin / "gh").unlink()
+        self.environment["PATH"] = str(self.bin)
+        result = self.run_preflight()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("skipped: gh not available", result.stderr)
+        self.assertIn("OK: v1.5 is ready to tag", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
