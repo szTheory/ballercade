@@ -4,9 +4,10 @@
 The release workflow, tools/check-release-inputs.py, the pre-tag preflight and
 the closeout test all read the same evidence bytes. They share this one strict
 parser so they cannot disagree on the same input: the fence must sit at column
-0, every line must be `key: value` with exactly one space after the colon,
-duplicate keys are refused, and a value keeps its trailing spaces. A record
-that is malformed in any of those ways is refused rather than read leniently.
+0, every non-blank line must be `key: value` with exactly one space after the
+colon, duplicate keys are refused, and a value keeps its trailing spaces. A
+record that is malformed in any of those ways is refused rather than read
+leniently. A whitespace-only value is treated as missing.
 
 Run: python3 -I tools/release_record.py --record PATH --field KEY
 
@@ -58,7 +59,9 @@ def read_record(path: Path) -> dict[str, str]:
 
 def require(fields: dict[str, str], key: str) -> str:
     value = fields.get(key, "")
-    if not value:
+    # A value of only spaces is not a value: the parser keeps trailing spaces,
+    # so test the content, not the raw length.
+    if not value.strip():
         raise RecordError(f"the evidence record has no {key}")
     return value
 

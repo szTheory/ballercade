@@ -76,6 +76,15 @@ class RecordParsing(unittest.TestCase):
             "~~~text\nnote: value   \n~~~\n")
         self.assertEqual(fields["note"], "value   ")
 
+    def test_whitespace_only_value_is_not_a_value(self) -> None:
+        # The parser keeps trailing spaces, so `require` tests the content:
+        # a value of only spaces is treated as missing, not as a real value.
+        fields = release_record.parse_record("~~~text\nstatus:    \n~~~\n")
+        self.assertEqual(fields["status"], "   ")
+        with self.assertRaises(release_record.RecordError) as caught:
+            release_record.require(fields, "status")
+        self.assertIn("status", str(caught.exception))
+
     def test_record_without_a_fence_is_refused(self) -> None:
         with self.assertRaises(release_record.RecordError) as caught:
             release_record.parse_record("status: accepted\n")
