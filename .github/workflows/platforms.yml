@@ -68,18 +68,43 @@ jobs:
           command -v python3 >/dev/null 2>&1 || py=python
           "$py" -I tools/check-test-inventory.py --lane windows --junit "$RUNNER_TEMP/ctest-windows.xml"
 
+  # Draft releases are visible only to tokens with push access, so the job grants
+  # contents: write and the tool asserts permissions.push before trusting an
+  # empty list. It reuses the existing Monday schedule; do not add a new cron.
+  stuck-drafts:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Report drafts older than 24 hours
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I tools/check-stuck-drafts.py
+
   # A called workflow succeeds when jobs are skipped, so check the results here.
   passed:
-    needs: [changed, macos, windows]
+    needs: [changed, macos, windows, stuck-drafts]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
+      EVENT: ${{ github.event_name }}
       CHANGED: ${{ needs.changed.result }}
       RUN: ${{ needs.changed.outputs.run }}
       MACOS: ${{ needs.macos.result }}
       WINDOWS: ${{ needs.windows.result }}
+      DRAFTS: ${{ needs.stuck-drafts.result }}
     steps:
       - run: |
           test "$CHANGED" = success
+          if [ "$EVENT" = schedule ]; then
+            test "$DRAFTS" = success
+          else
+            test "$DRAFTS" = skipped
+          fi
           if [ "$RUN" = true ]; then test "$MACOS" = success && test "$WINDOWS" = success; fi
