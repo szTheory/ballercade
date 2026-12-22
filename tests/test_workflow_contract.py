@@ -233,6 +233,19 @@ class CheapGateContract(unittest.TestCase):
         self.assertNotIn("test_workflow_contract",
                          CMAKE.read_text(encoding="utf-8"))
 
+    def test_every_release_suite_runs_in_the_cheap_gate(self) -> None:
+        # The release record and preflight suites are wired in only by a line in
+        # tools/cheap-gate.sh. Deleting one would silently drop all CI coverage
+        # of the strict parser or the preflight while every documented check
+        # stayed green, so every release suite must be named there.
+        gate = CHEAP_GATE.read_text(encoding="utf-8")
+        suites = sorted(
+            path.name for path in (ROOT / "tests").glob("test_release_*.py"))
+        self.assertTrue(suites, "no release suites found")
+        for suite in suites:
+            with self.subTest(suite=suite):
+                self.assertIn(f"tests/{suite}", gate)
+
     def test_every_lane_needs_the_cheap_gate(self) -> None:
         jobs = workflow_jobs(WORKFLOW.read_text(encoding="utf-8"))
         for name, block in jobs.items():
