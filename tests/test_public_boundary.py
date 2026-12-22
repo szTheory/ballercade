@@ -92,9 +92,6 @@ class GitCase(unittest.TestCase):
         path.write_text(text)
         self.git("add", "-f", relative, repo=repo)
 
-
-
-class PublicTreeGuard(GitCase):
     def run_guard(self, *arguments: str, repo: Path | None = None) -> subprocess.CompletedProcess:
         return subprocess.run(
             ["sh", str(GUARD), *arguments], cwd=repo or self.repo,
@@ -107,6 +104,9 @@ class PublicTreeGuard(GitCase):
             self.assertEqual(result.returncode, 1, result.stderr)
         return result.returncode == 0
 
+
+
+class PublicTreeGuard(GitCase):
     def test_public_tree_is_accepted(self) -> None:
         self.add("src/machine.c")
         self.git("commit", "-q", "-m", "source")
@@ -470,7 +470,7 @@ class PublicTreeGuard(GitCase):
         self.assertTrue(self.accepts("--history", "HEAD"))
 
 
-class BaseHistoryRange(PublicTreeGuard):
+class BaseHistoryRange(GitCase):
     """--base scans merge-base(base, HEAD)..HEAD; --history scans all history."""
 
     def commit(self, message: str) -> None:
