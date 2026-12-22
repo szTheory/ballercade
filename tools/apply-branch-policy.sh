@@ -454,7 +454,9 @@ if reviews:
                     problems.append(
                         f"dismissal_restrictions {kind} entry has no {identity}")
                     continue
-                values.append({identity: entry[identity]})
+                # The PUT expects logins/slugs as strings; the GET returns
+                # objects ({login}, {slug}), so flatten each one.
+                values.append(entry[identity])
             converted[kind] = values
         out["dismissal_restrictions"] = converted
         allowances = reviews.get("bypass_pull_request_allowances") or {}
@@ -482,7 +484,9 @@ if restrictions:
                     problems.append(
                         f"restrictions {kind} entry has no {identity}")
                     continue
-                values.append({identity: entry[identity]})
+                # The PUT expects logins/slugs as strings; the GET returns
+                # objects ({login}, {slug}), so flatten each one.
+                values.append(entry[identity])
             converted[kind] = values
         projected["restrictions"] = converted
 
@@ -541,6 +545,46 @@ if rsc is not None:
             problems.append("required_status_checks.contexts is not a list")
         if not isinstance(rsc.get("checks"), list):
             problems.append("required_status_checks.checks is not a list")
+
+
+def string_lists(value, label):
+    """The PUT takes logins/slugs as strings, never GET-shaped objects."""
+    if value is None:
+        return
+    if not isinstance(value, dict):
+        problems.append(f"{label} is not an object")
+        return
+    for kind in ("users", "teams", "apps"):
+        entries = value.get(kind)
+        if not isinstance(entries, list):
+            problems.append(f"{label}.{kind} is not a list")
+            continue
+        for entry in entries:
+            if not isinstance(entry, str):
+                problems.append(f"{label}.{kind} entry is not a string")
+
+
+reviews = body.get("required_pull_request_reviews")
+if reviews is not None:
+    if not isinstance(reviews, dict):
+        problems.append("required_pull_request_reviews is not an object")
+    else:
+        for field in ("dismiss_stale_reviews", "require_code_owner_reviews",
+                      "require_last_push_approval"):
+            if field in reviews and not isinstance(reviews[field], bool):
+                problems.append(
+                    f"required_pull_request_reviews.{field} is not a boolean")
+        count = reviews.get("required_approving_review_count")
+        if count is not None and (
+                not isinstance(count, int) or isinstance(count, bool)):
+            problems.append(
+                "required_pull_request_reviews.required_approving_review_count "
+                "is not an integer")
+        string_lists(reviews.get("dismissal_restrictions"),
+                     "dismissal_restrictions")
+        string_lists(reviews.get("bypass_pull_request_allowances"),
+                     "bypass_pull_request_allowances")
+string_lists(body.get("restrictions"), "restrictions")
 
 
 def keys_of(value):

@@ -352,6 +352,35 @@ class ApplyMode(PolicyCase):
         self.assertIn("unknown protection field", result.stderr)
         self.assertNotIn("-X DELETE", self.calls_text())
 
+    def test_restriction_entries_are_saved_as_put_strings(self) -> None:
+        # The GET returns restriction entries as objects ({login}, {slug}); the
+        # classic-protection PUT takes arrays of strings. A saved body that keeps
+        # the objects is rejected by the API, so the projection must flatten it.
+        body = realistic_protection()
+        body["restrictions"] = {
+            "users": [{"login": "octocat"}],
+            "teams": [{"slug": "core-team"}],
+            "apps": [{"slug": "ci-app"}],
+        }
+        body["required_pull_request_reviews"]["dismissal_restrictions"] = {
+            "users": [{"login": "octocat"}],
+            "teams": [{"slug": "core-team"}],
+            "apps": [{"slug": "ci-app"}],
+        }
+        self.modes["STUB_PROTECTION"] = self.fixture("protection.json", body)
+        self.modes["STUB_DELETE"] = self.fixture("delete.json", {})
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        saved = next((self.repo / ".local/branch-policy").glob(
+            "classic-protection-*.json"))
+        saved_body = json.loads(saved.read_text(encoding="utf-8"))
+        expected = {"users": ["octocat"], "teams": ["core-team"],
+                    "apps": ["ci-app"]}
+        self.assertEqual(saved_body["restrictions"], expected)
+        self.assertEqual(
+            saved_body["required_pull_request_reviews"]["dismissal_restrictions"],
+            expected)
+
     def test_signatures_enabled_adds_the_rollback_post(self) -> None:
         body = realistic_protection()
         body["required_signatures"]["enabled"] = True
