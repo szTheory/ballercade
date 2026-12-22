@@ -61,7 +61,12 @@ jobs:
       - run: cmake -S . -B build -G Ninja -DCMAKE_C_COMPILER=gcc -DCMAKE_BUILD_TYPE=Release -DBALLERCADE_LIBRETRO=ON
       - run: cmake --build build --target ballercade_native_gate ballercade_libretro_gate
       # The repository boundary check does not depend on the platform; it runs on Linux.
-      - run: ctest --test-dir build --output-on-failure --no-tests=error -L '^ballercade$' -E '^ballercade_public_boundary$'
+      - run: ctest --test-dir build --output-on-failure --no-tests=error --output-junit "$RUNNER_TEMP/ctest-windows.xml" -L '^ballercade$' -E '^ballercade_public_boundary$'
+      - name: Assert the executed test inventory
+        run: |
+          py=python3
+          command -v python3 >/dev/null 2>&1 || py=python
+          "$py" -I tools/check-test-inventory.py --lane windows --junit "$RUNNER_TEMP/ctest-windows.xml"
 
   # A called workflow succeeds when jobs are skipped, so check the results here.
   passed:

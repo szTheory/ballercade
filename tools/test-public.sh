@@ -44,7 +44,9 @@ cmake --build "$build_dir" --parallel "$parallelism" --target \
     ballercade_native_gate ballercade_libretro_gate ballercade_libfuturo_gate
 ctest --test-dir "$build_dir" --output-on-failure --stop-on-failure \
     --parallel "${CTEST_PARALLEL_LEVEL:-4}" \
+    --output-junit "$tmp_root/ctest.xml" \
     --no-tests=error -L '^ballercade$'
+python3 -I tools/check-test-inventory.py --lane linux --junit "$tmp_root/ctest.xml"
 # The mutation check proves that the tests reject wrong rules. One plain run
 # shows that; rebuilding every mutant again under sanitizers adds no coverage of
 # shipped code. The script still accepts --sanitizers for manual use.

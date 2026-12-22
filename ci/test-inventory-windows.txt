@@ -1,0 +1,64 @@
+# Executed CTest names on the Windows lane, sorted.
+#
+# Derived from ci/test-inventory-linux.txt by removing the three tests the
+# Windows lane does not run: ballercade_libfuturo_fit and
+# ballercade_libfuturo_boundaries are not built without BALLERCADE_LIBFUTURO_FIT,
+# and ballercade_public_boundary is excluded by the lane's
+# `-E '^ballercade_public_boundary$'` filter. tools/check-test-inventory.py
+# compares this set to the lane's JUnit report. One name per line; blank lines
+# and lines beginning with `#` are skipped, and an empty list is a usage error
+# (exit 2).
+ballercade_block_io
+ballercade_boundaries
+ballercade_bus
+ballercade_claims
+ballercade_compare_audio
+ballercade_content_control_map
+ballercade_content_control_map_reject
+ballercade_content_control_resolve
+ballercade_content_identity
+ballercade_content_identity_fixtures
+ballercade_content_preset_default
+ballercade_content_preset_port
+ballercade_content_preset_validate
+ballercade_content_sha1
+ballercade_content_table_provenance
+ballercade_control_table
+ballercade_control_table_generator
+ballercade_debug_symbol
+ballercade_determinism
+ballercade_devices
+ballercade_eol
+ballercade_graphics_cart
+ballercade_identity_once
+ballercade_identity_once_bypass
+ballercade_identity_once_star_comment_bypass
+ballercade_intercept
+ballercade_irq_clearing
+ballercade_irq_pulse
+ballercade_irq_trace
+ballercade_keypad_columns
+ballercade_libfuturo_contract_proposal
+ballercade_libretro
+ballercade_libretro_boundaries
+ballercade_libretro_graphics
+ballercade_libretro_options
+ballercade_libretro_players
+ballercade_magic
+ballercade_magic_expand
+ballercade_magic_transform
+ballercade_palette_rgb
+ballercade_polled_cart
+ballercade_port08_dump
+ballercade_ports
+ballercade_reference_compare
+ballercade_reference_pin
+ballercade_reset
+ballercade_runner
+ballercade_runner_dump
+ballercade_scanline_irq
+ballercade_sound_modulation
+ballercade_sound_noise
+ballercade_sound_reset
+ballercade_sound_tones
+ballercade_sound_volume
