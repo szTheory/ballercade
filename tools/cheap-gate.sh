@@ -4,6 +4,12 @@
 # tools/test-public.sh calls this by default, and the `cheap-gate` job runs it
 # before every expensive lane in .github/workflows/public-history.yml. Each
 # check is cheap and read-only; a failure here skips the expensive builds.
+#
+# Coverage tradeoff: the three Python tests below (release closeout, release
+# inputs, replay scene) used to be registered in CTest and therefore ran on the
+# Windows lane in platforms.yml. They now run here, on Linux and macOS only, and
+# the Windows lane no longer runs them. The cheap gate is not part of
+# platforms.yml, so those tests have no Windows coverage.
 set -eu
 
 root=$(git rev-parse --show-toplevel)
@@ -13,6 +19,22 @@ failed=0
 report() { printf 'cheap-gate: %s\n' "$*" >&2; failed=1; }
 
 sh tools/check-eol.sh || report 'check-eol failed'
+sh tools/check-public-tree.sh --index || report 'public-tree index scan failed'
+
+if command -v actionlint >/dev/null 2>&1; then
+    # actionlint silently skips its shell rules when shellcheck is absent and
+    # still exits 0, so a green lint would not have checked any `run:` script.
+    if ! command -v shellcheck >/dev/null 2>&1; then
+        report 'shellcheck is missing; actionlint would silently skip its shell rules'
+    fi
+    actionlint -no-color || report 'actionlint failed'
+else
+    printf '%s\n' 'cheap-gate: actionlint not installed; skipping the workflow lint (CI installs it)' >&2
+fi
+
+python3 -I tests/test_release_closeout.py || report 'release closeout test failed'
+python3 -I tests/test_release_inputs.py || report 'release inputs test failed'
+python3 -I tests/test_replay_scene.py || report 'replay scene test failed'
 
 [ "$failed" -eq 0 ] || { printf '%s\n' 'cheap-gate: failed' >&2; exit 1; }
 printf '%s\n' 'cheap-gate: passed'

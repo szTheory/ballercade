@@ -20,8 +20,12 @@ esac
 
 root=$(git rev-parse --show-toplevel)
 cd "$root"
-# Cheap and read-only: refuse a CRLF or attribute regression before configure.
-sh tools/check-eol.sh
+# Cheap and read-only: run the shared cheap gate before configure. A CI lane
+# that already ran the `cheap-gate` job sets BALLERCADE_SKIP_CHEAP=1 so it does
+# not repeat the same checks.
+if [ "${BALLERCADE_SKIP_CHEAP:-0}" != 1 ]; then
+    sh tools/cheap-gate.sh
+fi
 tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/ballercade-public.XXXXXX")
 cleanup() { rm -rf "$tmp_root"; }
 trap cleanup EXIT

@@ -284,18 +284,9 @@ if(BUILD_TESTING)
   # The boundary suite builds and inspects several temporary repositories; it
   # measured ~55 s on a warm machine, so a 60 s ceiling timed out under load.
   set_tests_properties(ballercade_public_boundary PROPERTIES LABELS ballercade TIMEOUT 180)
-  add_test(NAME ballercade_release_closeout
-    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_release_closeout.py")
-  set_tests_properties(ballercade_release_closeout PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_eol
     COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_eol.py")
   set_tests_properties(ballercade_eol PROPERTIES LABELS ballercade TIMEOUT 60)
-  add_test(NAME ballercade_release_inputs
-    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_release_inputs.py")
-  set_tests_properties(ballercade_release_inputs PROPERTIES LABELS ballercade TIMEOUT 60)
-  add_test(NAME ballercade_replay_scene
-    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_replay_scene.py")
-  set_tests_properties(ballercade_replay_scene PROPERTIES LABELS ballercade TIMEOUT 60)
   add_test(NAME ballercade_runner_dump
     COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_runner_dump.py"
       "$<TARGET_FILE:ballercade-run>" "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_GRAPHICS_CART_FILE}"
