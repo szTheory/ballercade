@@ -62,7 +62,8 @@ ctest --test-dir "$mutant_build" --output-on-failure --stop-on-failure \
 
 apply_mutant() {
     cp src/machine/machine.c "$source_dir/src/machine/machine.c"
-    python3 - "$source_dir/src/machine/machine.c" "$1" <<'PY'
+    # -I: never let the checkout or an inherited PYTHONPATH shadow a stdlib module.
+    python3 -I - "$source_dir/src/machine/machine.c" "$1" <<'PY'
 from pathlib import Path
 import sys
 
