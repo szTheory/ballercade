@@ -20,6 +20,7 @@ report() { printf 'cheap-gate: %s\n' "$*" >&2; failed=1; }
 
 sh tools/check-eol.sh || report 'check-eol failed'
 sh tools/check-public-tree.sh --index || report 'public-tree index scan failed'
+python3 -I tools/check-branch-policy-contexts.py || report 'branch policy contexts failed'
 
 if command -v actionlint >/dev/null 2>&1; then
     # actionlint silently skips its shell rules when shellcheck is absent and

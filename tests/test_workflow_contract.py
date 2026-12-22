@@ -254,6 +254,13 @@ class CheapGateContract(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIn("cheap-gate", job_needs(block))
 
+    def test_branch_policy_context_check_runs_in_the_cheap_gate(self) -> None:
+        # POL-03's static half is wired in only by a line in tools/cheap-gate.sh.
+        # Deleting it would silently drop the check that a required context has a
+        # producer, so the gate text must name the checker.
+        self.assertIn("tools/check-branch-policy-contexts.py",
+                      CHEAP_GATE.read_text(encoding="utf-8"))
+
 
 class ActionlintContract(unittest.TestCase):
     """actionlint is pinned by digest, has no wrapper action, and needs shellcheck."""
