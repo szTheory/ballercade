@@ -131,12 +131,30 @@ jobs:
     needs: cheap-gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      CHECKED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.CHECKED_SHA }}
           fetch-depth: 0
           persist-credentials: false
-      - run: tools/check-public-tree.sh --history HEAD
+      - name: Verify the candidate checkout
+        run: test "$(git rev-parse HEAD)" = "$CHECKED_SHA"
+      # A pull request scans only its own commits (merge-base..head); a push to
+      # main keeps the full history scan. The checkout above fetches all
+      # history, which merge-base needs to see the base commit.
+      - name: Scan the public tree
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$BASE_SHA" ]; then
+            tools/check-public-tree.sh --base "$BASE_SHA"
+          else
+            tools/check-public-tree.sh --history HEAD
+          fi
 
   # The one check branch protection needs from this workflow. `always()` keeps
   # it running even when a lane failed, so a skipped or failed dependency cannot

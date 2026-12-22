@@ -22,7 +22,24 @@ case "${1:-}" in
             exit 1
         fi
         ;;
-    *) printf '%s\n' "Usage: $0 --index | --history <commit>" >&2; exit 2 ;;
+    # A pull request only adds the commits between its merge base and its head.
+    # Scanning that range keeps the cost proportional to the change instead of
+    # the repository age, while a push to main still uses --history HEAD.
+    --base)
+        [ "$#" -eq 2 ] || exit 2
+        base=$(git rev-parse --verify --end-of-options "$2^{commit}") || exit 2
+        if [ "$(git rev-parse --is-shallow-repository)" != false ]; then
+            printf '%s\n' 'The public history check requires a full checkout.' >&2
+            exit 1
+        fi
+        head=$(git rev-parse --verify HEAD)
+        merge_base=$(git merge-base "$base" "$head") || {
+            printf '%s\n' "The public history check could not find a merge base for $2 and HEAD." >&2
+            exit 1
+        }
+        revision="$merge_base..$head"
+        ;;
+    *) printf '%s\n' "Usage: $0 --index | --history <commit> | --base <commit>" >&2; exit 2 ;;
 esac
 
 # Reserved private paths at the root and at any depth: :(top) alone matches

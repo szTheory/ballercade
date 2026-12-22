@@ -470,6 +470,62 @@ class PublicTreeGuard(GitCase):
         self.assertTrue(self.accepts("--history", "HEAD"))
 
 
+class BaseHistoryRange(PublicTreeGuard):
+    """--base scans merge-base(base, HEAD)..HEAD; --history scans all history."""
+
+    def commit(self, message: str) -> None:
+        self.git("commit", "-q", "-m", message)
+
+    def test_reserved_path_before_the_merge_base_is_excluded(self) -> None:
+        self.add(".local/input.bin")
+        self.commit("leak before the branch")
+        self.git("checkout", "-q", "-b", "feature")
+        self.add("src/feature.c")
+        self.commit("branch work")
+        self.assertTrue(self.accepts("--base", "main"))
+        self.assertFalse(self.accepts("--history", "HEAD"))
+
+    def test_reserved_path_added_on_the_branch_is_caught(self) -> None:
+        self.git("checkout", "-q", "-b", "feature")
+        self.add(".local/input.bin")
+        self.commit("leak on the branch")
+        self.assertFalse(self.accepts("--base", "main"))
+
+    def test_identity_literal_added_on_the_branch_is_caught(self) -> None:
+        # src/ is inside the guard's scan scope; a root-level path would not be.
+        self.git("checkout", "-q", "-b", "feature")
+        self.add_text("src/host/example.c", "note=" + "a" * 40 + "\n")
+        self.commit("identity literal on the branch")
+        self.assertFalse(self.accepts("--base", "main"))
+
+    def test_shallow_repository_is_refused(self) -> None:
+        self.add("second.txt")
+        self.commit("second")
+        self.git("clone", "-q", "--depth", "1", self.repo.as_uri(), "shallow", repo=self.scratch)
+        result = self.run_guard("--base", "main", repo=self.scratch / "shallow")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("requires a full checkout", result.stderr)
+
+    def test_unrelated_history_is_refused(self) -> None:
+        self.git("checkout", "-q", "--orphan", "unrelated")
+        self.git("rm", "-q", "-rf", ".")
+        self.add("src/other.c")
+        self.commit("unrelated root")
+        result = self.run_guard("--base", "main")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("merge base", result.stderr)
+
+    def test_base_usage_errors_exit_two(self) -> None:
+        for arguments in (("--base",), ("--base", "main", "HEAD")):
+            with self.subTest(arguments=arguments):
+                result = self.run_guard(*arguments)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+
+    def test_unknown_base_is_a_usage_error(self) -> None:
+        result = self.run_guard("--base", "0" * 40)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+
+
 def registry_row() -> tuple[str, str]:
     """The first registry data row, so no test pastes a 40-hex literal."""
     for line in REGISTRY.read_text(encoding="ascii").split("\n")[1:]:
