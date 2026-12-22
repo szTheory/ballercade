@@ -332,6 +332,15 @@ class CheckMode(PolicyCase):
 
 
 class ApplyMode(PolicyCase):
+    def test_missing_merge_setting_is_a_usage_error(self) -> None:
+        # An absent setting used to render as `-F allow_squash_merge=none`,
+        # which the API rejects for a boolean field.
+        self.fixture("settings.json", {"allow_merge_commit": True,
+                                       "allow_rebase_merge": False})
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("not a boolean", result.stderr)
+
     def test_second_apply_issues_no_post(self) -> None:
         self.fixture("rulesets.json", [])
         first = self.run_tool()

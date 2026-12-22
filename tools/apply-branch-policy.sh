@@ -103,39 +103,31 @@ else
     exit 1
 fi
 
-settings_drift=$(python3 -I - "$settings" <<'PY'
-import json
-import sys
-
-try:
-    body = json.load(open(sys.argv[1], encoding="utf-8"))
-except (OSError, json.JSONDecodeError) as error:
-    print(f"cannot parse the repository settings: {error}", file=sys.stderr)
-    sys.exit(2)
-want = {"allow_merge_commit": True, "allow_squash_merge": False,
-        "allow_rebase_merge": False}
-for key, value in want.items():
-    if body.get(key) is not value:
-        print(f"merge settings {key}: checked-in {value!r}, live {body.get(key)!r}")
-PY
-) || exit 2
-
-originals=$(python3 -I - "$settings" <<'PY'
-import json
-import sys
-
-try:
-    body = json.load(open(sys.argv[1], encoding="utf-8"))
-except (OSError, json.JSONDecodeError) as error:
-    print(f"cannot parse the repository settings: {error}", file=sys.stderr)
-    sys.exit(2)
-print(" ".join(
-    f"-F {key}={str(body.get(key)).lower()}"
-    for key in ("allow_merge_commit", "allow_squash_merge", "allow_rebase_merge")))
-PY
-) || exit 2
-
 if [ "$mode" = apply ]; then
+    # Capture the live values for the rollback before changing them. An absent
+    # setting must not silently become the string "none", which the API rejects
+    # for a boolean field.
+    originals=$(python3 -I - "$settings" <<'PY'
+import json
+import sys
+
+try:
+    body = json.load(open(sys.argv[1], encoding="utf-8"))
+except (OSError, json.JSONDecodeError) as error:
+    print(f"cannot parse the repository settings: {error}", file=sys.stderr)
+    sys.exit(2)
+values = {}
+for key in ("allow_merge_commit", "allow_squash_merge", "allow_rebase_merge"):
+    value = body.get(key)
+    if not isinstance(value, bool):
+        print(f"merge setting {key} is {value!r}, not a boolean", file=sys.stderr)
+        sys.exit(2)
+    values[key] = value
+print(" ".join(
+    f"-F {key}={str(value).lower()}" for key, value in values.items()))
+PY
+) || exit 2
+
     if gh api -X PATCH "repos/$repo" \
         -F allow_merge_commit=true -F allow_squash_merge=false \
         -F allow_rebase_merge=false >"$tmp/out" 2>"$tmp/stderr"; then
@@ -241,6 +233,23 @@ PY
 # ---- check mode -----------------------------------------------------------
 
 if [ "$mode" = check ]; then
+    settings_drift=$(python3 -I - "$settings" <<'PY'
+import json
+import sys
+
+try:
+    body = json.load(open(sys.argv[1], encoding="utf-8"))
+except (OSError, json.JSONDecodeError) as error:
+    print(f"cannot parse the repository settings: {error}", file=sys.stderr)
+    sys.exit(2)
+want = {"allow_merge_commit": True, "allow_squash_merge": False,
+        "allow_rebase_merge": False}
+for key, value in want.items():
+    if body.get(key) is not value:
+        print(f"merge settings {key}: checked-in {value!r}, live {body.get(key)!r}")
+PY
+) || exit 2
+
     drift=""
     if [ -n "$settings_drift" ]; then
         drift="$settings_drift"
