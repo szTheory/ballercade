@@ -261,8 +261,8 @@ exports are unsupported.
 
 ## Qualified-title owner session
 
-This is the acceptance procedure for the one v1.6 owner session. Run it on the
-exact candidate bytes and record the result in `docs/release-evidence-v1.6.md`.
+This is the acceptance procedure for an owner session. Run it on the exact
+candidate bytes and record the result in `docs/release-evidence-<tag>.md`.
 
 1. Start The Incredible Wizard from the stock home screen with three X presses,
    reach its setup screen, and play from the pad.
@@ -319,7 +319,7 @@ publication remain pending until both installed routes have been reported and
 reviewed separately.
 
 The tracked acceptance and publication record for this release is
-`docs/release-evidence-v1.6.md` in the repository. It is not part of the
+`docs/release-evidence-<tag>.md` in the repository. It is not part of the
 candidate package. Raw logs and owner content stay local; the record holds only
 the public candidate digests, host versions and outcomes.
 
@@ -345,17 +345,18 @@ descendant of the accepted candidate rather than the candidate itself:
    input (`tools/release-package-inputs.txt`), re-downloads the accepted
    artifact, matches the package manifest's `source_sha` to the record, proves
    the draft asset bytes before publishing, and afterwards detects the live
-   release and reports `LIVE-VERIFIED` or `LIVE-UNVERIFIED`. A digest or byte
-   mismatch is red; an attestation that has not propagated yet is reported and
-   left green.
+   release and reports `LIVE-VERIFIED`, `LIVE-UNVERIFIED` or `LIVE-UNPROVEN`. A
+   digest or byte mismatch, or a failed immutability assertion, is red; an
+   attestation that has not propagated yet is reported and left green.
 
 `python3 -I tools/release-preflight.py --mode local --tag <tag>` runs the same
 pre-tag preflight locally and names anything that needs requalification. The
 package-input check is `python3 -I tools/check-release-inputs.py --record docs/release-evidence-<tag>.md --tag-ref <tag>`.
 The workflow writes the publication receipt (tag, run, public digests and
-`publication=LIVE-VERIFIED|LIVE-UNVERIFIED|NOT-PUBLISHED`) to its job summary;
-copy those values into the record and set `status: published` only when the
-receipt reports `LIVE-VERIFIED`.
+`publication=LIVE-VERIFIED|LIVE-UNVERIFIED|LIVE-UNPROVEN|NOT-PUBLISHED`) to its
+job summary. Copy those values into the record and set `status: published` only
+when the receipt reports `LIVE-VERIFIED`; `LIVE-UNPROVEN` is red, so never record
+it as published.
 
 ## Roll back
 

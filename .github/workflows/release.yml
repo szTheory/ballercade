@@ -12,7 +12,11 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag to publish (for example v1.5)
+        # The run must be dispatched against the tag ref: the workflow refuses a
+        # run whose GITHUB_REF is not refs/tags/<tag>, so dispatching from main
+        # fails in seconds in preflight. Use:
+        #   gh workflow run release.yml --ref <tag> -f tag=<tag>
+        description: Tag to publish; dispatch against that tag ref (gh workflow run --ref <tag>)
         required: true
         type: string
 
@@ -40,10 +44,18 @@ jobs:
       - name: Require a release-shaped tag
         run: |
           set -eu
-          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+(\.[0-9]+)*$'; then
+          # A value-anchored bash regex matches the whole value, so a free-form
+          # dispatch value containing a newline cannot pass and inject a line.
+          if ! [[ $TAG =~ ^v[0-9]+(\.[0-9]+)*$ ]]; then
             echo "not a release tag: $TAG" >&2
             exit 1
           fi
+      - name: Require a run from the tag itself
+        # Checked before the checkout so a mis-dispatched run fails in seconds
+        # instead of after every gate. A tag push and `gh workflow run --ref
+        # <tag>` both set GITHUB_REF to refs/tags/<tag>; a dispatch from main
+        # does not, and cannot publish.
+        run: test "$GITHUB_REF" = "refs/tags/$TAG"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -87,7 +99,9 @@ jobs:
       - name: Require a release-shaped tag
         run: |
           set -eu
-          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+(\.[0-9]+)*$'; then
+          # A value-anchored bash regex matches the whole value, so a free-form
+          # dispatch value containing a newline cannot pass and inject a line.
+          if ! [[ $TAG =~ ^v[0-9]+(\.[0-9]+)*$ ]]; then
             echo "not a release tag: $TAG" >&2
             exit 1
           fi
@@ -263,21 +277,36 @@ jobs:
             sleep 20
           done
       - name: Assert the published release is immutable
+        id: immutable
         run: |
           set -eu
           # Immutability is an owner-only repository setting. GITHUB_TOKEN cannot
           # change it, so this step only observes it: the owner enabled it, and a
-          # v1.7-or-later release must report true.
+          # v1.7-or-later release must report true. A read failure (an API error,
+          # or a gh too old to know isImmutable) is a distinct, retryable state:
+          # it is not evidence that the release is mutable, so it gets the same
+          # bounded budget as the attestation check rather than a false verdict.
           attempt=1
           while :; do
-            immutable="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isImmutable --jq .isImmutable 2>/dev/null || printf 'unknown')"
-            if [ "$immutable" = true ]; then exit 0; fi
-            if [ "$attempt" -ge 3 ]; then
-              echo "the release $TAG is not immutable (isImmutable=$immutable); enable release immutability in the repository settings - GITHUB_TOKEN cannot change it." >&2
+            if immutable="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isImmutable --jq .isImmutable 2>/dev/null)"; then
+              case "$immutable" in
+                true)
+                  exit 0 ;;
+                false)
+                  echo "the release $TAG is mutable (isImmutable=false); enable release immutability in the repository settings - GITHUB_TOKEN cannot change it." >&2
+                  exit 1 ;;
+                *)
+                  reason="could not read isImmutable for $TAG (got '$immutable')" ;;
+              esac
+            else
+              reason="could not read isImmutable for $TAG (the gh call failed or this gh does not know the field)"
+            fi
+            if [ "$attempt" -ge 30 ]; then
+              echo "$reason after 30 attempts; the release may be immutable but this run could not prove it." >&2
               exit 1
             fi
             attempt=$((attempt + 1))
-            sleep 5
+            sleep 20
           done
       - name: Report a pre-publish stop
         id: stop
@@ -287,7 +316,9 @@ jobs:
         run: |
           set -eu
           # Validate the tag shape before any tag-derived path or gh argument.
-          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+(\.[0-9]+)*$'; then
+          # A value-anchored regex matches the whole value, so a newline cannot
+          # slip through.
+          if ! [[ $TAG =~ ^v[0-9]+(\.[0-9]+)*$ ]]; then
             echo "not a release tag: $TAG" >&2
             echo "state=NOT-PUBLISHED" >> "$GITHUB_OUTPUT"
             exit 0
@@ -299,7 +330,8 @@ jobs:
             if [ "$draft" = true ]; then
               echo "state=NOT-PUBLISHED" >> "$GITHUB_OUTPUT"
             else
-              echo "state=LIVE-UNVERIFIED" >> "$GITHUB_OUTPUT"
+              # Published by an earlier run, but this run did not prove it.
+              echo "state=LIVE-UNPROVEN" >> "$GITHUB_OUTPUT"
             fi
           else
             echo "state=NOT-PUBLISHED" >> "$GITHUB_OUTPUT"
@@ -309,14 +341,17 @@ jobs:
         env:
           PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
           LIVE_OUTCOME: ${{ steps.live.outcome }}
+          IMMUTABLE_OUTCOME: ${{ steps.immutable.outcome }}
           ATTESTATION: ${{ steps.live.outputs.attestation }}
           STOP_STATE: ${{ steps.stop.outputs.state }}
         run: |
           set -eu
           # Validate the tag shape before any tag-derived path or gh argument, so
           # a bad dispatch value never reaches a path, a gh flag or the summary.
+          # A value-anchored regex matches the whole value, so a newline cannot
+          # forge an extra summary line.
           tag_ok=1
-          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+(\.[0-9]+)*$'; then
+          if ! [[ $TAG =~ ^v[0-9]+(\.[0-9]+)*$ ]]; then
             tag_ok=0
             echo "not a release tag: $TAG" >&2
           fi
@@ -329,6 +364,25 @@ jobs:
           immutable=unknown
           attestation=unverified
           download=unverified
+          # LIVE-VERIFIED is reserved for "published and every post-publish proof
+          # passed". A failed live or immutability step is LIVE-UNPROVEN, never
+          # the benign attestation-lag state; only a late-but-propagated
+          # attestation is LIVE-UNVERIFIED.
+          publication_state() {
+            if [ "$PUBLISH_OUTCOME" = success ]; then
+              if [ "$LIVE_OUTCOME" != success ] || [ "$IMMUTABLE_OUTCOME" != success ]; then
+                printf '%s' LIVE-UNPROVEN
+              elif [ "$ATTESTATION" = verified ]; then
+                printf '%s' LIVE-VERIFIED
+              else
+                printf '%s' LIVE-UNVERIFIED
+              fi
+            elif [ "$STOP_STATE" = LIVE-UNPROVEN ]; then
+              printf '%s' LIVE-UNPROVEN
+            else
+              printf '%s' NOT-PUBLISHED
+            fi
+          }
           if [ "$tag_ok" = 1 ]; then
             release_tag_value="$TAG"
             record="docs/release-evidence-$TAG.md"
@@ -337,18 +391,15 @@ jobs:
             # fallback keeps the summary block from aborting under set -eu.
             archive_sha="$(python3 -I tools/release_record.py --record "$record" --field candidate_archive_sha256 || printf 'unknown')"
             core_sha="$(python3 -I tools/release_record.py --record "$record" --field candidate_core_sha256 || printf 'unknown')"
-            if [ "$PUBLISH_OUTCOME" = success ]; then
-              if [ "$ATTESTATION" = verified ]; then
-                state=LIVE-VERIFIED
-              else
-                state=LIVE-UNVERIFIED
-              fi
-            elif [ "$STOP_STATE" = LIVE-UNVERIFIED ]; then
-              state=LIVE-UNVERIFIED
-            fi
+            state="$(publication_state)"
             attestation="${ATTESTATION:-unverified}"
             if [ "$LIVE_OUTCOME" = success ]; then
               download=verified
+            else
+              # The public bytes were not proven this run, so never report the
+              # record's expected digests under the public_* names.
+              archive_sha=unknown
+              core_sha=unknown
             fi
             immutable="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isImmutable --jq .isImmutable 2>/dev/null || printf 'unknown')"
           fi

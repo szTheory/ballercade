@@ -35,7 +35,10 @@ and run weekly when main has changed. Publish only through the Release workflow:
 push the tag and the workflow is the single approval. It runs `preflight`, then
 `gates` and `platforms`, then `publish`, which reconciles a draft left by an
 earlier run, proves the bytes before publishing, and verifies the live release
-afterwards. Publishing the draft by hand skips the platform checks.
+afterwards. Publishing the draft by hand skips the platform checks. An existing
+tag can also be published by dispatching the workflow against that tag itself:
+`gh workflow run release.yml --ref <tag> -f tag=<tag>`. A dispatch from `main`
+is refused by `preflight` before any gate runs.
 
 Before cutting a tag, run the local preflight:
 
@@ -52,10 +55,16 @@ publication needs a new version, not a re-tag, because deleting the release
 tombstones the tag name and it cannot be reused.
 
 The workflow writes a publication receipt to its job summary. `LIVE-VERIFIED`
-means the release is live and its attestation verified. `LIVE-UNVERIFIED` means
-the release is live but the attestation had not propagated yet; that is reported
-and left green. A digest or byte mismatch is red. See
-[verify a release](verify-release.md) for the operator commands.
+means the release is live and every post-publish proof passed: the public bytes
+matched the record digests, the attestation verified, and `isImmutable` reported
+`true`. Copy those values and set `status: published` only for `LIVE-VERIFIED`.
+`LIVE-UNVERIFIED` means the release is live and its bytes matched, but the
+attestation had not propagated yet; that is reported and left green. A digest or
+byte mismatch, a failed immutability assertion, or a proof that never ran is
+`LIVE-UNPROVEN` and is red: do not copy those values or record the release as
+published. `NOT-PUBLISHED` means the run did not publish and left the mutable
+draft in place. See [verify a release](verify-release.md) for the operator
+commands.
 
 Publish an experimental prerelease as soon as the first installable artifact
 passes its documented acceptance checks. Publish subsequent versions at
@@ -68,9 +77,10 @@ checksum, provenance, license notices, supported scope and rollback steps.
 
 The `cheap-gate` job runs the cheap checks before every expensive lane: the LF
 check, the public-tree index check, actionlint, and the release closeout,
-release record, release preflight, release input and replay-scene tests. A
-failure there skips the builds, so a broken tree costs seconds instead of
-minutes. Run `sh tools/cheap-gate.sh` locally to get the same checks.
+release record, release preflight, release input, replay-scene and
+workflow-contract tests. A failure there skips the builds, so a broken tree
+costs seconds instead of minutes. Run `sh tools/cheap-gate.sh` locally to get the
+same checks.
 
 actionlint is forward hygiene only. It lints the workflow YAML and the `run:`
 shell from the current tree, but it does not catch the v1.6 CRLF class and is

@@ -13,6 +13,7 @@ Run: python3 -I tests/test_release_closeout.py
 import importlib.util
 import os
 import re
+import shutil
 import subprocess
 import sys
 import unittest
@@ -28,7 +29,7 @@ def _version(tag: str) -> tuple[int, ...]:
     """A tag's numeric version tuple, so v1.10 sorts above v1.9."""
     match = re.fullmatch(r"v([0-9]+(?:\.[0-9]+)*)", tag)
     if match is None:
-        raise AssertionError(f"release tag is not vN or vN.N: {tag!r}")
+        raise AssertionError(f"release tag is not vN, vN.N or vN.N.N: {tag!r}")
     return tuple(int(part) for part in match.group(1).split("."))
 
 
@@ -131,6 +132,11 @@ PENDING = "pending"
 HEX40 = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{40}(?![0-9a-fA-F])")
 HEX64 = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")
 FIELD_LINE = re.compile(r"^([a-z][a-z0-9_]*): (.*)$")
+
+# The one tag-shape guard, repeated in preflight, publish, the stop step and the
+# receipt. It is a value-anchored bash regex: `grep -E` matches any line, so a
+# newline in a free-form dispatch value would pass and forge a summary line.
+TAG_SHAPE_GUARD = r"if ! [[ $TAG =~ ^v[0-9]+(\.[0-9]+)*$ ]]; then"
 
 PRIVACY = (
     ("absolute local path", re.compile(
@@ -274,6 +280,36 @@ def transition_errors(fields: dict[str, str]) -> list[str]:
     return errors
 
 
+def publication_semantics_errors(
+        fields: dict[str, str], expected_tag: str) -> list[str]:
+    """A published record must name its own tag and carry numeric run ids.
+
+    ``transition_errors`` checks that the publication fields are present and
+    that the public digests equal the candidate digests. This checks that their
+    values mean what a published record claims: the tag being released, a
+    verified download, and numeric run and artifact ids. It runs on every pull
+    request, so a hand-edited v1.6 record that names another tag or a failed
+    download fails here, not only on the release path.
+    """
+    if fields.get("status") != "published":
+        return []
+    errors = []
+    if fields.get("release_tag") != expected_tag:
+        errors.append(
+            f"release_tag is {fields.get('release_tag')!r}, not the gate's tag "
+            f"{expected_tag!r}")
+    if re.match(r"^verified\b", fields.get("public_download_verified", "")) is None:
+        errors.append(
+            "public_download_verified must start with 'verified' for a published "
+            f"record, not {fields.get('public_download_verified')!r}")
+    for key in ("candidate_run_id", "candidate_artifact_id", "release_run_id"):
+        value = fields.get(key, "")
+        if value != PENDING and not value.isdigit():
+            errors.append(
+                f"{key} must be a numeric id for a published record, not {value!r}")
+    return errors
+
+
 class ReleaseNotes(unittest.TestCase):
     def setUp(self) -> None:
         self.text = NOTES.read_text(encoding="utf-8")
@@ -347,10 +383,13 @@ class EvidenceRecord(unittest.TestCase):
         # The record advances pending-acceptance -> accepted -> published; each
         # state has its own required fields, so validate the state it is in
         # rather than pinning one. The transition matrix itself is covered by
-        # EvidenceTransitions below.
+        # EvidenceTransitions below, and the publication semantics by
+        # publication_semantics_errors.
         self.assertIn(
             self.fields["status"], ("pending-acceptance", "accepted", "published"))
         self.assertEqual(transition_errors(self.fields), [])
+        self.assertEqual(
+            publication_semantics_errors(self.fields, RELEASE_TAG), [])
 
     def test_record_has_no_private_data_or_unapproved_hex(self) -> None:
         self.assertEqual(privacy_errors(self.text), [])
@@ -391,6 +430,18 @@ class EvidenceTransitions(unittest.TestCase):
         values.update(overrides)
         return values
 
+    def published(self, **overrides: str) -> dict[str, str]:
+        values = self.accepted(
+            status="published",
+            release_tag="v1.6",
+            release_run_id="1234567890",
+            public_archive_sha256="b" * 64,
+            public_core_sha256="c" * 64,
+            public_download_verified="verified",
+        )
+        values.update(overrides)
+        return values
+
     def test_pending_rejects_a_filled_acceptance_field(self) -> None:
         self.assertNotEqual(
             transition_errors(self.record(steamos_version="SteamOS 3.6.0")), [])
@@ -405,19 +456,37 @@ class EvidenceTransitions(unittest.TestCase):
         self.assertEqual(transition_errors(self.accepted()), [])
 
     def test_published_requires_matching_public_digests(self) -> None:
-        matching = dict(
-            status="published",
-            release_tag="v1.5.0",
-            release_run_id="1234567890",
-            public_archive_sha256="b" * 64,
-            public_core_sha256="c" * 64,
-            public_download_verified="verified",
-        )
-        self.assertEqual(transition_errors(self.accepted(**matching)), [])
+        self.assertEqual(transition_errors(self.published()), [])
         self.assertNotEqual(
-            transition_errors(self.accepted(**{**matching, "public_archive_sha256": "d" * 64})), [])
+            transition_errors(self.published(public_archive_sha256="d" * 64)), [])
         self.assertNotEqual(
-            transition_errors(self.accepted(**{**matching, "public_core_sha256": "e" * 64})), [])
+            transition_errors(self.published(public_core_sha256="e" * 64)), [])
+
+    def test_published_publication_semantics_are_valid(self) -> None:
+        self.assertEqual(publication_semantics_errors(self.published(), "v1.6"), [])
+
+    def test_published_rejects_a_foreign_release_tag(self) -> None:
+        # tools/check-release-inputs.py catches this on the release path; the
+        # pull-request gate must catch it too.
+        self.assertNotEqual(
+            publication_semantics_errors(self.published(release_tag="v9.9"), "v1.6"), [])
+
+    def test_published_rejects_a_failed_public_download(self) -> None:
+        self.assertNotEqual(
+            publication_semantics_errors(
+                self.published(public_download_verified="failed"), "v1.6"), [])
+
+    def test_published_rejects_a_non_numeric_id(self) -> None:
+        for key in ("release_run_id", "candidate_run_id", "candidate_artifact_id"):
+            with self.subTest(key=key):
+                self.assertNotEqual(
+                    publication_semantics_errors(
+                        self.published(**{key: "banana"}), "v1.6"), [])
+
+    def test_accepted_record_is_not_checked_for_publication_semantics(self) -> None:
+        # Before publication every publication field is pending, so the
+        # semantic check only applies once a record claims to be published.
+        self.assertEqual(publication_semantics_errors(self.accepted(), "v1.6"), [])
 
     def test_published_rejects_a_pending_publication_field(self) -> None:
         self.assertNotEqual(
@@ -453,8 +522,14 @@ class ReleaseWorkflow(unittest.TestCase):
         self.text = WORKFLOW.read_text(encoding="utf-8")
 
     def test_publishes_the_tracked_notes_file(self) -> None:
-        self.assertIn('--notes-file "$notes"', self.text)
         self.assertIn('notes="docs/release-notes-$TAG.md"', self.text)
+        # The step that sets the body at publish time uses the literal path; the
+        # attach step creates the draft from the same tracked notes. Pin both, so
+        # deleting the publish step's --notes-file cannot leave a stale body.
+        publish = self.text[self.text.index("Publish the draft"):
+                            self.text.index("Detect the live release")]
+        self.assertIn('--notes-file "docs/release-notes-$TAG.md"', publish)
+        self.assertIn('--notes-file "$notes"', self.text)
 
     def test_requires_a_non_empty_notes_file_before_publishing(self) -> None:
         self.assertIn('notes="docs/release-notes-$TAG.md"', self.text)
@@ -509,22 +584,31 @@ class ReleaseWorkflow(unittest.TestCase):
 
     def test_asserts_the_exact_draft_asset_set(self) -> None:
         # The draft must be exactly the tested package: one asset, still a
-        # draft, and downloaded bytes that hash to the record digest.
+        # draft, and downloaded bytes that hash to the record digest. Pin the
+        # exact comparisons, not only the jq filter, so removing `= true` or
+        # `= "$package"` fails here.
         self.assertIn("[.assets[].name] | sort | join", self.text)
-        self.assertIn("--json isDraft", self.text)
+        self.assertIn('--json isDraft --jq .isDraft)" = true', self.text)
+        self.assertIn("""join(" ")')" = "$package""", self.text)
         self.assertIn(
             'echo "$archive_sha  $RUNNER_TEMP/draft/$package" | sha256sum --check --strict',
             self.text)
 
     def test_rejects_a_substituted_archive_before_and_after_publication(self) -> None:
-        # The tested digests are enforced on the draft asset and again on the
-        # public download; a substituted archive fails either check.
-        # The accepted candidate's copy is extracted once (two path mentions on
-        # the extraction lines), then invoked three times: artifact, draft and
-        # public download.
-        self.assertEqual(
-            self.text.count("verify-deck-candidate.py"), 5, self.text)
+        # The tested digests are enforced on the artifact, the draft asset and
+        # again on the public download; a substituted archive fails any check.
+        # Pin the three invocation lines by their RUNNER_TEMP paths, not by a
+        # count of the filename, so a comment cannot satisfy this.
         self.assertIn('git show "$candidate:tools/verify-deck-candidate.py"', self.text)
+        for path in ('"$package"', '"$RUNNER_TEMP/draft/$package"',
+                     '"$RUNNER_TEMP/public/$package"'):
+            with self.subTest(path=path):
+                self.assertIn(
+                    f'python3 -I "$RUNNER_TEMP/verify-deck-candidate.py" {path}',
+                    self.text)
+        self.assertIn(
+            'echo "$archive_sha  $RUNNER_TEMP/public/$package" | sha256sum --check --strict',
+            self.text)
         self.assertIn("Assert the draft asset set and bytes", self.text)
         self.assertIn("Detect the live release", self.text)
         self.assertLess(
@@ -576,19 +660,26 @@ class ReleaseWorkflow(unittest.TestCase):
         # Only the no-attestations text is retried, the wait is bounded, and a
         # propagation timeout warns and records attestation=unverified instead
         # of failing a correct release.
-        self.assertIn('*"no attestations"*', self.text)
-        self.assertIn("sleep 20", self.text)
-        self.assertIn("gh release verify", self.text)
-        self.assertIn("::warning::", self.text)
-        self.assertIn('echo "attestation=unverified" >> "$GITHUB_OUTPUT"', self.text)
+        live = self.text[self.text.index("Detect the live release"):
+                         self.text.index("Assert the published release is immutable")]
+        self.assertIn('*"no attestations"*', live)
+        self.assertIn("sleep 20", live)
+        self.assertIn("gh release verify", live)
+        self.assertIn("::warning::", live)
+        self.assertIn('echo "attestation=unverified" >> "$GITHUB_OUTPUT"', live)
+        # Both attestation loops share the 30-attempt bound; removing either
+        # bound would make that loop unbounded and kill the job at its timeout.
+        self.assertEqual(live.count('[ "$attempt" -ge 30 ]'), 2)
 
     def test_receipt_reports_the_publication_state(self) -> None:
         for marker in (
             "always()",
             "steps.live.outputs.attestation",
+            "steps.immutable.outcome",
             "steps.stop.outputs.state",
             "LIVE-VERIFIED",
             "LIVE-UNVERIFIED",
+            "LIVE-UNPROVEN",
             "NOT-PUBLISHED",
             "immutable=",
             "attestation=",
@@ -598,12 +689,73 @@ class ReleaseWorkflow(unittest.TestCase):
         # The receipt is the sole writer of the publication state.
         self.assertEqual(self.text.count("publication="), 1)
 
+    def test_receipt_distinguishes_unproven_from_unverified(self) -> None:
+        # Run the receipt's own decision function against each post-publish
+        # outcome, so LIVE-VERIFIED cannot be reached without every proof.
+        block = self.text[self.text.index("Write the publication receipt"):]
+        match = re.search(
+            r"(?ms)^[ \t]*publication_state\(\) \{\n.*?^[ \t]*\}\s*$", block)
+        self.assertIsNotNone(match, "the receipt has no publication_state function")
+        function = match.group(0)
+        bash = shutil.which("bash")
+        self.assertIsNotNone(bash, "bash is required for this control")
+
+        def state(**environment: str) -> str:
+            values = {
+                "PUBLISH_OUTCOME": "",
+                "LIVE_OUTCOME": "",
+                "IMMUTABLE_OUTCOME": "",
+                "ATTESTATION": "",
+                "STOP_STATE": "",
+            }
+            values.update(environment)
+            result = subprocess.run(
+                [bash, "-c", f"set -eu\n{function}\npublication_state\n"],
+                env=dict(os.environ, **values), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.strip()
+
+        cases = {
+            # all-pass: published and every post-publish proof passed.
+            "verified": (
+                dict(PUBLISH_OUTCOME="success", LIVE_OUTCOME="success",
+                     IMMUTABLE_OUTCOME="success", ATTESTATION="verified"),
+                "LIVE-VERIFIED"),
+            # digest/byte mismatch: the live step failed, so never VERIFIED.
+            "mismatch": (
+                dict(PUBLISH_OUTCOME="success", LIVE_OUTCOME="failure",
+                     IMMUTABLE_OUTCOME="success"),
+                "LIVE-UNPROVEN"),
+            # immutability failure: publish succeeded but a proof did not.
+            "immutable-failure": (
+                dict(PUBLISH_OUTCOME="success", LIVE_OUTCOME="success",
+                     IMMUTABLE_OUTCOME="failure", ATTESTATION="verified"),
+                "LIVE-UNPROVEN"),
+            # propagation lag: the only benign "left green" case.
+            "propagation-lag": (
+                dict(PUBLISH_OUTCOME="success", LIVE_OUTCOME="success",
+                     IMMUTABLE_OUTCOME="success", ATTESTATION="unverified"),
+                "LIVE-UNVERIFIED"),
+            # a failed run that left a mutable draft did not publish.
+            "not-published": (
+                dict(PUBLISH_OUTCOME="failure", LIVE_OUTCOME="skipped",
+                     IMMUTABLE_OUTCOME="skipped", STOP_STATE="NOT-PUBLISHED"),
+                "NOT-PUBLISHED"),
+            # published by an earlier run, not proven by this one.
+            "live-unproven": (
+                dict(PUBLISH_OUTCOME="failure", STOP_STATE="LIVE-UNPROVEN"),
+                "LIVE-UNPROVEN"),
+        }
+        for label, (environment, expected) in cases.items():
+            with self.subTest(label=label):
+                self.assertEqual(state(**environment), expected)
+
     def test_pre_publish_stop_reports_not_published(self) -> None:
         block = self.text[self.text.index("Report a pre-publish stop"):
                            self.text.index("Write the publication receipt")]
         # The tag shape is validated before any tag-derived path or gh argument,
         # and the release read is captured so a 404 cannot abort the step.
-        shape = "grep -Eq '^v[0-9]+(\\.[0-9]+)*$'"
+        shape = TAG_SHAPE_GUARD
         self.assertLess(block.index(shape), block.index("gh release view"))
         self.assertIn('if draft="$(gh release view', block)
         self.assertIn('state=NOT-PUBLISHED" >> "$GITHUB_OUTPUT"', block)
@@ -648,7 +800,7 @@ class ReleaseJobGraph(unittest.TestCase):
     """The preflight job gates every lane, and publish repeats only the
     external-state checks after its checkout."""
 
-    SHAPE = "grep -Eq '^v[0-9]+(\\.[0-9]+)*$'"
+    SHAPE = TAG_SHAPE_GUARD
 
     def setUp(self) -> None:
         self.text = WORKFLOW.read_text(encoding="utf-8")
@@ -694,6 +846,40 @@ class ReleaseJobGraph(unittest.TestCase):
     def test_preflight_checkout_is_pinned_and_bounded(self) -> None:
         self.assertIn("persist-credentials: false", self.preflight)
         self.assertIn("timeout-minutes: 5", self.preflight)
+
+    def test_every_tag_guard_is_value_anchored(self) -> None:
+        # All four consumers (preflight, publish, stop, receipt) use the same
+        # anchored bash regex; none keeps the line-matching grep form.
+        self.assertEqual(self.text.count(TAG_SHAPE_GUARD), 4)
+        self.assertNotIn("grep -Eq '^v[0-9]+(\\.[0-9]+)*$'", self.text)
+
+    def test_tag_guard_rejects_a_newline(self) -> None:
+        # A free-form dispatch value cannot forge a summary line: the anchored
+        # regex matches the whole value, so the embedded newline fails it.
+        match = re.search(r"\[\[ \$TAG =~ (\S+) \]\]", self.text)
+        self.assertIsNotNone(match)
+        regex = match.group(1)
+        bash = shutil.which("bash")
+        self.assertIsNotNone(bash, "bash is required for this control")
+
+        def guarded(tag: str) -> int:
+            script = (
+                f"TAG={tag}\n"
+                f"if ! [[ $TAG =~ {regex} ]]; then exit 1; fi\n"
+                "exit 0\n")
+            return subprocess.run(
+                [bash, "-c", script], capture_output=True, text=True).returncode
+
+        self.assertEqual(guarded("v1.5"), 0)
+        self.assertEqual(guarded("$'v1.5\\npublication=LIVE-VERIFIED'"), 1)
+
+    def test_preflight_refuses_a_run_that_is_not_from_the_tag(self) -> None:
+        # A dispatch from main runs preflight, so the ref check must fail there
+        # before the checkout rather than after every gate.
+        self.assertIn('test "$GITHUB_REF" = "refs/tags/$TAG"', self.preflight)
+        self.assertLess(
+            self.preflight.index('test "$GITHUB_REF" = "refs/tags/$TAG"'),
+            self.preflight.index("actions/checkout"))
 
 
 class ProviderManifestTemplate(unittest.TestCase):

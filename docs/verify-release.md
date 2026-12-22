@@ -33,6 +33,15 @@ record are the proof.
 A digest or byte mismatch is a real defect: the published bytes are not the
 recorded ones, and the release must be investigated before anyone relies on it.
 
+The workflow's publication receipt names the case. `LIVE-VERIFIED` means the
+public bytes matched and every post-publish proof passed. `LIVE-UNVERIFIED` is
+the propagation delay below: the bytes matched and only the attestation was
+late, so the run is left green. `LIVE-UNPROVEN` means the release is live but at
+least one proof did not pass, such as a digest or byte mismatch or a failed
+immutability assertion; the run is red, and the release must not be recorded as
+published. `NOT-PUBLISHED` means the run did not publish and left the mutable
+draft in place.
+
 A `no attestations` result after a long wait is a propagation delay, not
 tampering. Report it and do not re-cut the release. The release attestation has
 no published availability guarantee, and the workflow already retries before it
