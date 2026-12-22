@@ -37,6 +37,11 @@ case "${1:-}" in
             printf '%s\n' "The public history check could not find a merge base for $2 and HEAD." >&2
             exit 1
         }
+        # A criss-cross history prints one merge base per line; keep the first
+        # (over-scanning one base is safe) so the revision stays well formed.
+        # Capture the full output first: piping git through head would hide a
+        # merge-base failure behind head's exit status and fail open.
+        merge_base=$(printf '%s\n' "$merge_base" | head -n1)
         revision="$merge_base..$head"
         ;;
     *) printf '%s\n' "Usage: $0 --index | --history <commit> | --base <commit>" >&2; exit 2 ;;
