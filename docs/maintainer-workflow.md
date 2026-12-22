@@ -41,3 +41,17 @@ natural delivery points, such as a verified player-visible fix or a newly
 qualified host route. Use CI artifacts for intermediate builds. Build release
 bytes once, run the appropriate host checks on those bytes, and include the
 checksum, provenance, license notices, supported scope and rollback steps.
+
+### The cheap gate
+
+The `cheap-gate` job runs the cheap checks before every expensive lane: the LF
+check, the public-tree index check, actionlint, and the release closeout,
+release input and replay-scene tests. A failure there skips the builds, so a
+broken tree costs seconds instead of minutes. Run `sh tools/cheap-gate.sh`
+locally to get the same checks.
+
+actionlint is forward hygiene only. It lints the workflow YAML and the `run:`
+shell from the current tree, but it does not catch the v1.6 CRLF class and is
+not evidence that the gate is secure. Treat a green lint as one cheap check,
+not a security guarantee.
+

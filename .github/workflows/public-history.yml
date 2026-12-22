@@ -32,6 +32,20 @@ jobs:
           persist-credentials: false
       - name: Verify the candidate checkout
         run: test "$(git rev-parse HEAD)" = "$CHECKED_SHA"
+      - name: Install actionlint 1.7.12
+        run: |
+          set -eu
+          asset=actionlint_1.7.12_linux_amd64.tar.gz
+          curl -fsSLo "$RUNNER_TEMP/$asset" "https://github.com/rhysd/actionlint/releases/download/v1.7.12/$asset"
+          ( cd "$RUNNER_TEMP" && sha256sum --check --strict "$GITHUB_WORKSPACE/ci/actionlint-1.7.12.sha256" )
+          tar -xzf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP" actionlint
+          mkdir -p "$RUNNER_TEMP/bin"
+          install -m 0755 "$RUNNER_TEMP/actionlint" "$RUNNER_TEMP/bin/actionlint"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Assert shellcheck is present
+        run: |
+          command -v shellcheck
+          shellcheck --version
       - name: Run the cheap checks
         run: sh tools/cheap-gate.sh
 

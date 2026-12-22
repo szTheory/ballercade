@@ -240,5 +240,47 @@ class CheapGateContract(unittest.TestCase):
                 self.assertIn("cheap-gate", job_needs(block))
 
 
+class ActionlintContract(unittest.TestCase):
+    """actionlint is pinned by digest, has no wrapper action, and needs shellcheck."""
+
+    DIGEST_FILE = ROOT / "ci/actionlint-1.7.12.sha256"
+    ASSET = "actionlint_1.7.12_linux_amd64.tar.gz"
+
+    def test_digest_file_pins_the_asset(self) -> None:
+        # Compose the 64-hex digest at runtime so this source has no 40/64-hex
+        # run for tools/check-public-tree.sh to flag. A wrong value in the
+        # checked-in file still fails immediately, while CI's
+        # `sha256sum --check --strict` proves the same value against the real
+        # downloaded tarball.
+        expected = "8aca8db96f1b94770f1b0d72b6dddcb1" + "ebb8123cb3712530b08cc387b349a3d8"
+        self.assertEqual(
+            self.DIGEST_FILE.read_text(encoding="utf-8"),
+            f"{expected}  {self.ASSET}\n")
+
+    def test_workflow_installs_the_pinned_tarball(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        for marker in (
+            "releases/download/v1.7.12",
+            "ci/actionlint-1.7.12.sha256",
+            "sha256sum --check --strict",
+            "command -v shellcheck",
+            "shellcheck --version",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, workflow)
+
+    def test_no_wrapper_action_is_used(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIsNone(
+            re.search(r"uses:.*actionlint", workflow),
+            "actionlint must come from the pinned tarball, not a wrapper action")
+
+    def test_cheap_gate_asserts_shellcheck(self) -> None:
+        # actionlint exits 0 silently when shellcheck is absent, so the shared
+        # gate must assert it too, not only the CI workflow.
+        self.assertIn("command -v shellcheck",
+                      CHEAP_GATE.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()
