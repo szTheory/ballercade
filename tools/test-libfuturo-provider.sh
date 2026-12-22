@@ -337,7 +337,17 @@ cadence_header_sha=$(sha256_file src/host/ballercade_cadence.h)
 machine_sha=$(sha256_file src/machine/machine.c)
 machine_header_sha=$(sha256_file src/machine/machine_internal.h)
 public_header_sha=$(sha256_file include/ballercade.h)
-z80_header="$build_dir/_deps/chips/z80.h"
+# The pinned header lives in the shared cache CMakeLists.txt resolves, not in a
+# per-build _deps directory any more.
+if [ -n "${BALLERCADE_DEPS_CACHE:-}" ]; then
+    z80_header="$BALLERCADE_DEPS_CACHE/chips/z80.h"
+elif [ -n "${XDG_CACHE_HOME:-}" ]; then
+    z80_header="$XDG_CACHE_HOME/ballercade/deps/chips/z80.h"
+elif [ -n "${LOCALAPPDATA:-}" ]; then
+    z80_header="$LOCALAPPDATA/ballercade/deps/chips/z80.h"
+else
+    z80_header="${HOME:-}/.cache/ballercade/deps/chips/z80.h"
+fi
 z80_actual_sha=$(sha256_file "$z80_header")
 [ "$z80_actual_sha" = "$z80_sha" ] || fail "the vendored Z80 header digest changed"
 boot_sha=$(sha256_file "$consumer_project/boot.bin")
