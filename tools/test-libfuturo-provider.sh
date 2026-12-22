@@ -338,12 +338,18 @@ machine_sha=$(sha256_file src/machine/machine.c)
 machine_header_sha=$(sha256_file src/machine/machine_internal.h)
 public_header_sha=$(sha256_file include/ballercade.h)
 # The pinned header lives in the shared cache CMakeLists.txt resolves, not in a
-# per-build _deps directory any more.
+# per-build _deps directory any more. Mirror its precedence exactly: LOCALAPPDATA
+# is a Windows-only fallback, so a non-Windows host that happens to set it still
+# resolves $HOME/.cache, as CMake does.
+case "$(uname -s 2>/dev/null || true)" in
+    MINGW*|MSYS*|CYGWIN*) windows=1 ;;
+    *) windows=0 ;;
+esac
 if [ -n "${BALLERCADE_DEPS_CACHE:-}" ]; then
     z80_header="$BALLERCADE_DEPS_CACHE/chips/z80.h"
 elif [ -n "${XDG_CACHE_HOME:-}" ]; then
     z80_header="$XDG_CACHE_HOME/ballercade/deps/chips/z80.h"
-elif [ -n "${LOCALAPPDATA:-}" ]; then
+elif [ "$windows" = 1 ] && [ -n "${LOCALAPPDATA:-}" ]; then
     z80_header="$LOCALAPPDATA/ballercade/deps/chips/z80.h"
 else
     z80_header="${HOME:-}/.cache/ballercade/deps/chips/z80.h"
