@@ -37,7 +37,10 @@ MOVED_TESTS = (
 
 # Suites the cheap gate runs that the test_release_*.py glob below would not
 # see. Each must be named in tools/cheap-gate.sh or it has no CI coverage.
-GUARDED_SUITES = ("test_branch_policy.py", "test_stuck_drafts.py")
+# test_workflow_contract.py cannot guard itself, so tests/test_branch_policy.py
+# names it instead.
+GUARDED_SUITES = ("test_branch_policy.py", "test_stuck_drafts.py",
+                  "test_replay_scene.py")
 
 
 def workflow_jobs(text: str) -> dict[str, list[str]]:
@@ -409,6 +412,41 @@ class TestInventoryChecker(unittest.TestCase):
         result = self.run_checker(report, ["a"])
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("has no name attribute", result.stderr)
+
+
+class MutationPropagation(unittest.TestCase):
+    """The mutation overrides exist to prove failure propagation; exercise it."""
+
+    def run_mutation_only(self, magic_exit: int,
+                          controls_exit: int) -> subprocess.CompletedProcess:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        scripts = {}
+        for name, status in (("magic", magic_exit), ("controls", controls_exit)):
+            script = root / f"{name}.sh"
+            script.write_text(f"#!/bin/sh\nexit {status}\n", encoding="utf-8")
+            script.chmod(0o755)
+            scripts[name] = script
+        environment = dict(os.environ)
+        environment["BALLERCADE_MAGIC_MUTATION"] = str(scripts["magic"])
+        environment["BALLERCADE_CONTROLS_MUTATION"] = str(scripts["controls"])
+        return subprocess.run(
+            [shutil.which("sh"), str(ROOT / "tools/test-public.sh"),
+             "--mutation-only"],
+            cwd=ROOT, env=environment, capture_output=True, text=True)
+
+    def test_a_failing_script_turns_the_lane_red(self) -> None:
+        # The gate's central claim is that a surviving mutant turns the lane
+        # red; without this control the propagation plumbing is untested.
+        result = self.run_mutation_only(0, 1)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("magic=0 controls=1", result.stderr)
+
+    def test_both_scripts_passing_is_green(self) -> None:
+        result = self.run_mutation_only(0, 0)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Public mutation gate passed", result.stdout)
 
 
 if __name__ == "__main__":

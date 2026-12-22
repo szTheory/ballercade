@@ -213,7 +213,7 @@ class PolicyCase(unittest.TestCase):
 class ContextChecker(unittest.TestCase):
     """A required context with no pull_request producer is red, without a token."""
 
-    def test_planted_missing_context_is_refused(self) -> None:
+    def run_checker(self, mutate=None) -> subprocess.CompletedProcess:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -225,18 +225,51 @@ class ContextChecker(unittest.TestCase):
         for path in WORKFLOWS.glob("*.yml"):
             shutil.copy(path, root / ".github/workflows" / path.name)
         policy = json.loads(POLICY.read_text(encoding="utf-8"))
-        for rule in policy["rules"]:
-            if rule["type"] == "required_status_checks":
-                rule["parameters"]["required_status_checks"].append(
-                    {"context": "ghost-check", "integration_id": 15368})
+        if mutate is not None:
+            mutate(policy)
         (root / "ci/branch-policy.ruleset.json").write_text(
             json.dumps(policy), encoding="utf-8")
-        result = subprocess.run(
+        return subprocess.run(
             [sys.executable, "-I",
              str(root / "tools/check-branch-policy-contexts.py")],
             capture_output=True, text=True)
+
+    def test_planted_missing_context_is_refused(self) -> None:
+        def mutate(policy: dict) -> None:
+            for rule in policy["rules"]:
+                if rule["type"] == "required_status_checks":
+                    rule["parameters"]["required_status_checks"].append(
+                        {"context": "ghost-check", "integration_id": 15368})
+
+        result = self.run_checker(mutate)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("ghost-check", result.stderr)
+
+    def test_evaluate_enforcement_is_refused(self) -> None:
+        # `evaluate` reports checks without blocking a merge, so every other
+        # policy assertion can pass while main is unprotected.
+        def mutate(policy: dict) -> None:
+            policy["enforcement"] = "evaluate"
+
+        result = self.run_checker(mutate)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("enforcement", result.stderr)
+
+    def test_tag_target_is_refused(self) -> None:
+        def mutate(policy: dict) -> None:
+            policy["target"] = "tag"
+
+        result = self.run_checker(mutate)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("target", result.stderr)
+
+    def test_wrong_default_branch_condition_is_refused(self) -> None:
+        def mutate(policy: dict) -> None:
+            policy["conditions"]["ref_name"]["include"] = ["refs/heads/main"]
+
+        result = self.run_checker(mutate)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("~DEFAULT_BRANCH", result.stderr)
 
 
 class CheckMode(PolicyCase):
@@ -299,6 +332,15 @@ class CheckMode(PolicyCase):
 
 
 class ApplyMode(PolicyCase):
+    def test_missing_merge_setting_is_a_usage_error(self) -> None:
+        # An absent setting used to render as `-F allow_squash_merge=none`,
+        # which the API rejects for a boolean field.
+        self.fixture("settings.json", {"allow_merge_commit": True,
+                                       "allow_rebase_merge": False})
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("not a boolean", result.stderr)
+
     def test_second_apply_issues_no_post(self) -> None:
         self.fixture("rulesets.json", [])
         first = self.run_tool()
@@ -343,6 +385,11 @@ class ApplyMode(PolicyCase):
         self.assertIn("-X DELETE", text)
         self.assertIn("branches/main/protection", text)
         self.assertIn("--input", text)
+        # Protection is restored before the ruleset is deleted, so a failed
+        # restore never leaves main unprotected, and the delete tolerates an
+        # already-removed ruleset so the rollback is re-runnable.
+        self.assertLess(text.index("-X PUT"), text.index("-X DELETE"))
+        self.assertIn('*"HTTP 404"*)', text)
 
     def test_unknown_protection_field_refuses_without_delete(self) -> None:
         self.modes["STUB_PROTECTION"] = self.fixture(
@@ -351,6 +398,35 @@ class ApplyMode(PolicyCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("unknown protection field", result.stderr)
         self.assertNotIn("-X DELETE", self.calls_text())
+
+    def test_restriction_entries_are_saved_as_put_strings(self) -> None:
+        # The GET returns restriction entries as objects ({login}, {slug}); the
+        # classic-protection PUT takes arrays of strings. A saved body that keeps
+        # the objects is rejected by the API, so the projection must flatten it.
+        body = realistic_protection()
+        body["restrictions"] = {
+            "users": [{"login": "octocat"}],
+            "teams": [{"slug": "core-team"}],
+            "apps": [{"slug": "ci-app"}],
+        }
+        body["required_pull_request_reviews"]["dismissal_restrictions"] = {
+            "users": [{"login": "octocat"}],
+            "teams": [{"slug": "core-team"}],
+            "apps": [{"slug": "ci-app"}],
+        }
+        self.modes["STUB_PROTECTION"] = self.fixture("protection.json", body)
+        self.modes["STUB_DELETE"] = self.fixture("delete.json", {})
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        saved = next((self.repo / ".local/branch-policy").glob(
+            "classic-protection-*.json"))
+        saved_body = json.loads(saved.read_text(encoding="utf-8"))
+        expected = {"users": ["octocat"], "teams": ["core-team"],
+                    "apps": ["ci-app"]}
+        self.assertEqual(saved_body["restrictions"], expected)
+        self.assertEqual(
+            saved_body["required_pull_request_reviews"]["dismissal_restrictions"],
+            expected)
 
     def test_signatures_enabled_adds_the_rollback_post(self) -> None:
         body = realistic_protection()
@@ -363,6 +439,27 @@ class ApplyMode(PolicyCase):
         text = rollback.read_text(encoding="utf-8")
         self.assertIn("-X POST", text)
         self.assertIn("required_signatures", text)
+
+    def test_generated_rollback_is_re_runnable(self) -> None:
+        # The rollback restores protection first, then deletes the ruleset. A
+        # second run sees the ruleset already gone (404) and must still pass.
+        self.modes["STUB_PROTECTION"] = self.fixture(
+            "protection.json", realistic_protection())
+        self.modes["STUB_DELETE"] = self.fixture("delete.json", {})
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        rollback = next((self.repo / ".local/branch-policy").glob("rollback-*.sh"))
+        self.modes["STUB_DELETE"] = "404"
+        environment = dict(self.environment)
+        environment.update(self.modes)
+        environment["STUB_DIR"] = str(self.fixtures)
+        environment["STUB_CALLS"] = str(self.calls)
+        for attempt in range(2):
+            executed = subprocess.run(
+                [shutil.which("sh"), str(rollback)],
+                cwd=self.repo, env=environment, capture_output=True, text=True)
+            self.assertEqual(executed.returncode, 0,
+                             f"attempt {attempt}: {executed.stdout}{executed.stderr}")
 
     def test_legacy_delete_follows_the_verified_gets(self) -> None:
         self.modes["STUB_PROTECTION"] = self.fixture(
@@ -457,6 +554,36 @@ class PreflightPolicy(PolicyCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("skipped: sh not available", result.stderr)
         self.assertIn("OK: v1.5 is ready to tag", result.stdout)
+
+    def test_gh_absent_skips_the_policy_check(self) -> None:
+        # `sh` is present, so before the fix the preflight ran the apply tool,
+        # which refuses without gh; the documented gh-absent skip was dead.
+        self.link("git")
+        self.link("sh")
+        (self.bin / "gh").unlink()
+        self.environment["PATH"] = str(self.bin)
+        result = self.run_preflight()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("skipped: gh not available", result.stderr)
+        self.assertIn("OK: v1.5 is ready to tag", result.stdout)
+
+
+class ToolPermissions(unittest.TestCase):
+    """The docs invoke the tool directly, so the file must be executable."""
+
+    def test_apply_tool_is_executable(self) -> None:
+        self.assertTrue(os.access(TOOL, os.X_OK),
+                        "tools/apply-branch-policy.sh must be mode 100755")
+
+
+class CheapGateGuards(unittest.TestCase):
+    """test_workflow_contract.py cannot guard itself, so this suite does."""
+
+    def test_workflow_contract_suite_is_named_in_the_cheap_gate(self) -> None:
+        # Deleting its gate line would remove the suite that guards every other
+        # guarded suite, so a different always-running suite must name it.
+        gate = (ROOT / "tools/cheap-gate.sh").read_text(encoding="utf-8")
+        self.assertIn("tests/test_workflow_contract.py", gate)
 
 
 if __name__ == "__main__":

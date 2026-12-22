@@ -52,10 +52,17 @@ file(SHA256 "${BALLERCADE_Z80_HEADER}" BALLERCADE_Z80_ACTUAL_SHA256)
 if(NOT BALLERCADE_Z80_ACTUAL_SHA256 STREQUAL BALLERCADE_Z80_SHA256)
   message(FATAL_ERROR "Pinned chips/z80.h hash mismatch: ${BALLERCADE_Z80_ACTUAL_SHA256}")
 endif()
+# The path is passed as a -D argument instead of being baked into the script:
+# on Windows the LOCALAPPDATA fallback yields a backslash path, and CMake does
+# not escape backslashes when it writes file contents, so an embedded path would
+# make `cmake -P` fail with "Invalid character escape '\U'". An argument is
+# never re-parsed, so the path survives verbatim.
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/verify_z80.cmake"
-  "file(SHA256 \"${BALLERCADE_Z80_HEADER}\" actual)\nif(NOT actual STREQUAL \"${BALLERCADE_Z80_SHA256}\")\n  message(FATAL_ERROR \"Pinned chips/z80.h hash mismatch: \${actual}\")\nendif()\n")
+  "if(NOT DEFINED HEADER)\n  message(FATAL_ERROR \"HEADER was not configured\")\nendif()\nfile(SHA256 \"\${HEADER}\" actual)\nif(NOT actual STREQUAL \"${BALLERCADE_Z80_SHA256}\")\n  message(FATAL_ERROR \"Pinned chips/z80.h hash mismatch: \${actual}\")\nendif()\n")
 add_custom_target(ballercade_verify_z80 ALL
-  COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_BINARY_DIR}/verify_z80.cmake"
+  COMMAND "${CMAKE_COMMAND}"
+    "-DHEADER=${BALLERCADE_Z80_HEADER}"
+    -P "${CMAKE_CURRENT_BINARY_DIR}/verify_z80.cmake"
   VERBATIM)
 
 add_library(ballercade_machine STATIC src/machine/machine.c)

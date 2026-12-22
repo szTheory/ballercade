@@ -104,6 +104,21 @@ def required_contexts(policy: dict) -> list[str]:
 
 def policy_problems(policy: dict) -> list[str]:
     problems: list[str] = []
+    # Without these, a pull request that flips enforcement to `evaluate` (or
+    # retargets the ruleset at tags) would stop enforcing main while every
+    # merge-method, review-count and context check still passed.
+    if policy.get("target") != "branch":
+        problems.append(
+            f"target is {policy.get('target')!r}, expected 'branch'")
+    if policy.get("enforcement") != "active":
+        problems.append(
+            f"enforcement is {policy.get('enforcement')!r}, expected 'active'")
+    include = ((policy.get("conditions") or {}).get("ref_name") or {}).get(
+        "include")
+    if include != ["~DEFAULT_BRANCH"]:
+        problems.append(
+            f"conditions.ref_name.include is {include!r}, "
+            "expected ['~DEFAULT_BRANCH']")
     rules = policy.get("rules") or []
     types = [rule.get("type") for rule in rules]
 

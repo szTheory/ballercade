@@ -31,11 +31,14 @@ def fail(message: str, code: int = 1) -> "NoReturn":
     raise SystemExit(code)
 
 
-def gh_api(path: str):
+def gh_api(path: str, *options: str):
     """One JSON read per object, parsed here; only HTTP 404 is an absence."""
-    result = subprocess.run(
-        ["gh", "api", path], capture_output=True, text=True,
-    )
+    try:
+        result = subprocess.run(
+            ["gh", "api", *options, path], capture_output=True, text=True,
+        )
+    except FileNotFoundError:
+        fail("REFUSE: gh is not installed", 1)
     if result.returncode != 0:
         if "HTTP 404" in result.stderr:
             return ABSENT
@@ -46,12 +49,32 @@ def gh_api(path: str):
         fail(f"cannot parse {path}: {error}", 2)
 
 
+def flatten_pages(value):
+    """Flatten `gh api --paginate --slurp`, which wraps each array page in a list.
+
+    A single page still arrives as a one-element list of pages, so flatten one
+    level either way; a flat list (no slurp) passes through unchanged.
+    """
+    if not isinstance(value, list):
+        return value
+    flattened = []
+    for page in value:
+        if isinstance(page, list):
+            flattened.extend(page)
+        else:
+            flattened.append(page)
+    return flattened
+
+
 def repository() -> str:
-    result = subprocess.run(
-        ["gh", "repo", "view", "--json", "nameWithOwner", "-q",
-         ".nameWithOwner"],
-        capture_output=True, text=True,
-    )
+    try:
+        result = subprocess.run(
+            ["gh", "repo", "view", "--json", "nameWithOwner", "-q",
+             ".nameWithOwner"],
+            capture_output=True, text=True,
+        )
+    except FileNotFoundError:
+        fail("REFUSE: gh is not installed", 1)
     if result.returncode != 0:
         fail(f"REFUSE: gh cannot resolve the repository: {result.stderr.strip()}")
     name = result.stdout.strip()
@@ -89,7 +112,11 @@ def main() -> int:
         fail("REFUSE: drafts are invisible to this token (permissions.push is "
              "not true); grant contents: write so an empty list means none.")
 
-    releases = gh_api(f"repos/{name}/releases?per_page=100")
+    # Read every page: a single unpaginated read would silently ignore a stale
+    # draft beyond the first 100 releases and still print OK. --slurp wraps the
+    # pages, so flatten them before trusting the list.
+    releases = flatten_pages(gh_api(
+        f"repos/{name}/releases?per_page=100", "--paginate", "--slurp"))
     if releases is ABSENT:
         fail(f"REFUSE: cannot read repos/{name}/releases.")
     if not isinstance(releases, list):

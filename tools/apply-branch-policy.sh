@@ -63,7 +63,10 @@ if [ ! -f "$policy" ]; then
 fi
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/ballercade-branch-policy.XXXXXX")
-trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 needs_admin() {
     printf '%s\n' "REFUSE: this needs a repo admin token: $1" >&2
@@ -100,39 +103,31 @@ else
     exit 1
 fi
 
-settings_drift=$(python3 -I - "$settings" <<'PY'
-import json
-import sys
-
-try:
-    body = json.load(open(sys.argv[1], encoding="utf-8"))
-except (OSError, json.JSONDecodeError) as error:
-    print(f"cannot parse the repository settings: {error}", file=sys.stderr)
-    sys.exit(2)
-want = {"allow_merge_commit": True, "allow_squash_merge": False,
-        "allow_rebase_merge": False}
-for key, value in want.items():
-    if body.get(key) is not value:
-        print(f"merge settings {key}: checked-in {value!r}, live {body.get(key)!r}")
-PY
-) || exit 2
-
-originals=$(python3 -I - "$settings" <<'PY'
-import json
-import sys
-
-try:
-    body = json.load(open(sys.argv[1], encoding="utf-8"))
-except (OSError, json.JSONDecodeError) as error:
-    print(f"cannot parse the repository settings: {error}", file=sys.stderr)
-    sys.exit(2)
-print(" ".join(
-    f"-F {key}={str(body.get(key)).lower()}"
-    for key in ("allow_merge_commit", "allow_squash_merge", "allow_rebase_merge")))
-PY
-) || exit 2
-
 if [ "$mode" = apply ]; then
+    # Capture the live values for the rollback before changing them. An absent
+    # setting must not silently become the string "none", which the API rejects
+    # for a boolean field.
+    originals=$(python3 -I - "$settings" <<'PY'
+import json
+import sys
+
+try:
+    body = json.load(open(sys.argv[1], encoding="utf-8"))
+except (OSError, json.JSONDecodeError) as error:
+    print(f"cannot parse the repository settings: {error}", file=sys.stderr)
+    sys.exit(2)
+values = {}
+for key in ("allow_merge_commit", "allow_squash_merge", "allow_rebase_merge"):
+    value = body.get(key)
+    if not isinstance(value, bool):
+        print(f"merge setting {key} is {value!r}, not a boolean", file=sys.stderr)
+        sys.exit(2)
+    values[key] = value
+print(" ".join(
+    f"-F {key}={str(value).lower()}" for key, value in values.items()))
+PY
+) || exit 2
+
     if gh api -X PATCH "repos/$repo" \
         -F allow_merge_commit=true -F allow_squash_merge=false \
         -F allow_rebase_merge=false >"$tmp/out" 2>"$tmp/stderr"; then
@@ -238,6 +233,23 @@ PY
 # ---- check mode -----------------------------------------------------------
 
 if [ "$mode" = check ]; then
+    settings_drift=$(python3 -I - "$settings" <<'PY'
+import json
+import sys
+
+try:
+    body = json.load(open(sys.argv[1], encoding="utf-8"))
+except (OSError, json.JSONDecodeError) as error:
+    print(f"cannot parse the repository settings: {error}", file=sys.stderr)
+    sys.exit(2)
+want = {"allow_merge_commit": True, "allow_squash_merge": False,
+        "allow_rebase_merge": False}
+for key, value in want.items():
+    if body.get(key) is not value:
+        print(f"merge settings {key}: checked-in {value!r}, live {body.get(key)!r}")
+PY
+) || exit 2
+
     drift=""
     if [ -n "$settings_drift" ]; then
         drift="$settings_drift"
@@ -454,7 +466,9 @@ if reviews:
                     problems.append(
                         f"dismissal_restrictions {kind} entry has no {identity}")
                     continue
-                values.append({identity: entry[identity]})
+                # The PUT expects logins/slugs as strings; the GET returns
+                # objects ({login}, {slug}), so flatten each one.
+                values.append(entry[identity])
             converted[kind] = values
         out["dismissal_restrictions"] = converted
         allowances = reviews.get("bypass_pull_request_allowances") or {}
@@ -482,7 +496,9 @@ if restrictions:
                     problems.append(
                         f"restrictions {kind} entry has no {identity}")
                     continue
-                values.append({identity: entry[identity]})
+                # The PUT expects logins/slugs as strings; the GET returns
+                # objects ({login}, {slug}), so flatten each one.
+                values.append(entry[identity])
             converted[kind] = values
         projected["restrictions"] = converted
 
@@ -543,6 +559,46 @@ if rsc is not None:
             problems.append("required_status_checks.checks is not a list")
 
 
+def string_lists(value, label):
+    """The PUT takes logins/slugs as strings, never GET-shaped objects."""
+    if value is None:
+        return
+    if not isinstance(value, dict):
+        problems.append(f"{label} is not an object")
+        return
+    for kind in ("users", "teams", "apps"):
+        entries = value.get(kind)
+        if not isinstance(entries, list):
+            problems.append(f"{label}.{kind} is not a list")
+            continue
+        for entry in entries:
+            if not isinstance(entry, str):
+                problems.append(f"{label}.{kind} entry is not a string")
+
+
+reviews = body.get("required_pull_request_reviews")
+if reviews is not None:
+    if not isinstance(reviews, dict):
+        problems.append("required_pull_request_reviews is not an object")
+    else:
+        for field in ("dismiss_stale_reviews", "require_code_owner_reviews",
+                      "require_last_push_approval"):
+            if field in reviews and not isinstance(reviews[field], bool):
+                problems.append(
+                    f"required_pull_request_reviews.{field} is not a boolean")
+        count = reviews.get("required_approving_review_count")
+        if count is not None and (
+                not isinstance(count, int) or isinstance(count, bool)):
+            problems.append(
+                "required_pull_request_reviews.required_approving_review_count "
+                "is not an integer")
+        string_lists(reviews.get("dismissal_restrictions"),
+                     "dismissal_restrictions")
+        string_lists(reviews.get("bypass_pull_request_allowances"),
+                     "bypass_pull_request_allowances")
+string_lists(body.get("restrictions"), "restrictions")
+
+
 def keys_of(value):
     if isinstance(value, dict):
         for key, child in value.items():
@@ -571,16 +627,30 @@ fi
 rollback="$save_dir/rollback-$stamp.sh"
 {
     printf '%s\n' '#!/bin/sh' 'set -eu' \
-        '# Roll back the main branch policy applied by tools/apply-branch-policy.sh.'
-    printf 'gh api -X DELETE "repos/%s/rulesets/%s"\n' "$repo" "$ruleset_id"
-    printf 'gh api -X PATCH "repos/%s" %s\n' "$repo" "$originals"
+        '# Roll back the main branch policy applied by tools/apply-branch-policy.sh.' \
+        '# Restore classic protection first: the ruleset is stricter, so the two' \
+        '# can overlap, and a failed restore must never leave main unprotected.'
     printf 'gh api -X PUT "repos/%s/branches/main/protection" --input "%s"\n' \
         "$repo" "$saved"
+    if [ "$(cat "$signature_file")" = true ]; then
+        printf 'gh api -X POST "repos/%s/branches/main/protection/required_signatures"\n' \
+            "$repo"
+    fi
+    printf 'gh api -X PATCH "repos/%s" %s\n' "$repo" "$originals"
+    # The ruleset may already be gone: a 404 means a previous run finished the
+    # delete, so only any other failure is fatal. This makes the rollback
+    # re-runnable after a partial failure.
+    # The rollback script must contain a literal $out; do not expand it here.
+    # shellcheck disable=SC2016
+    printf '%s\n' \
+        '# A 404 here means the ruleset is already gone; re-running is safe.' \
+        'if ! out=$(gh api -X DELETE "repos/'"$repo"'/rulesets/'"$ruleset_id"'" 2>&1); then' \
+        '    case "$out" in' \
+        '        *"HTTP 404"*) : ;;' \
+        '        *) printf "%s\n" "$out" >&2; exit 1 ;;' \
+        '    esac' \
+        'fi'
 } >"$rollback"
-if [ "$(cat "$signature_file")" = true ]; then
-    printf 'gh api -X POST "repos/%s/branches/main/protection/required_signatures"\n' \
-        "$repo" >>"$rollback"
-fi
 
 if ! sh -n "$rollback"; then
     printf '%s\n' 'REFUSE: the generated rollback script is not valid sh; leaving the protection in place.' >&2

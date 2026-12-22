@@ -75,10 +75,13 @@ def git(repo: Path, *arguments: str) -> str:
 
 def gh_api(github_repo: str, path: str):
     """One JSON read per object, parsed here; only HTTP 404 is an absence."""
-    result = subprocess.run(
-        ["gh", "api", f"repos/{github_repo}/{path}"],
-        capture_output=True, text=True,
-    )
+    try:
+        result = subprocess.run(
+            ["gh", "api", f"repos/{github_repo}/{path}"],
+            capture_output=True, text=True,
+        )
+    except FileNotFoundError:
+        fail("REFUSE: gh is not installed")
     if result.returncode != 0:
         if "HTTP 404" in result.stderr:
             return ABSENT
@@ -192,12 +195,17 @@ def local(args) -> None:
         raise SystemExit(checked.returncode)
 
     # POL-03: the live branch policy must match the checked-in ruleset. A 403 is
-    # a refusal, not a skip; only a genuinely absent sh is the documented skip,
-    # because the ci mode stays authoritative for the published-state checks.
+    # a refusal, not a skip; only a genuinely absent sh or gh is the documented
+    # skip, because the ci mode stays authoritative for the published-state
+    # checks. The tool refuses without gh, so gate on gh too rather than letting
+    # it fail before the documented skip can be reached.
     policy = repo / "tools/apply-branch-policy.sh"
     shell = shutil.which("sh")
+    gh = shutil.which("gh")
     if shell is None:
         print("skipped: sh not available", file=sys.stderr)
+    elif gh is None:
+        print("skipped: gh not available", file=sys.stderr)
     else:
         checked_policy = subprocess.run(
             [shell, str(policy), "--check"],
@@ -223,8 +231,11 @@ def local(args) -> None:
     else:
         print(f"skipped: no closeout suite in {repo}", file=sys.stderr)
 
-    if shutil.which("gh") is None:
-        print("skipped: gh not available", file=sys.stderr)
+    if gh is None:
+        # When the policy check above already reported the absent gh, do not
+        # repeat it; when sh was the absent tool, report gh here.
+        if shell is None:
+            print("skipped: gh not available", file=sys.stderr)
     else:
         # A temp tree has no GitHub remote; that is a documented skip, because
         # the ci mode remains the authoritative published-state check.
