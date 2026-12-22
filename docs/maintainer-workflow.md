@@ -32,8 +32,30 @@ that gate runnable from a clean public checkout.
 
 Pull requests run on Linux only. macOS and Windows must pass before a release,
 and run weekly when main has changed. Publish only through the Release workflow:
-push the tag, create a draft release for it with the Linux package built from
-that commit, then run the workflow from the tag. Publishing the draft by hand skips the platform checks.
+push the tag and the workflow is the single approval. It runs `preflight`, then
+`gates` and `platforms`, then `publish`, which reconciles a draft left by an
+earlier run, proves the bytes before publishing, and verifies the live release
+afterwards. Publishing the draft by hand skips the platform checks.
+
+Before cutting a tag, run the local preflight:
+
+    python3 -I tools/release-preflight.py --mode local --tag <tag>
+
+It refuses a missing record or notes file, a status other than `accepted`, a
+candidate that is not an ancestor of the intended commit, a changed package
+input, an already-published release and an existing origin tag.
+
+Immutable releases are enabled on this repository. `GITHUB_TOKEN` cannot change
+the setting, so the workflow only observes it: after publish it asserts
+`gh release view <tag> --json isImmutable` reports `true`. A bad immutable
+publication needs a new version, not a re-tag, because deleting the release
+tombstones the tag name and it cannot be reused.
+
+The workflow writes a publication receipt to its job summary. `LIVE-VERIFIED`
+means the release is live and its attestation verified. `LIVE-UNVERIFIED` means
+the release is live but the attestation had not propagated yet; that is reported
+and left green. A digest or byte mismatch is red. See
+[verify a release](verify-release.md) for the operator commands.
 
 Publish an experimental prerelease as soon as the first installable artifact
 passes its documented acceptance checks. Publish subsequent versions at
@@ -46,9 +68,9 @@ checksum, provenance, license notices, supported scope and rollback steps.
 
 The `cheap-gate` job runs the cheap checks before every expensive lane: the LF
 check, the public-tree index check, actionlint, and the release closeout,
-release input and replay-scene tests. A failure there skips the builds, so a
-broken tree costs seconds instead of minutes. Run `sh tools/cheap-gate.sh`
-locally to get the same checks.
+release record, release preflight, release input and replay-scene tests. A
+failure there skips the builds, so a broken tree costs seconds instead of
+minutes. Run `sh tools/cheap-gate.sh` locally to get the same checks.
 
 actionlint is forward hygiene only. It lints the workflow YAML and the `run:`
 shell from the current tree, but it does not catch the v1.6 CRLF class and is
