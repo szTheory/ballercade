@@ -45,7 +45,8 @@ class DraftCase(unittest.TestCase):
             "#!/bin/sh\n"
             'case "$*" in\n'
             "  'repo view'*) printf '%s\\n' 'szTheory/ballercade'; exit 0 ;;\n"
-            "  *'releases'*) mode=$STUB_RELEASES ;;\n"
+            "  *'releases'*) mode=$STUB_RELEASES; "
+            '[ -z "${STUB_CALLS:-}" ] || printf "%s\\n" "$*" >> "$STUB_CALLS" ;;\n'
             "  *'api repos/'*) mode=$STUB_REPO ;;\n"
             '  *) echo "unexpected gh arguments: $*" >&2; exit 2 ;;\n'
             "esac\n"
@@ -122,6 +123,23 @@ class DraftCase(unittest.TestCase):
         result = self.run_tool("403", "403")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("cannot read", result.stderr)
+
+    def test_stale_draft_on_a_later_page_is_reported(self) -> None:
+        # gh --paginate --slurp returns a list of pages. A single unpaginated
+        # read would only see the first page and could report OK while a stale
+        # draft sat beyond it.
+        repo = self.fixture("repo.json", self.repo_object(True))
+        releases = self.fixture("releases.json", [
+            [{"tag_name": "v1.7-draft", "draft": True, "created_at": hours_ago(2)}],
+            [{"tag_name": "v1.8-draft", "draft": True, "created_at": hours_ago(30)}],
+        ])
+        calls = self.root / "calls.log"
+        self.environment["STUB_CALLS"] = str(calls)
+        result = self.run_tool(repo, releases)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("v1.8-draft", result.stderr)
+        self.assertIn("--paginate", calls.read_text(encoding="utf-8"))
+        self.assertIn("--slurp", calls.read_text(encoding="utf-8"))
 
     def test_unparseable_release_json_is_a_usage_error(self) -> None:
         repo = self.fixture("repo.json", self.repo_object(True))
