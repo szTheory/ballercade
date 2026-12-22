@@ -778,13 +778,13 @@ class ReleaseWorkflow(unittest.TestCase):
     def test_receipt_validates_the_tag_before_any_path(self) -> None:
         block = self.text[self.text.index("Write the publication receipt"):]
         # A bad tag never reaches a tag-derived path, a gh argument or the
-        # summary, and every fact defaults to an honest unknown first.
+        # summary, and every fact defaults to an honest unknown first. The
+        # receipt makes no gh call at all: it reports the immutability the
+        # dedicated step proved, so there is no API read to reach with a bad tag.
         self.assertLess(
             block.index("not a release tag: $TAG"),
             block.index('record="docs/release-evidence-$TAG.md"'))
-        self.assertLess(
-            block.index("not a release tag: $TAG"),
-            block.index("gh release view"))
+        self.assertNotIn("gh release view", block)
         for marker in (
             "release_tag_value=invalid",
             "state=NOT-PUBLISHED",

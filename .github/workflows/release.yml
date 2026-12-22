@@ -407,7 +407,15 @@ jobs:
               archive_sha=unknown
               core_sha=unknown
             fi
-            immutable="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isImmutable --jq .isImmutable 2>/dev/null || printf 'unknown')"
+            # Report the immutability the dedicated step PROVED, not a fresh
+            # read: a receipt that re-read the API could print immutable=true
+            # beside a live-but-unproven state when that step exhausted its
+            # retries, which would contradict the state it sits next to.
+            if [ "$IMMUTABLE_OUTCOME" = success ]; then
+              immutable=true
+            else
+              immutable=unknown
+            fi
           fi
           {
             echo "release_tag=$release_tag_value"
