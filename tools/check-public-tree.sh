@@ -13,7 +13,7 @@ scan_failed() {
 }
 
 case "${1:-}" in
-    --index) [ "$#" -eq 1 ] ;;
+    --index) [ "$#" -eq 1 ] || exit 2 ;;
     --history)
         [ "$#" -eq 2 ]
         revision=$(git rev-parse --verify --end-of-options "$2^{commit}")

@@ -516,7 +516,10 @@ class BaseHistoryRange(GitCase):
         self.assertIn("merge base", result.stderr)
 
     def test_base_usage_errors_exit_two(self) -> None:
-        for arguments in (("--base",), ("--base", "main", "HEAD")):
+        # Misuse exits 2 across modes, including --index with a stray argument;
+        # relying on `set -e` and `[` alone exited 1 with no usage message.
+        for arguments in (("--base",), ("--base", "main", "HEAD"),
+                          ("--index", "extra")):
             with self.subTest(arguments=arguments):
                 result = self.run_guard(*arguments)
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
