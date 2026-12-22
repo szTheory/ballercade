@@ -282,7 +282,8 @@ if(BUILD_TESTING)
   add_test(NAME ballercade_public_boundary
     COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_public_boundary.py")
   # The boundary suite builds and inspects several temporary repositories; it
-  # measured ~55 s on a warm machine, so a 60 s ceiling timed out under load.
+  # measured ~24-29 s on a warm machine after the shared-class refactor, so the
+  # 180 s ceiling leaves room for a loaded CI host.
   set_tests_properties(ballercade_public_boundary PROPERTIES LABELS ballercade TIMEOUT 180)
   add_test(NAME ballercade_eol
     COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_eol.py")
