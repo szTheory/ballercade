@@ -69,6 +69,10 @@ jobs:
       - name: Verify the candidate checkout
         run: test "$(git rev-parse HEAD)" = "$CHECKED_SHA"
       - name: Run public host gates
+        # `runner` is not available in job-level env; one pinned z80.h per job
+        # instead of one download per build directory.
+        env:
+          BALLERCADE_DEPS_CACHE: ${{ runner.temp }}/ballercade-deps
         run: sh tools/test-public.sh
 
   sanitizer-gate:
@@ -88,6 +92,10 @@ jobs:
       - name: Verify the candidate checkout
         run: test "$(git rev-parse HEAD)" = "$CHECKED_SHA"
       - name: Run public host gates with sanitizers
+        # `runner` is not available in job-level env; one pinned z80.h per job
+        # instead of one download per build directory.
+        env:
+          BALLERCADE_DEPS_CACHE: ${{ runner.temp }}/ballercade-deps
         run: sh tools/test-public.sh --sanitizers
 
   provider:

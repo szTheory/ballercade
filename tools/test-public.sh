@@ -50,9 +50,31 @@ python3 -I tools/check-test-inventory.py --lane linux --junit "$tmp_root/ctest.x
 # The mutation check proves that the tests reject wrong rules. One plain run
 # shows that; rebuilding every mutant again under sanitizers adds no coverage of
 # shipped code. The script still accepts --sanitizers for manual use.
+#
+# The two scripts are independent — each uses its own mktemp tree, and the shared
+# z80.h cache is locked — so they run concurrently. They keep the default build
+# parallelism: measured on this host, the concurrent pair is 13 s at the default
+# and 22 s capped at one job each, against 20 s serial, so capping loses. Each log
+# goes to a file and is printed only after both waits, so the two streams cannot
+# interleave mid-line. The override variables exist so this failure propagation
+# can be exercised with stub scripts.
 if [ "$sanitizers" = OFF ]; then
-    sh tools/check-magic-mutation.sh
-    sh tools/check-controls-mutation.sh
+    magic_script=${BALLERCADE_MAGIC_MUTATION:-tools/check-magic-mutation.sh}
+    controls_script=${BALLERCADE_CONTROLS_MUTATION:-tools/check-controls-mutation.sh}
+    sh "$magic_script" >"$tmp_root/magic-mutation.log" 2>&1 &
+    magic_pid=$!
+    sh "$controls_script" >"$tmp_root/controls-mutation.log" 2>&1 &
+    controls_pid=$!
+    magic_status=0
+    controls_status=0
+    wait "$magic_pid" || magic_status=$?
+    wait "$controls_pid" || controls_status=$?
+    cat "$tmp_root/magic-mutation.log" "$tmp_root/controls-mutation.log"
+    if [ "$magic_status" -ne 0 ] || [ "$controls_status" -ne 0 ]; then
+        printf 'Public gate: a mutation script failed (magic=%s controls=%s).\n' \
+            "$magic_status" "$controls_status" >&2
+        exit 1
+    fi
 fi
 
 if [ "$sanitizers" = ON ]; then
