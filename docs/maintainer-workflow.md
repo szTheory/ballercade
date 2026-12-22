@@ -87,6 +87,11 @@ each required context, so a renamed job cannot leave a pull request waiting
 forever. A failure there skips the builds, so a broken tree costs seconds
 instead of minutes. Run `sh tools/cheap-gate.sh` locally to get the same checks.
 
+A draft release older than 24 hours is reported by the `stuck-drafts` job in the
+`Platforms` workflow, which runs on the existing Monday schedule. It is
+schedule-only, so a pull request does not exercise it; the cheap gate runs the
+same logic as `tests/test_stuck_drafts.py`.
+
 actionlint is forward hygiene only. It lints the workflow YAML and the `run:`
 shell from the current tree, but it does not catch the v1.6 CRLF class and is
 not evidence that the gate is secure. Treat a green lint as one cheap check,
