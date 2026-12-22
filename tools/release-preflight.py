@@ -116,6 +116,11 @@ def ci(args) -> None:
             expires = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
         except ValueError as error:
             fail(f"cannot parse the artifact expires_at {expires_at!r}: {error}", 2)
+        # A timestamp without an offset parses but cannot be compared to an
+        # aware now(): that is unparseable input, not a traceback.
+        if expires.tzinfo is None:
+            fail(f"cannot compare the artifact expires_at {expires_at!r}: "
+                 "no timezone offset", 2)
         if expires <= datetime.now(timezone.utc):
             fail(f"REFUSE: candidate_artifact_id {artifact_id} expired at {expires_at}, "
                  "which is not after now.")

@@ -277,6 +277,15 @@ class CiMode(RepoCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("expired at", result.stderr)
 
+    def test_naive_expires_at_is_a_usage_error(self) -> None:
+        # A timestamp without an offset parses but cannot be compared to an
+        # aware now(); that is unparseable input (exit 2), not a traceback.
+        naive = self.fixture(
+            "naive.json", self.artifact(expires_at="2099-01-01T00:00:00"))
+        result = self.run_ci(naive, "404")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("no timezone", result.stderr)
+
     def test_absent_artifact_is_refused(self) -> None:
         result = self.run_ci("404", "404")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
