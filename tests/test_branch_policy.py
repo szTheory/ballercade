@@ -343,6 +343,11 @@ class ApplyMode(PolicyCase):
         self.assertIn("-X DELETE", text)
         self.assertIn("branches/main/protection", text)
         self.assertIn("--input", text)
+        # Protection is restored before the ruleset is deleted, so a failed
+        # restore never leaves main unprotected, and the delete tolerates an
+        # already-removed ruleset so the rollback is re-runnable.
+        self.assertLess(text.index("-X PUT"), text.index("-X DELETE"))
+        self.assertIn('*"HTTP 404"*)', text)
 
     def test_unknown_protection_field_refuses_without_delete(self) -> None:
         self.modes["STUB_PROTECTION"] = self.fixture(

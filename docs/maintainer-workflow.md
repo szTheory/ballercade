@@ -136,16 +136,17 @@ updates the ruleset, reads it back and verifies every rule plus
 Before that delete it saves the rollback state under `.local/branch-policy/` and
 prints the rollback commands.
 
-Roll back from that saved state, in this order. Delete the ruleset, restore the
-recorded merge settings, then restore classic protection from the saved JSON:
+Apply saves a ready-to-run rollback under
+`.local/branch-policy/rollback-<stamp>.sh`; run it with `sh` to undo the change.
+It restores classic protection first, then the recorded merge settings, then
+deletes the ruleset. That order is deliberate: the ruleset is stricter, so the
+two can overlap, and a failed restore never leaves `main` unprotected. The
+delete tolerates a 404, so a partial failure can be re-run.
 
-    gh api -X DELETE "repos/<owner>/<repo>/rulesets/<id>"
-    gh api -X PATCH "repos/<owner>/<repo>" -F allow_merge_commit=true -F allow_squash_merge=true -F allow_rebase_merge=true
-    gh api -X PUT "repos/<owner>/<repo>/branches/main/protection" --input .local/branch-policy/classic-protection-<stamp>.json
-
-Re-enable required signatures with
-`POST repos/<owner>/<repo>/branches/main/protection/required_signatures` only
-when the saved state recorded them as on. The saved body is the PUT request
-body, not the raw GET response: replay it with `-X PUT`, never with the GET
-output.
+If you must run the steps by hand, copy them from the generated script rather
+than hardcoding values: the merge settings must be the booleans the tool
+recorded, not the defaults. The saved `classic-protection-<stamp>.json` is the
+PUT request body, not the raw GET response; replay it with `-X PUT`, never with
+the GET output. Re-enable required signatures only when the saved state recorded
+them as on.
 

@@ -615,16 +615,30 @@ fi
 rollback="$save_dir/rollback-$stamp.sh"
 {
     printf '%s\n' '#!/bin/sh' 'set -eu' \
-        '# Roll back the main branch policy applied by tools/apply-branch-policy.sh.'
-    printf 'gh api -X DELETE "repos/%s/rulesets/%s"\n' "$repo" "$ruleset_id"
-    printf 'gh api -X PATCH "repos/%s" %s\n' "$repo" "$originals"
+        '# Roll back the main branch policy applied by tools/apply-branch-policy.sh.' \
+        '# Restore classic protection first: the ruleset is stricter, so the two' \
+        '# can overlap, and a failed restore must never leave main unprotected.'
     printf 'gh api -X PUT "repos/%s/branches/main/protection" --input "%s"\n' \
         "$repo" "$saved"
+    if [ "$(cat "$signature_file")" = true ]; then
+        printf 'gh api -X POST "repos/%s/branches/main/protection/required_signatures"\n' \
+            "$repo"
+    fi
+    printf 'gh api -X PATCH "repos/%s" %s\n' "$repo" "$originals"
+    # The ruleset may already be gone: a 404 means a previous run finished the
+    # delete, so only any other failure is fatal. This makes the rollback
+    # re-runnable after a partial failure.
+    # The rollback script must contain a literal $out; do not expand it here.
+    # shellcheck disable=SC2016
+    printf '%s\n' \
+        '# A 404 here means the ruleset is already gone; re-running is safe.' \
+        'if ! out=$(gh api -X DELETE "repos/'"$repo"'/rulesets/'"$ruleset_id"'" 2>&1); then' \
+        '    case "$out" in' \
+        '        *"HTTP 404"*) : ;;' \
+        '        *) printf "%s\n" "$out" >&2; exit 1 ;;' \
+        '    esac' \
+        'fi'
 } >"$rollback"
-if [ "$(cat "$signature_file")" = true ]; then
-    printf 'gh api -X POST "repos/%s/branches/main/protection/required_signatures"\n' \
-        "$repo" >>"$rollback"
-fi
 
 if ! sh -n "$rollback"; then
     printf '%s\n' 'REFUSE: the generated rollback script is not valid sh; leaving the protection in place.' >&2
