@@ -29,10 +29,12 @@ Ballercade is a portable-C emulator project for the Bally Astrocade home console
   for its unique coverage and diagnostics. Look for low-value or duplicate
   checks and for ways to surface failures earlier. Record improvements that
   need separate scope.
-- Do not spend CI runs on guidance-only Markdown such as this file: run
-  `tools/check-public-tree.sh --history HEAD` locally and put `[skip ci]` in the
-  commit message of a direct push to main, never on a pull request, whose
-  required checks would stay pending. Files under `docs/` ship in the package and still need CI.
+- Every change lands on `main` through a pull request whose two required checks
+  run, so there is no direct push to `main`. Never put `[skip ci]` on a pull
+  request: its required checks would stay pending. Do not spend CI runs on
+  guidance-only Markdown such as this file either: run
+  `tools/check-public-tree.sh --history HEAD` locally as the pre-push check and
+  batch the Markdown into a pull request that needs CI. Files under `docs/` ship in the package and still need CI.
 - Keep lessons from a session durable: fix them at once, or record them as
   OpenGSD todos or seeds in `.planning`.
 - Maintainers with planning access should read `.planning/bootstrap/START-HERE.md`

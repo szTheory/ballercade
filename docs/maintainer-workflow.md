@@ -46,7 +46,10 @@ Before cutting a tag, run the local preflight:
 
 It refuses a missing record or notes file, a status other than `accepted`, a
 candidate that is not an ancestor of the intended commit, a changed package
-input, an already-published release and an existing origin tag.
+input, a live branch policy that drifted from the checked-in ruleset, an
+already-published release and an existing origin tag. A candidate that is not an
+ancestor is refused with the cause named: a single-parent tag names the squash or
+rebase merge that rewrote it.
 
 Immutable releases are enabled on this repository. `GITHUB_TOKEN` cannot change
 the setting, so the workflow only observes it: after publish it asserts
@@ -76,14 +79,73 @@ checksum, provenance, license notices, supported scope and rollback steps.
 ### The cheap gate
 
 The `cheap-gate` job runs the cheap checks before every expensive lane: the LF
-check, the public-tree index check, actionlint, and the release closeout,
-release record, release preflight, release input, replay-scene and
-workflow-contract tests. A failure there skips the builds, so a broken tree
-costs seconds instead of minutes. Run `sh tools/cheap-gate.sh` locally to get the
-same checks.
+check, the public-tree index check, the required-context check, actionlint, and
+the release closeout, release record, release preflight, release input,
+replay-scene, branch-policy, stuck-draft and workflow-contract tests. The
+required-context check proves that a workflow running on `pull_request` produces
+each required context, so a renamed job cannot leave a pull request waiting
+forever. A failure there skips the builds, so a broken tree costs seconds
+instead of minutes. Run `sh tools/cheap-gate.sh` locally to get the same checks.
 
 actionlint is forward hygiene only. It lints the workflow YAML and the `run:`
 shell from the current tree, but it does not catch the v1.6 CRLF class and is
 not evidence that the gate is secure. Treat a green lint as one cheap check,
 not a security guarantee.
+
+## Branch policy
+
+`main` accepts changes only through a pull request with both required checks
+green. Land every change this way:
+
+    git switch -c <topic>
+    git commit -m "<message>"
+    git push -u origin <topic>
+    gh pr create --base main --title "<title>" --body "<body>"
+    gh pr merge --merge --delete-branch
+
+Wait for both required contexts before merging. The first is `required`: it is
+the job id of the rollup in `public-history.yml`, and that job has no `name:`.
+The second is `Build and verify Linux x86_64 candidate`, the `name:` of the
+candidate job in `deck-candidate.yml`. Rename neither one without changing
+`ci/branch-policy.ruleset.json` and `ci/required-lanes.txt` in the same commit.
+
+A merge commit is the only allowed merge method. `gh pr merge --merge` creates a
+merge commit whose second parent is the accepted candidate, so the candidate
+stays an ancestor of the tag. A squash or a rebase rewrites that commit, so the
+candidate can never be an ancestor and the pre-tag preflight refuses the tag.
+The repository settings and the ruleset's `allowed_merge_methods` both refuse
+those methods, and `tools/check-release-inputs.py` names the cause if one slips
+through.
+
+The pre-tag preflight also checks the live policy. It runs
+`tools/apply-branch-policy.sh --check`, which compares the repository merge
+settings, the ruleset and the legacy protection against
+`ci/branch-policy.ruleset.json` and exits non-zero on any drift.
+
+Apply or check the policy from a checkout with a repo admin token:
+
+    tools/apply-branch-policy.sh
+    tools/apply-branch-policy.sh --check
+
+`GITHUB_TOKEN` has no administration permission, so never use it for either
+command. A 403 is a refusal, not a skip.
+
+Apply is idempotent and ordered. It patches the merge settings, creates or
+updates the ruleset, reads it back and verifies every rule plus
+`current_user_can_bypass`, and only then deletes the legacy classic protection.
+Before that delete it saves the rollback state under `.local/branch-policy/` and
+prints the rollback commands.
+
+Roll back from that saved state, in this order. Delete the ruleset, restore the
+recorded merge settings, then restore classic protection from the saved JSON:
+
+    gh api -X DELETE "repos/<owner>/<repo>/rulesets/<id>"
+    gh api -X PATCH "repos/<owner>/<repo>" -F allow_merge_commit=true -F allow_squash_merge=true -F allow_rebase_merge=true
+    gh api -X PUT "repos/<owner>/<repo>/branches/main/protection" --input .local/branch-policy/classic-protection-<stamp>.json
+
+Re-enable required signatures with
+`POST repos/<owner>/<repo>/branches/main/protection/required_signatures` only
+when the saved state recorded them as on. The saved body is the PUT request
+body, not the raw GET response: replay it with `-X PUT`, never with the GET
+output.
 
