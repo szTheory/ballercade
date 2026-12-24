@@ -5,6 +5,7 @@ usage() {
     printf '%s\n' \
         "Usage: $0 [--sanitizers]" \
         "Build the pinned provider; verify its source route and normal relocated SDK." \
+        "Set BALLERCADE_PROVIDER_SDK_DIR with the evidence directory to export a Linux x86_64 Release SDK." \
         "Set BALLERCADE_PROVIDER_EVIDENCE_DIR to a new directory to keep the verified report and receipt." >&2
 }
 
@@ -19,11 +20,49 @@ case "${1:-}" in
     *) usage; exit 2 ;;
 esac
 
+if [ -n "${BALLERCADE_PROVIDER_SDK_DIR:-}" ] && [ "$sanitizers" = ON ]; then
+    printf '%s\n' 'ERROR: SDK export is unavailable with sanitizers' >&2
+    exit 1
+fi
+
 root=$(git rev-parse --show-toplevel)
 cd "$root"
+if [ -n "${BALLERCADE_PROVIDER_SDK_DIR:-}" ]; then
+    [ "$(uname -s)/$(uname -m)" = Linux/x86_64 ] || {
+        printf '%s\n' 'ERROR: SDK export requires Linux/x86_64' >&2; exit 1;
+    }
+    git_status=$(git status --porcelain) || {
+        printf '%s\n' 'ERROR: cannot verify Git state' >&2; exit 1;
+    }
+    [ -z "$git_status" ] || {
+        printf '%s\n' 'ERROR: SDK export requires a clean Git worktree' >&2; exit 1;
+    }
+    [ -n "${BALLERCADE_PROVIDER_EVIDENCE_DIR:-}" ] || {
+        printf '%s\n' 'ERROR: SDK export requires an evidence directory' >&2; exit 1;
+    }
+    for output in "$BALLERCADE_PROVIDER_EVIDENCE_DIR" "$BALLERCADE_PROVIDER_SDK_DIR"; do
+        if [ -e "$output" ] || [ -L "$output" ] || [ ! -d "$(dirname "$output")" ]; then
+            printf '%s\n' 'ERROR: SDK export requires fresh output paths with existing parents' >&2
+            exit 1
+        fi
+    done
+fi
 tmp_parent=${TMPDIR:-/tmp}
 tmp_root=$(mktemp -d "${tmp_parent%/}/ballercade-libfuturo.XXXXXX")
-cleanup() { rm -rf "$tmp_root"; }
+pending_evidence=
+pending_sdk=
+cleanup() {
+    if [ -n "$pending_sdk" ]; then
+        rm -f -- "$pending_sdk/libfuturo-sdk.tar.gz" "$pending_sdk/libfuturo-sdk.tar.gz.sha256"
+        rmdir -- "$pending_sdk"
+    fi
+    if [ -n "$pending_evidence" ]; then
+        rm -f -- "$pending_evidence/receipt.md" "$pending_evidence/qualification.report.gz" \
+            "$pending_evidence/sdk-identity.json"
+        rmdir -- "$pending_evidence"
+    fi
+    rm -rf "$tmp_root"
+}
 trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
@@ -625,6 +664,33 @@ else
 fi
 report_equality=identical
 
+sdk_export_result=
+if [ -n "${BALLERCADE_PROVIDER_SDK_DIR:-}" ]; then
+    [ "$sanitizers" = OFF ] || fail "SDK export requires sanitizers OFF"
+    [ "$configuration" = Release ] || fail "SDK export requires Release"
+    [ "$(uname -s)/$(uname -m)" = Linux/x86_64 ] || fail "SDK export requires Linux/x86_64"
+    git_status=$(git status --porcelain) || fail "cannot verify Git state"
+    [ -z "$git_status" ] || fail "SDK export requires a clean Git worktree"
+    [ -n "${BALLERCADE_PROVIDER_EVIDENCE_DIR:-}" ] || fail "SDK export requires an evidence directory"
+    python3 -I -c 'import json,sys
+keys = ("revision", "libfuturo_commit", "nesturbator_commit", "z80_commit", "z80_sha256", "patch_sha256", "provider", "package_version", "build_id", "target", "compiler", "cmake", "generator", "image", "image_version", "configuration", "sanitizers", "inventory_sha256")
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+    json.dump(dict(zip(keys, sys.argv[2:])), f, indent=2, sort_keys=True)
+    f.write("\n")' "$tmp_root/sdk-identity.json" \
+        "$source_revision" "$sdk_revision" "$nesturbator_revision" \
+        7ef8776f637a6424ac615da64de6b968b06de791 "$z80_actual_sha" "$patch_sha" \
+        ballercade "$package_version" "$build_id" "$(uname -s)/$(uname -m)" \
+        "$compiler_id $compiler_version" "$cmake_version" "$generator" \
+        "${ImageOS:-$(uname -s)}" "${ImageVersion:-$(uname -r)}" "$configuration" "$sanitizers" \
+        "$(sha256_file "$tmp_root/moved.manifest")"
+    sdk_export_result=$(python3 -I "$root/tools/verify-libfuturo-sdk.py" export \
+        --prefix "$moved_prefix" --manifest "$tmp_root/moved.manifest" \
+        --identity "$tmp_root/sdk-identity.json" --output "$BALLERCADE_PROVIDER_SDK_DIR" \
+        --forbidden "$root" --forbidden "$tmp_root") ||
+        fail "SDK export verification failed"
+    pending_sdk=$BALLERCADE_PROVIDER_SDK_DIR
+fi
+
 receipt="$tmp_root/receipt.md"
 {
     printf '%s\n\n' '### Ballercade LibFuturo relocated qualification'
@@ -654,6 +720,11 @@ receipt="$tmp_root/receipt.md"
     printf 'Installed files path-scanned: %s of %s; skipped as binary sanitizer metadata: %s; producer-path matches: 0\n' \
         "$scanned_file_count" "$installed_file_count" "$skipped_file_count"
     printf 'Source/moved report equality: %s\n' "$report_equality"
+    if [ -n "$sdk_export_result" ]; then
+        printf 'SDK export identity, SHA-256 and object counts: `%s`\n' "$sdk_export_result"
+        printf 'SDK runner image: `%s` version `%s`; target: `%s`\n' \
+            "${ImageOS:-$(uname -s)}" "${ImageVersion:-$(uname -r)}" "$(uname -s)/$(uname -m)"
+    fi
     if [ "$archive_members_identical" = yes ]; then
         printf 'Source/staged LibFuturo archives: hashes differ (`%s` / `%s`) after Darwin `ranlib`; ordered object member names and every object member byte match (symbol table ignored)\n' \
             "$source_archive_sha" "$staged_archive_sha"
@@ -672,5 +743,11 @@ fi
 if [ -n "${BALLERCADE_PROVIDER_EVIDENCE_DIR:-}" ]; then
     gzip -n -c "$tmp_root/moved.report" > "$tmp_root/qualification.report.gz"
     mkdir -- "$BALLERCADE_PROVIDER_EVIDENCE_DIR"
+    pending_evidence=$BALLERCADE_PROVIDER_EVIDENCE_DIR
     cp -- "$receipt" "$tmp_root/qualification.report.gz" "$BALLERCADE_PROVIDER_EVIDENCE_DIR/"
+    if [ -n "$sdk_export_result" ]; then
+        cp -- "$tmp_root/sdk-identity.json" "$BALLERCADE_PROVIDER_EVIDENCE_DIR/"
+    fi
+    pending_sdk=
+    pending_evidence=
 fi

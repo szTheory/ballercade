@@ -40,7 +40,7 @@ MOVED_TESTS = (
 # test_workflow_contract.py cannot guard itself, so tests/test_branch_policy.py
 # names it instead.
 GUARDED_SUITES = ("test_branch_policy.py", "test_stuck_drafts.py",
-                  "test_replay_scene.py")
+                  "test_replay_scene.py", "test_verify_libfuturo_sdk.py")
 
 
 def workflow_jobs(text: str) -> dict[str, list[str]]:
@@ -227,6 +227,60 @@ class WorkflowContract(unittest.TestCase):
             any("extra-lane" in problem for problem in problems), problems)
 
 
+class ProviderArchiveContract(unittest.TestCase):
+    """The normal provider job exports the qualified bytes before upload."""
+
+    def check_provider(self, text: str) -> None:
+        jobs = workflow_jobs(text)
+        provider = "\n".join(jobs["provider"])
+        self.assertIn("    runs-on: ubuntu-24.04", jobs["provider"])
+        for name, block in jobs.items():
+            if name != "provider":
+                self.assertNotIn("BALLERCADE_PROVIDER_SDK_DIR", "\n".join(block))
+        steps = provider.split("\n      - name: ")
+        qualification = next(step for step in steps
+                             if "run: sh tools/test-libfuturo-provider.sh" in step)
+        directory = re.search(r"^          BALLERCADE_PROVIDER_SDK_DIR: (.+)$",
+                              qualification, re.MULTILINE)
+        self.assertIsNotNone(directory)
+        self.assertEqual(directory[1], "${{ runner.temp }}/ballercade-provider-sdk")
+        uploads = [step for step in steps if "name: libfuturo-sdk-linux-x86_64" in step]
+        self.assertEqual(len(uploads), 1)
+        upload = uploads[0]
+        self.assertGreater(steps.index(upload), steps.index(qualification))
+        self.assertIn("uses: actions/upload-artifact@", upload)
+        self.assertIn("if-no-files-found: error", upload)
+        paths = [line.strip() for line in upload.splitlines() if line.startswith("            ")]
+        archive = directory[1] + "/libfuturo-sdk.tar.gz"
+        self.assertEqual(paths, [archive, archive + ".sha256"])
+        self.assertIn("          path: |", upload)
+        self.assertNotIn("if:", upload)
+        self.assertNotIn("continue-on-error:", qualification + upload)
+        self.assertIn("name: libfuturo-qualification", provider)
+        self.assertIn("run: sh tools/test-libfuturo-provider.sh --sanitizers",
+                      "\n".join(jobs["provider-sanitizers"]))
+
+    def test_provider_upload(self) -> None:
+        self.check_provider(WORKFLOW.read_text(encoding="utf-8"))
+
+    def test_missing_or_misplaced_upload_and_sanitizer_export_fail(self) -> None:
+        text = WORKFLOW.read_text(encoding="utf-8")
+        upload = next(step for step in text.split("\n      - name: ")
+                      if "name: libfuturo-sdk-linux-x86_64" in step)
+        step = "\n      - name: " + upload
+        without = text.replace(step, "\n")
+        early = without.replace("\n      - name: Qualify the provider source and moved SDK",
+                                step + "\n      - name: Qualify the provider source and moved SDK")
+        instrumented = text.replace("run: sh tools/test-libfuturo-provider.sh --sanitizers",
+                                    "env: {BALLERCADE_PROVIDER_SDK_DIR: sdk}\n"
+                                    "        run: sh tools/test-libfuturo-provider.sh --sanitizers")
+        extra = text.replace("libfuturo-sdk.tar.gz.sha256", "libfuturo-sdk.tar.gz.sha256\n"
+                             "            ${{ runner.temp }}/unrelated")
+        for broken in (without, early, instrumented, extra):
+            with self.assertRaises(AssertionError):
+                self.check_provider(broken)
+
+
 class CheapGateContract(unittest.TestCase):
     """The moved tests left ctest; the cheap gate runs before every lane."""
 
@@ -272,9 +326,16 @@ class CheapGateContract(unittest.TestCase):
         # The test_release_*.py glob above would not see these suites, so they
         # need an explicit guard; deleting a gate line must fail this test.
         gate = CHEAP_GATE.read_text(encoding="utf-8")
+        self.check_guarded_suites(gate)
+
+    def check_guarded_suites(self, gate: str) -> None:
         for suite in GUARDED_SUITES:
-            with self.subTest(suite=suite):
-                self.assertIn(f"tests/{suite}", gate)
+            self.assertIn(f"python3 -I tests/{suite} || report ", gate)
+
+    def test_missing_sdk_suite_is_caught(self) -> None:
+        gate = CHEAP_GATE.read_text(encoding="utf-8")
+        with self.assertRaises(AssertionError):
+            self.check_guarded_suites(gate.replace("test_verify_libfuturo_sdk.py", ""))
 
 
 class ActionlintContract(unittest.TestCase):
