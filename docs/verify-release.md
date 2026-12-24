@@ -8,7 +8,13 @@ the release is live.
 
 ## Verify a v1.7-or-later release
 
-Run these against the published tag:
+From a current checkout with the release tag and published record, run
+
+    python3 -I tools/check-milestone-close.py --profile full --tag v1.7
+
+The checker verifies the tag on main, the recorded release run, the accepted
+candidate, the sole uploaded asset and the downloaded archive and core. It
+requires immutability and both attestations. For individual checks, run
 
     gh release verify <tag> -R szTheory/ballercade
     gh release verify-asset <tag> <file> -R szTheory/ballercade
@@ -21,6 +27,15 @@ the attested asset digests. `gh release verify-asset` checks that the local
 later.
 
 ## Verify a v1.6-or-earlier release
+
+For v1.6, run
+
+    python3 -I tools/check-milestone-close.py --profile legacy --tag v1.6
+
+The legacy check reports attestation as not applicable and checks the tag,
+run, asset and digests. To verify only the archive digest, run
+
+    shasum -a 256 ballercade-v1.6-linux-x86_64.zip
 
 Immutability was enabled after those releases were created, so it does not apply
 to them and `isImmutable` reports `false`. Verify the downloaded file's digest
