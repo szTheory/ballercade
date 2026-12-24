@@ -7,9 +7,9 @@
 #
 # Coverage tradeoff: the three Python tests below (release closeout, release
 # inputs, replay scene) used to be registered in CTest and therefore ran on the
-# Windows lane in platforms.yml. They now run here, on Linux and macOS only, and
+# Windows lane in platform-checks.yml. They now run here, on Linux and macOS only, and
 # the Windows lane no longer runs them. The cheap gate is not part of
-# platforms.yml, so those tests have no Windows coverage.
+# platform-checks.yml, so those tests have no Windows coverage.
 set -eu
 
 root=$(git rev-parse --show-toplevel)

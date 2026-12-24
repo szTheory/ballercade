@@ -831,6 +831,25 @@ class ReleaseJobGraph(unittest.TestCase):
         self.assertEqual(self.needs(self.jobs["gates"]), ["preflight"])
         self.assertEqual(self.needs(self.jobs["platforms"]), ["preflight"])
 
+    def test_release_platform_checks_exclude_schedule_write_permissions(self) -> None:
+        # GitHub validates nested permissions before evaluating job conditions.
+        contract = _load_workflow_contract()
+        scheduled = (WORKFLOW.parent / "platforms.yml").read_text(encoding="utf-8")
+        called = (WORKFLOW.parent / "platform-checks.yml").read_text(encoding="utf-8")
+        for caller in (self.jobs["platforms"], contract.workflow_jobs(scheduled)["checks"]):
+            self.assertIn("    uses: ./.github/workflows/platform-checks.yml", caller)
+            self.assertIn("      actions: read", caller)
+            self.assertIn("      contents: read", caller)
+        self.assertIn("  workflow_call:", called)
+        self.assertNotRegex(called, r":\s*write\b|write-all|stuck-drafts")
+        self.assertNotIn("workflow_call:", scheduled)
+        jobs = contract.workflow_jobs(scheduled)
+        self.assertIn("    if: github.event_name == 'schedule'", jobs["stuck-drafts"])
+        self.assertIn("      contents: write", jobs["stuck-drafts"])
+        self.assertEqual(set(self.needs(jobs["passed"])), {"checks", "stuck-drafts"})
+        self.assertIn('          test "$CHECKS" = success', jobs["passed"])
+        self.assertIn('            test "$DRAFTS" = success', jobs["passed"])
+
     def test_publish_needs_all_three(self) -> None:
         self.assertEqual(
             set(self.needs(self.jobs["publish"])),

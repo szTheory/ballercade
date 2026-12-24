@@ -1082,7 +1082,7 @@ class WorkflowHygiene(unittest.TestCase):
     def test_job_timeouts_are_tightened_to_measured_limits(self) -> None:
         deck = (ROOT / ".github/workflows/deck-candidate.yml").read_text(encoding="utf-8")
         release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
-        platforms = (ROOT / ".github/workflows/platforms.yml").read_text(encoding="utf-8")
+        platforms = (ROOT / ".github/workflows/platform-checks.yml").read_text(encoding="utf-8")
         self.assertEqual(self.timeout(deck, "candidate"), 10)
         self.assertIn("uses: ./.github/workflows/public-history.yml", release)
         # 40 minutes, not 10: two post-publish retries (attestation and

@@ -1,0 +1,82 @@
+# macOS and Windows. Not run on pull requests: a release calls this and depends
+# on it, and a weekly run catches breakage when main has changed.
+name: Platform checks
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  changed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          run=true
+          if [ "$EVENT" = schedule ]; then
+            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/platforms.yml/runs?status=success&head_sha=$GITHUB_SHA" --jq .total_count)
+            if [ "$passed" != 0 ]; then run=false; fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  macos:
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sh tools/test-public.sh
+      - run: sh tools/test-libfuturo-provider.sh
+
+  windows:
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Reject CRLF line endings before the build
+        run: sh tools/check-eol.sh
+      - run: cmake -S . -B build -G Ninja -DCMAKE_C_COMPILER=gcc -DCMAKE_BUILD_TYPE=Release -DBALLERCADE_LIBRETRO=ON
+      - run: cmake --build build --target ballercade_native_gate ballercade_libretro_gate
+      # The repository boundary check does not depend on the platform; it runs on Linux.
+      - run: ctest --test-dir build --output-on-failure --no-tests=error --output-junit "$RUNNER_TEMP/ctest-windows.xml" -L '^ballercade$' -E '^ballercade_public_boundary$'
+      - name: Assert the executed test inventory
+        run: |
+          py=python3
+          command -v python3 >/dev/null 2>&1 || py=python
+          "$py" -I tools/check-test-inventory.py --lane windows --junit "$RUNNER_TEMP/ctest-windows.xml"
+
+  # A called workflow succeeds when jobs are skipped, so check the results here.
+  passed:
+    needs: [changed, macos, windows]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CHANGED: ${{ needs.changed.result }}
+      RUN: ${{ needs.changed.outputs.run }}
+      MACOS: ${{ needs.macos.result }}
+      WINDOWS: ${{ needs.windows.result }}
+    steps:
+      - run: |
+          test "$CHANGED" = success
+          if [ "$RUN" = true ]; then test "$MACOS" = success && test "$WINDOWS" = success; fi

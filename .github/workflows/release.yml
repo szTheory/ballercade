@@ -72,7 +72,7 @@ jobs:
 
   platforms:
     needs: preflight
-    uses: ./.github/workflows/platforms.yml
+    uses: ./.github/workflows/platform-checks.yml
     permissions:
       actions: read
       contents: read
