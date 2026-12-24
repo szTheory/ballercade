@@ -13,12 +13,12 @@ Only the checksum list, candidate manifest and Steam Deck guide differ.
 
 The host versions and play results below come from the [v1.6 owner session](release-evidence-v1.6.md)
 on 2026-12-20. The v1.7.1 acceptance uses that session through byte identity.
-The publication fields are pending until the live release is verified.
+The publication fields record the verified public download.
 
 ## Record
 
 ~~~text
-status: accepted
+status: published
 candidate_source_sha: a3023a122dcfea36358fbe2eba352f043186f311
 candidate_archive_sha256: e45aa46840e492d48fcfd1fe2ab276c434b9d2cfca43e5fefd046d317d2aa0a6
 candidate_core_sha256: 0db7c72fa033e740646800f178f798486c460868836f38fc8c7e68f6bbf47970
@@ -34,9 +34,20 @@ override_result: reason=map observed; map removed
 hotkey_collision: none - no tested button triggered a RetroArch function instead of gameplay
 accepted_by: maintainer acceptance carried forward from v1.6 by core byte identity
 accepted_at: 2026-12-24
-release_tag: pending
-release_run_id: pending
-public_archive_sha256: pending
-public_core_sha256: pending
-public_download_verified: pending
+release_tag: v1.7.1
+release_run_id: 51677609925
+public_archive_sha256: e45aa46840e492d48fcfd1fe2ab276c434b9d2cfca43e5fefd046d317d2aa0a6
+public_core_sha256: 0db7c72fa033e740646800f178f798486c460868836f38fc8c7e68f6bbf47970
+public_download_verified: verified 2026-12-24
 ~~~
+
+## Publication
+
+The [release workflow](https://github.com/szTheory/ballercade/actions/runs/51677609925)
+passed on its second attempt. The first attempt stopped before publication
+when a runner could not fetch the pinned Z80 header. The retry passed the
+failed checks and verified the draft before publishing.
+
+GitHub reported the release as immutable. Both release and asset attestation
+checks passed. The downloaded ZIP matched the accepted candidate byte for
+byte, and the package verifier confirmed the core digest.
