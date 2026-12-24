@@ -10,7 +10,7 @@ the release is live.
 
 From a current checkout with the release tag and published record, run
 
-    python3 -I tools/check-milestone-close.py --profile full --tag v1.7
+    python3 -I tools/check-milestone-close.py --profile full --tag v1.7.1
 
 The checker verifies the tag on main, the recorded release run, the accepted
 candidate, the sole uploaded asset and the downloaded archive and core. It
