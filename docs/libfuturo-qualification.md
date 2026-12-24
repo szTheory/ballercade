@@ -4,8 +4,8 @@ This document describes Ballercade's experimental
 `ballercade-astrocade-home-v1` and `ballercade-astrocade-home-v2` providers built
 into the pinned LibFuturo v0.4.0 source tree. The qualification uses generated
 firmware and cartridge fixtures. It does not qualify owner content, an installed
-frontend, a stable SDK distribution, or a release artifact. The staged SDK is
-disposable test evidence and is never published.
+frontend, a stable SDK distribution, or a release artifact. The normal Linux
+job provides an experimental SDK download for the lifetime of its CI artifact.
 
 ## Reproduce the checks
 
@@ -56,6 +56,60 @@ to inspect the receipt and the compressed report shared by both routes. Its
 digest in the receipt covers the decompressed report. For local retention, set
 `BALLERCADE_PROVIDER_EVIDENCE_DIR` to a new directory before running the normal
 gate.
+
+## Verify and use the Linux x86_64 SDK
+
+Choose a successful `Public history` run for the revision you want. The
+provider job runs on Ubuntu 24.04 x86_64. Its summary records the checked
+revision, runner image, toolchain and SDK archive SHA-256. Download the SDK
+and qualification evidence from that same run into fresh directories.
+
+```sh
+gh run download "$run" -n libfuturo-sdk-linux-x86_64 -D sdk-download
+gh run download "$run" -n libfuturo-qualification -D evidence
+```
+
+Get `tools/verify-libfuturo-sdk.py` from the checked revision. It runs
+independently of the source tree with Python 3 and GNU binutils (`ar` and
+`readelf`). Set `expected` to the archive SHA-256 from the provider job
+summary. Keep the adjacent `.sha256` file with the archive.
+
+```sh
+python3 -I tools/verify-libfuturo-sdk.py verify sdk-download/libfuturo-sdk.tar.gz \
+  --identity evidence/sdk-identity.json --expected-sha256 "$expected" \
+  --destination "verified SDK"
+```
+
+The verifier checks the compressed bytes, archive paths and types, file
+inventory, hashes, notices, identity and object architecture before publishing
+the destination. A failure identifies the rejected check. For an occupied
+destination, choose a fresh path. For a mismatch, check the run and revision
+before using the SDK. The sidecar detects accidental corruption. Trust in the
+producer comes from your choice of workflow run and revision.
+
+The destination contains `prefix/` with the complete qualified install and
+`metadata/` with the file checksums, provenance and instructions. Point
+`libfuturo_DIR` at the extracted package configuration in a fresh CMake build.
+
+```sh
+cmake -S . -B build -Dlibfuturo_DIR="$PWD/verified SDK/prefix/lib/cmake/libfuturo"
+cmake --build build
+```
+
+In your CMake project, request `find_package(libfuturo 0.4.1 EXACT CONFIG REQUIRED)`
+and link your target to `libfuturo::libfuturo`. This static SDK includes
+Nesturbator. The checked runner and toolchain define the tested environment.
+
+To export locally on Linux x86_64, use a clean checkout and two new directories
+outside the source tree. The normal qualification command exports the tested
+prefix after the moved consumer succeeds.
+
+```sh
+out=$(mktemp -d)
+BALLERCADE_PROVIDER_SDK_DIR="$out/sdk" \
+BALLERCADE_PROVIDER_EVIDENCE_DIR="$out/evidence" \
+  sh tools/test-libfuturo-provider.sh
+```
 
 ## Pins, build identity, and installed package
 

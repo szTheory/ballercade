@@ -127,7 +127,7 @@ jobs:
 
   provider:
     needs: cheap-gate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -143,6 +143,7 @@ jobs:
       - name: Qualify the provider source and moved SDK
         env:
           BALLERCADE_PROVIDER_EVIDENCE_DIR: ${{ runner.temp }}/ballercade-provider-evidence
+          BALLERCADE_PROVIDER_SDK_DIR: ${{ runner.temp }}/ballercade-provider-sdk
         run: sh tools/test-libfuturo-provider.sh
       - name: Record checked revision
         env:
@@ -159,6 +160,14 @@ jobs:
         with:
           name: libfuturo-qualification
           path: ${{ runner.temp }}/ballercade-provider-evidence/
+          if-no-files-found: error
+      - name: Retain the qualified Linux SDK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: libfuturo-sdk-linux-x86_64
+          path: |
+            ${{ runner.temp }}/ballercade-provider-sdk/libfuturo-sdk.tar.gz
+            ${{ runner.temp }}/ballercade-provider-sdk/libfuturo-sdk.tar.gz.sha256
           if-no-files-found: error
 
   provider-sanitizers:
