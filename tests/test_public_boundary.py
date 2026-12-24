@@ -409,6 +409,7 @@ class PublicTreeGuard(GitCase):
             "docs/release-evidence-v1.5.md",
             "docs/release-evidence-v1.6.md",
             "docs/release-evidence-v1.7.md",
+            "docs/release-evidence-v1.7.1.md",
             "docs/stock-home.md",
             "tools/reference/README.md",
             "tools/reference/references.tsv",
