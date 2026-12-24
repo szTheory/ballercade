@@ -37,6 +37,7 @@ else
     printf '%s\n' 'cheap-gate: actionlint not installed; the workflow lint did not run (CI installs it)' >&2
 fi
 
+python3 -I tests/test_milestone_close.py || report 'milestone closeout test failed'
 python3 -I tests/test_release_closeout.py || report 'release closeout test failed'
 python3 -I tests/test_release_record.py || report 'release record test failed'
 python3 -I tests/test_release_preflight.py || report 'release preflight test failed'
