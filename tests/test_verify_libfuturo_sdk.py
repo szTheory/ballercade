@@ -61,7 +61,12 @@ class SDKTest(unittest.TestCase):
             path = self.prefix / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(library.read_bytes() if name.endswith('.a') else b'fixture\n')
-        (self.prefix / 'lib/cmake/libfuturo/libfuturoConfigVersion.cmake').write_text('set(PACKAGE_VERSION "0.4.1")\n')
+        (self.prefix / 'lib/cmake/libfuturo/libfuturoConfigVersion.cmake').write_text(
+            'set(PACKAGE_VERSION "0.4.1")\n'
+            'if(NOT CMAKE_SIZEOF_VOID_P STREQUAL "8")\n'
+            '  set(PACKAGE_VERSION "${PACKAGE_VERSION} (${installedBits}bit)")\n'
+            '  set(PACKAGE_VERSION_UNSUITABLE TRUE)\n'
+            'endif()\n')
         (self.prefix / 'share/libfuturo/ballercade-provider.marker').write_text('package_version=0.4.1\nprovider=ballercade\n')
         notices = [p for p in sdk.FILES if 'LICENSE' in p or 'NOTICE' in p]
         manifest = dict(archive_sha256=hashlib.sha256(library.read_bytes()).hexdigest(),
@@ -233,6 +238,7 @@ class SDKTest(unittest.TestCase):
         cases = [
             ('share/libfuturo/ballercade-provider.marker', lambda b: b.replace(b'0.4.1', b'0.4.2'), 'marker: package_version mismatch'),
             ('lib/cmake/libfuturo/libfuturoConfigVersion.cmake', lambda b: b.replace(b'0.4.1', b'0.4.2'), 'package_version mismatch'),
+            ('lib/cmake/libfuturo/libfuturoConfigVersion.cmake', lambda b: b + b'set(PACKAGE_VERSION "0.4.2")\n', 'package_version mismatch'),
             ('share/libfuturo/provider-manifest.txt', lambda b: b.replace(b'provider=ballercade', b'provider=wrong'), 'provider manifest: provider mismatch'),
             ('share/libfuturo/provider-manifest.txt', lambda b: b.replace(b'notices=LICENSE,', b'notices='), 'notice inventory mismatch'),
             ('share/libfuturo/provider-manifest.txt', lambda b: b.replace(b'notices=LICENSE,', b'notices=LICENSE,LICENSE,'), 'notice inventory mismatch'),

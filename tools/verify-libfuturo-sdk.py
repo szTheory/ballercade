@@ -213,7 +213,9 @@ def validate_payload(payload, identity, forbidden):
         fail('provider manifest: notice inventory mismatch')
     version = payload['prefix/lib/cmake/libfuturo/libfuturoConfigVersion.cmake']
     lines = re.findall(rb'^\s*set\(PACKAGE_VERSION\s+"([^"\r\n]*)"\)\s*$', version, re.MULTILINE)
-    if lines != [identity['package_version'].encode()]:
+    # CMake's architecture guard appends the bit width only on mismatch.
+    declaration = [identity['package_version'].encode()]
+    if lines not in (declaration, declaration + [b'${PACKAGE_VERSION} (${installedBits}bit)']):
         fail('libfuturoConfigVersion.cmake: package_version mismatch')
     if digest(payload['metadata/SHA256SUMS']) != identity['inventory_sha256']:
         fail('SHA256SUMS: trusted inventory mismatch')
