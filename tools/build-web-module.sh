@@ -1,17 +1,23 @@
 #!/bin/sh
 # Build the web module libfuturo-astrocade.mjs and .wasm from public pins:
 # LibFuturo's header and browser bridge at the pinned commit, the pinned chips
-# z80.h and the pinned Emscripten image. Also writes the generated tone fixture.
+# z80.h and the pinned Emscripten image. The output folder also gets licence
+# notices, core.json, build-info.txt and generated test fixtures. Check it with
+# tools/check-web-module.mjs.
 #
 #   sh tools/build-web-module.sh [OUTPUT_DIR]     default build/web
 #
 # Needs Docker, git, curl, tar, a C compiler and Python 3. No firmware or game
 # files are read.
 #
+# LIBFUTURO_SOURCE=DIR compiles against a local LibFuturo checkout instead of
+# the pin, so LibFuturo can try its current bridge. The checkout is only read,
+# and build-info.txt marks the output as not the pinned build.
+#
 # The container has no network and no view of the host: the sources are streamed
-# in and the two module files are streamed out. Bind mounts are avoided because
-# Docker Desktop keeps a stale handle to a directory that was deleted and then
-# created again, which fails the next build into the same place.
+# in and the results are streamed out. Bind mounts are avoided because Docker
+# Desktop keeps a stale handle to a directory that was deleted and then created
+# again, which fails the next build into the same place.
 set -eu
 
 fail() {
@@ -37,6 +43,11 @@ identifier() {
     [ -n "$value" ] || fail "$1 is not defined in the web adapter"
     printf '%s' "$value"
 }
+number() {
+    value=$(sed -n "s/^#define $1 \([0-9][0-9]*\)U\$/\1/p" "$adapter")
+    [ -n "$value" ] || fail "$1 is not defined in the web adapter"
+    printf '%s' "$value"
+}
 repository=$(pin BALLERCADE_WEB_LIBFUTURO_REPOSITORY)
 commit=$(pin BALLERCADE_WEB_LIBFUTURO_COMMIT)
 header_sha256=$(pin BALLERCADE_WEB_LIBFUTURO_HEADER_SHA256)
@@ -44,8 +55,11 @@ image=$(pin BALLERCADE_WEB_EMSDK_IMAGE)
 platform=$(pin BALLERCADE_WEB_PLATFORM)
 version=$(pin BALLERCADE_WEB_VERSION)
 build_id=$(pin BALLERCADE_WEB_BUILD_ID)
+core=$(identifier WEB_CORE_ID)
 profile=$(identifier WEB_PROFILE_ID)
 configuration=$(identifier WEB_CONFIGURATION_ID)
+api_revision=$(number WEB_API_REVISION)
+behavior_revision=$(number WEB_BEHAVIOR_REVISION)
 z80_sha256=$(sed -n 's/^set(BALLERCADE_Z80_SHA256 "\([0-9a-f]*\)")$/\1/p' "$root/CMakeLists.txt")
 z80_url=$(sed -n 's/^ *"-DURL=\(https:\/\/raw\.githubusercontent\.com\/floooh\/chips\/[^"]*\/z80\.h\)"$/\1/p' "$root/CMakeLists.txt")
 [ -n "$z80_sha256" ] && [ -n "$z80_url" ] || fail 'the z80.h pin was not found in CMakeLists.txt'
@@ -69,17 +83,50 @@ out=$(CDPATH='' cd -- "$out" && pwd -P)
 case "$root/" in
     "${out%/}/"*) fail 'the output directory must not be the source tree or contain it' ;;
 esac
+# A local LibFuturo checkout must also be out of reach of that removal.
+origin=''
+if [ -n "${LIBFUTURO_SOURCE:-}" ]; then
+    origin=$(CDPATH='' cd -- "$LIBFUTURO_SOURCE" 2>/dev/null && pwd -P) ||
+        fail 'LIBFUTURO_SOURCE is not a directory'
+    [ "$(git -C "$origin" rev-parse --show-toplevel 2>/dev/null)" = "$origin" ] ||
+        fail 'LIBFUTURO_SOURCE must be the root of a LibFuturo git checkout'
+    case "$origin/" in
+        "${out%/}/"*) fail 'LIBFUTURO_SOURCE must not be inside the output directory' ;;
+    esac
+fi
 # These entries are ours; start clean so a stale file cannot enter the module.
-rm -rf "$out/source/libfuturo" "$out/source/chips" "$out/build" "$out/fixtures"
-rm -f "$out/$module.mjs" "$out/$module.wasm"
+rm -rf "$out/source/libfuturo" "$out/source/chips" "$out/build" "$out/fixtures" \
+    "$out/licenses" "$out/expect"
+rm -f "$out/$module.mjs" "$out/$module.wasm" "$out/core.json" "$out/build-info.txt"
 mkdir -p "$out/source/libfuturo" "$out/source/chips" "$out/build"
 
 libfuturo="$out/source/libfuturo"
-git init -q "$libfuturo"
-GIT_TERMINAL_PROMPT=0 git -C "$libfuturo" fetch -q --depth 1 "$repository" "$commit"
-git -C "$libfuturo" -c advice.detachedHead=false checkout -q FETCH_HEAD
-[ "$(git -C "$libfuturo" rev-parse HEAD)" = "$commit" ] || fail 'the fetched LibFuturo commit is not the pin'
-verify_sha256 "$libfuturo/include/libfuturo/libfuturo.h" "$header_sha256" 'libfuturo.h'
+if [ -z "$origin" ]; then
+    git init -q "$libfuturo"
+    GIT_TERMINAL_PROMPT=0 git -C "$libfuturo" fetch -q --depth 1 "$repository" "$commit"
+    git -C "$libfuturo" -c advice.detachedHead=false checkout -q FETCH_HEAD
+    [ "$(git -C "$libfuturo" rev-parse HEAD)" = "$commit" ] || fail 'the fetched LibFuturo commit is not the pin'
+    verify_sha256 "$libfuturo/include/libfuturo/libfuturo.h" "$header_sha256" 'libfuturo.h'
+    libfuturo_revision=$commit
+    libfuturo_pinned=yes
+else
+    libfuturo_revision=$(git -C "$origin" rev-parse HEAD)
+    # Without the lock, status does not rewrite the checkout's index.
+    changes=$(GIT_OPTIONAL_LOCKS=0 git -C "$origin" status --porcelain)
+    [ -z "$changes" ] || libfuturo_revision="$libfuturo_revision-dirty"
+    libfuturo_pinned=no
+    # The tracked files the build and the check use, as they are on disk.
+    git -C "$origin" ls-files -z -- LICENSE package.json include examples/browser-player scripts \
+        >"$out/build/libfuturo-files"
+    COPYFILE_DISABLE=1 tar -C "$origin" --null -T "$out/build/libfuturo-files" \
+        -cf "$out/build/libfuturo.tar"
+    tar -xf "$out/build/libfuturo.tar" -C "$libfuturo"
+    rm -f "$out/build/libfuturo.tar" "$out/build/libfuturo-files"
+fi
+for needed in LICENSE include/libfuturo/libfuturo.h examples/browser-player/bridge.c \
+    examples/browser-player/palette.h examples/browser-player/NOTICE-palette.md scripts/fp; do
+    [ -s "$libfuturo/$needed" ] || fail "LibFuturo has no $needed"
+done
 
 curl --fail --silent --show-error --location --proto '=https' \
     --output "$out/source/chips/z80.h" "$z80_url"
@@ -122,8 +169,18 @@ emcc -O3 bridge.o adapter.o machine.o \
     -sALLOW_MEMORY_GROWTH=1 -sEXIT_RUNTIME=0 -sSTACK_SIZE=262144 \
     -sERROR_ON_UNDEFINED_SYMBOLS=1 \
     -o "/tmp/out/$MODULE.mjs"
-tar -cf - -C /tmp/out "$MODULE.mjs" "$MODULE.wasm" >&3
+emscripten=/emsdk/upstream/emscripten
+mkdir -p /tmp/out/licenses/emscripten /tmp/out/licenses/musl /tmp/out/licenses/compiler-rt
+cp "$emscripten/LICENSE" "$emscripten/AUTHORS" /tmp/out/licenses/emscripten/
+cp "$emscripten/system/lib/libc/musl/COPYRIGHT" /tmp/out/licenses/musl/
+cp "$emscripten/system/lib/compiler-rt/LICENSE.TXT" \
+    "$emscripten/system/lib/compiler-rt/CREDITS.TXT" /tmp/out/licenses/compiler-rt/
+tar -cf - -C /tmp/out "$MODULE.mjs" "$MODULE.wasm" licenses >&3
 '
+
+revision=$(git -C "$root" rev-parse HEAD)
+changes=$(GIT_OPTIONAL_LOCKS=0 git -C "$root" status --porcelain)
+[ -z "$changes" ] || revision="$revision-dirty"
 
 # macOS tar would otherwise add metadata entries the container does not need.
 COPYFILE_DISABLE=1 tar --no-xattrs -cf "$out/build/inputs.tar" --exclude=.git \
@@ -137,15 +194,46 @@ docker run --rm -i --init --network none --platform "$platform" --name "$contain
 client=$!
 wait "$client"
 client=''
-tar -xf "$out/build/outputs.tar" -C "$out" "$module.mjs" "$module.wasm"
-for artifact in "$module.mjs" "$module.wasm"; do
-    [ -s "$out/$artifact" ] || fail "the build did not write $artifact"
+tar -xf "$out/build/outputs.tar" -C "$out" "$module.mjs" "$module.wasm" licenses
+# Tar headers carry the local user's name, so the archives do not stay behind.
+rm -f "$out/build/inputs.tar" "$out/build/outputs.tar"
+
+mkdir -p "$out/licenses/ballercade" "$out/licenses/libfuturo"
+cp "$root/LICENSE" "$root/THIRD-PARTY-NOTICES.md" "$out/licenses/ballercade/"
+cp "$libfuturo/LICENSE" "$libfuturo/examples/browser-player/NOTICE-palette.md" \
+    "$out/licenses/libfuturo/"
+
+# The fixtures are generated test material: one boot program and four cartridges.
+for generator in fixture graphics_cart web_witness_cart; do
+    cc -std=c17 "$root/tests/generate_$generator.c" -o "$out/build/generate_$generator"
+done
+"$out/build/generate_fixture" "$out/build/boot.bin" "$out/build/tone.bin"
+"$out/build/generate_graphics_cart" "$out/build/graphics.bin"
+"$out/build/generate_web_witness_cart" 2048 "$out/build/witness-2k.bin"
+"$out/build/generate_web_witness_cart" 4096 "$out/build/witness-4k.bin"
+for name in tone graphics witness-2k witness-4k; do
+    python3 -I "$root/tools/pack-web-content.py" --firmware "$out/build/boot.bin" \
+        --cart "$out/build/$name.bin" --output "$out/fixtures/$name.bcpk"
 done
 
-# The tone fixture is generated test material: a boot program and a cartridge.
-cc -std=c17 "$root/tests/generate_fixture.c" -o "$out/build/generate_fixture"
-"$out/build/generate_fixture" "$out/build/boot.bin" "$out/build/tone-cart.bin"
-python3 -I "$root/tools/pack-web-content.py" --firmware "$out/build/boot.bin" \
-    --cart "$out/build/tone-cart.bin" --output "$out/fixtures/tone.bcpk"
+printf '{"core":"%s","version":"%s","sourceRevision":"%s","apiRevision":%s,"abiRevision":1,"behaviorRevision":%s,"buildId":"%s","profiles":["%s"],"configurations":["%s"]}\n' \
+    "$core" "$version" "$revision" "$api_revision" "$behavior_revision" \
+    "$build_id" "$profile" "$configuration" >"$out/core.json"
+printf 'libfuturo_revision=%s\nlibfuturo_pinned=%s\nemsdk_image=%s\nplatform=%s\n' \
+    "$libfuturo_revision" "$libfuturo_pinned" "$image" "$platform" >"$out/build-info.txt"
 
-printf 'Built %s\n' "$out/$module.mjs"
+for output in "$module.mjs" "$module.wasm" core.json build-info.txt \
+    licenses/ballercade/LICENSE licenses/ballercade/THIRD-PARTY-NOTICES.md \
+    licenses/libfuturo/LICENSE licenses/libfuturo/NOTICE-palette.md \
+    licenses/emscripten/LICENSE licenses/emscripten/AUTHORS licenses/musl/COPYRIGHT \
+    licenses/compiler-rt/LICENSE.TXT licenses/compiler-rt/CREDITS.TXT \
+    fixtures/tone.bcpk fixtures/graphics.bcpk fixtures/witness-2k.bcpk fixtures/witness-4k.bcpk; do
+    [ -s "$out/$output" ] || fail "the build did not write $output"
+done
+
+printf 'Built %s\n' "$out"
+[ "$libfuturo_pinned" = yes ] ||
+    printf 'This is not the pinned build: LibFuturo came from LIBFUTURO_SOURCE at %s\n' "$libfuturo_revision"
+for artifact in "$module.mjs" "$module.wasm"; do
+    printf 'SHA-256 %s  %s\n' "$(sha256_of "$out/$artifact")" "$artifact"
+done
