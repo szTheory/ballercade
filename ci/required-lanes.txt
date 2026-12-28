@@ -16,3 +16,4 @@ provider
 provider-sanitizers
 public-gate
 sanitizer-gate
+web-module
