@@ -7,7 +7,6 @@ means the module equals the native machine.
 
   --reference PATH --fixtures DIR          compare a native run with the manifest
   --reference PATH --fixtures DIR --print  write the computed manifest to stdout
-  --split-expect DIR                       write one `fp run` expect file each
 
 Run with: python3 -I tests/test_web_reference.py
 """
@@ -124,25 +123,12 @@ def check(arguments):
     return 1 if failures else 0
 
 
-def split_expect(directory):
-    directory.mkdir(parents=True, exist_ok=True)
-    for name, entry in load_fixtures().items():
-        expect = {section: {field: entry[section][field]} for section, field in FIELDS}
-        (directory / f"{name}.json").write_text(json.dumps(expect) + "\n", encoding="utf-8")
-    return 0
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--reference", type=Path, help="the native reference program")
     parser.add_argument("--fixtures", type=Path, help="directory holding NAME.bcpk")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--print", action="store_true", help="write the computed manifest")
-    mode.add_argument("--split-expect", type=Path, metavar="DIR",
-                      help="write fp run expect files from the committed manifest")
+    parser.add_argument("--print", action="store_true", help="write the computed manifest")
     arguments = parser.parse_args()
-    if arguments.split_expect is not None:
-        return split_expect(arguments.split_expect)
     if arguments.reference is None or arguments.fixtures is None:
         parser.error("--reference and --fixtures are required")
     return check(arguments)
