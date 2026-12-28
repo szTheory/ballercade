@@ -653,6 +653,9 @@ static void test_accepted_content(void) {
     }
     CHECK(screen_byte(shown.video, SCREEN_STICK) == 0x08U,
           "the guest reads the stick");
+    CHECK(screen_byte(shown.video, INPUT_WITNESS_DONE_OFFSET) ==
+              INPUT_WITNESS_DONE_VALUE,
+          "the guest reads the last cartridge byte");
     ballercade_destroy(machine);
     destroy_instance(instance);
   }

@@ -1,23 +1,25 @@
 /* Writes the web module's looping input witness cartridge.
 
    usage: ballercade_web_witness_cart_generator SIZE OUTPUT
-   SIZE is 2048 or 4096. */
+   SIZE is 2048, 4096 or 8192. */
 #include "libfuturo_web_witness.h"
 
 #include <stdio.h>
 #include <string.h>
 
 int main(int argc, char **argv) {
-  static uint8_t cart[INPUT_WITNESS_CART_4K_BYTES];
+  static uint8_t cart[INPUT_WITNESS_CART_BYTES];
   size_t bytes = 0;
   FILE *file;
   if (argc == 3 && strcmp(argv[1], "2048") == 0) {
     bytes = INPUT_WITNESS_CART_MIN_BYTES;
   } else if (argc == 3 && strcmp(argv[1], "4096") == 0) {
     bytes = INPUT_WITNESS_CART_4K_BYTES;
+  } else if (argc == 3 && strcmp(argv[1], "8192") == 0) {
+    bytes = INPUT_WITNESS_CART_BYTES;
   } else {
     (void)fputs(
-        "usage: ballercade_web_witness_cart_generator 2048|4096 OUTPUT\n",
+        "usage: ballercade_web_witness_cart_generator 2048|4096|8192 OUTPUT\n",
         stderr);
     return 2;
   }

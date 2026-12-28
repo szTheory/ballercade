@@ -33,7 +33,7 @@
       "input": "witness.input",
       "min_distinct_frames": 25,
       "content": {
-        "sha256": "b6aaa78a93e253c7841f619e7899ac8ac8ae5fdfac3d71fe9e994a41d9ecff7a"
+        "sha256": "e76f9be666dd60987fcb491a649ef01a75f337ab1e300ad8c8ae210bdfcd1d6b"
       },
       "video": {
         "hash": "98a6e4321090a5b42801f7d2d9286d79660705785f2cd6f45b1c4d585cf7bd7d"
@@ -47,7 +47,21 @@
       "input": "witness.input",
       "min_distinct_frames": 25,
       "content": {
-        "sha256": "6b8df4ea77c092e0fcad7be49c2431695a75a4ce4d65a9adec1332bd23847522"
+        "sha256": "8f8ad31649d2dfb42642a6e1d99792939db6b084bf863e2e72283cbd133353e2"
+      },
+      "video": {
+        "hash": "98a6e4321090a5b42801f7d2d9286d79660705785f2cd6f45b1c4d585cf7bd7d"
+      },
+      "audio": {
+        "hash": "fddfed83ba8fb24d014d7e17cbb8ce3483d7705b2d3914fa8fdcb29a68304afb"
+      }
+    },
+    "witness-8k": {
+      "frames": 300,
+      "input": "witness.input",
+      "min_distinct_frames": 25,
+      "content": {
+        "sha256": "e55d6ba314fe23baf7529e0f9b9c8402c2970570877f262a622c141eea975ea4"
       },
       "video": {
         "hash": "98a6e4321090a5b42801f7d2d9286d79660705785f2cd6f45b1c4d585cf7bd7d"

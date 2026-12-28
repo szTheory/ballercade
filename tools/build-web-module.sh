@@ -250,7 +250,7 @@ cp "$root/LICENSE" "$root/THIRD-PARTY-NOTICES.md" "$out/licenses/ballercade/"
 cp "$libfuturo/LICENSE" "$libfuturo/examples/browser-player/NOTICE-palette.md" \
     "$out/licenses/libfuturo/"
 
-# The fixtures are generated test material: one boot program and four cartridges.
+# The fixtures are generated test material: one boot program and five cartridges.
 for generator in fixture graphics_cart web_witness_cart; do
     cc -std=c17 "$root/tests/generate_$generator.c" -o "$out/build/generate_$generator"
 done
@@ -258,7 +258,8 @@ done
 "$out/build/generate_graphics_cart" "$out/build/graphics.bin"
 "$out/build/generate_web_witness_cart" 2048 "$out/build/witness-2k.bin"
 "$out/build/generate_web_witness_cart" 4096 "$out/build/witness-4k.bin"
-for name in tone graphics witness-2k witness-4k; do
+"$out/build/generate_web_witness_cart" 8192 "$out/build/witness-8k.bin"
+for name in tone graphics witness-2k witness-4k witness-8k; do
     python3 -I "$root/tools/pack-web-content.py" --firmware "$out/build/boot.bin" \
         --cart "$out/build/$name.bin" --output "$out/fixtures/$name.bcpk"
 done
@@ -274,7 +275,8 @@ for output in "$module.mjs" "$module.wasm" core.json build-info.txt \
     licenses/libfuturo/LICENSE licenses/libfuturo/NOTICE-palette.md \
     licenses/emscripten/LICENSE licenses/emscripten/AUTHORS licenses/musl/COPYRIGHT \
     licenses/compiler-rt/LICENSE.TXT licenses/compiler-rt/CREDITS.TXT \
-    fixtures/tone.bcpk fixtures/graphics.bcpk fixtures/witness-2k.bcpk fixtures/witness-4k.bcpk; do
+    fixtures/tone.bcpk fixtures/graphics.bcpk fixtures/witness-2k.bcpk fixtures/witness-4k.bcpk \
+    fixtures/witness-8k.bcpk; do
     [ -s "$out/$output" ] || fail "the build did not write $output"
 done
 

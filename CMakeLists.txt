@@ -476,12 +476,17 @@ if(BALLERCADE_WEB_ADAPTER)
   target_compile_options(ballercade_web_witness_cart_generator PRIVATE ${BALLERCADE_WARNING_FLAGS})
   set(BALLERCADE_WEB_WITNESS_2K_FILE "${CMAKE_CURRENT_BINARY_DIR}/ballercade-web-witness-2k.bin")
   set(BALLERCADE_WEB_WITNESS_4K_FILE "${CMAKE_CURRENT_BINARY_DIR}/ballercade-web-witness-4k.bin")
+  set(BALLERCADE_WEB_WITNESS_8K_FILE "${CMAKE_CURRENT_BINARY_DIR}/ballercade-web-witness-8k.bin")
   add_custom_command(OUTPUT "${BALLERCADE_WEB_WITNESS_2K_FILE}"
     COMMAND ballercade_web_witness_cart_generator 2048 "${BALLERCADE_WEB_WITNESS_2K_FILE}"
     DEPENDS ballercade_web_witness_cart_generator
     VERBATIM)
   add_custom_command(OUTPUT "${BALLERCADE_WEB_WITNESS_4K_FILE}"
     COMMAND ballercade_web_witness_cart_generator 4096 "${BALLERCADE_WEB_WITNESS_4K_FILE}"
+    DEPENDS ballercade_web_witness_cart_generator
+    VERBATIM)
+  add_custom_command(OUTPUT "${BALLERCADE_WEB_WITNESS_8K_FILE}"
+    COMMAND ballercade_web_witness_cart_generator 8192 "${BALLERCADE_WEB_WITNESS_8K_FILE}"
     DEPENDS ballercade_web_witness_cart_generator
     VERBATIM)
 
@@ -505,6 +510,7 @@ if(BALLERCADE_WEB_ADAPTER)
   ballercade_web_container(graphics "${BALLERCADE_GRAPHICS_CART_FILE}")
   ballercade_web_container(witness-2k "${BALLERCADE_WEB_WITNESS_2K_FILE}")
   ballercade_web_container(witness-4k "${BALLERCADE_WEB_WITNESS_4K_FILE}")
+  ballercade_web_container(witness-8k "${BALLERCADE_WEB_WITNESS_8K_FILE}")
 
   if(BUILD_TESTING)
     add_test(NAME ballercade_web_adapter COMMAND ballercade_web_adapter_tests)

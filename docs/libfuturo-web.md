@@ -99,7 +99,7 @@ node tools/check-web-module.mjs build/web
 ```
 
 The output folder holds the two module files, `core.json`, `build-info.txt`,
-four generated fixtures in `fixtures/` and the licence notices in `licenses/`.
+five generated fixtures in `fixtures/` and the licence notices in `licenses/`.
 Keep `licenses/` with the module. `source/` and `build/` are working folders.
 
 The build replaces entries in the output folder, so it accepts only an empty
