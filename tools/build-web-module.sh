@@ -141,6 +141,22 @@ entries=$(ls -A "$out") || fail 'cannot list the output directory'
 [ -z "$entries" ] || [ -f "$marker" ] ||
     fail 'the output directory is not empty and this script did not create it: remove it or name another'
 : >"$marker"
+
+# Remove only the container this run created. Tar headers carry the local user's
+# name, so no archive stays behind however the run ends.
+container="ballercade-web-module-$$"
+client=''
+cleanup() {
+    if [ -n "$client" ]; then kill -KILL "$client" 2>/dev/null || true; fi
+    docker rm -f "$container" >/dev/null 2>&1 || true
+    rm -f "$out/build/libfuturo-files" "$out/build/libfuturo.tar" \
+        "$out/build/inputs.tar" "$out/build/outputs.tar"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 # These entries are ours; start clean so a stale file cannot enter the module.
 rm -rf "$out/source/libfuturo" "$out/source/chips" "$out/build" "$out/fixtures" \
     "$out/licenses" "$out/expect"
@@ -168,7 +184,6 @@ else
     COPYFILE_DISABLE=1 tar -C "$origin" --null -T "$out/build/libfuturo-files" \
         -cf "$out/build/libfuturo.tar"
     tar -xf "$out/build/libfuturo.tar" -C "$libfuturo"
-    rm -f "$out/build/libfuturo.tar" "$out/build/libfuturo-files"
 fi
 for needed in LICENSE include/libfuturo/libfuturo.h examples/browser-player/bridge.c \
     examples/browser-player/palette.h examples/browser-player/NOTICE-palette.md scripts/fp; do
@@ -178,18 +193,6 @@ done
 curl --fail --silent --show-error --location --proto '=https' \
     --output "$out/source/chips/z80.h" "$z80_url"
 verify_sha256 "$out/source/chips/z80.h" "$z80_sha256" 'z80.h'
-
-# Remove only the container this run created.
-container="ballercade-web-module-$$"
-client=''
-cleanup() {
-    if [ -n "$client" ]; then kill -KILL "$client" 2>/dev/null || true; fi
-    docker rm -f "$container" >/dev/null 2>&1 || true
-}
-trap cleanup EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
 
 # Runs inside the container. Standard output carries only the result archive.
 build='
@@ -242,8 +245,6 @@ client=$!
 wait "$client"
 client=''
 tar -xf "$out/build/outputs.tar" -C "$out" "$module.mjs" "$module.wasm" licenses
-# Tar headers carry the local user's name, so the archives do not stay behind.
-rm -f "$out/build/inputs.tar" "$out/build/outputs.tar"
 
 mkdir -p "$out/licenses/ballercade" "$out/licenses/libfuturo"
 cp "$root/LICENSE" "$root/THIRD-PARTY-NOTICES.md" "$out/licenses/ballercade/"

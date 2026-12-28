@@ -6,6 +6,7 @@ the fetch of LibFuturo replaced by stubs, so no case can touch the real tree or
 the network. Run with: python3 -I tests/test_web_tools.py (needs git and sh).
 """
 
+import hashlib
 import json
 import os
 import shutil
@@ -21,8 +22,13 @@ MARKER = ".web-module-output"
 
 STUBS = {
     # `docker info` succeeds and `docker run` fails after some output.
-    "docker": '#!/bin/sh\n[ "$1" = run ] || exit 0\nprintf partial\nexit 1\n',
-    "curl": "#!/bin/sh\nexit 1\n",
+    "docker": '#!/bin/sh\n[ "$1" = run ] || exit 0\n'
+              "printf partial\necho 'stub: docker run' >&2\nexit 1\n",
+    # Fails unless a case supplies the header the script asks for.
+    "curl": '#!/bin/sh\n[ -n "${STUB_Z80:-}" ] || exit 1\n'
+            'while [ "$#" -gt 1 ]; do\n'
+            '    [ "$1" != --output ] || exec cp "$STUB_Z80" "$2"\n'
+            '    shift\ndone\nexit 1\n',
     "git": '#!/bin/sh\nfor argument in "$@"; do\n'
            '    [ "$argument" != fetch ] || exit 1\n'
            'done\nexec "$REAL_GIT" "$@"\n',
@@ -162,6 +168,37 @@ class OutputDirectory(ScratchCheckout):
                 again = self.build(output)
                 self.assertNotIn("output directory", again.stderr)
                 self.assertFalse(stale.exists())
+
+
+class BuildArchives(ScratchCheckout):
+    """Tar headers carry the local user's name, so a failed run drops them too."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        header = self.write("stubs/z80.h", "stand-in\n")
+        pin = hashlib.sha256(header.read_bytes()).hexdigest()
+        self.write("work/checkout/CMakeLists.txt",
+                   f'set(BALLERCADE_Z80_SHA256 "{pin}")\n'
+                   '  "-DURL=https://raw.githubusercontent.com/floooh/chips/x/chips/z80.h"\n')
+        self.environment["STUB_Z80"] = str(header)
+        for relative in ("include/keep", "src/machine/keep"):
+            self.write(f"work/checkout/{relative}", "stand-in\n")
+        self.commit(self.checkout)
+
+    def assert_no_archive_after(self, failure: str) -> None:
+        result = self.build(source=self.libfuturo)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(failure, result.stderr)
+        work = self.checkout / "build/web/build"
+        self.assertEqual(sorted(path.name for path in work.iterdir()), [])
+
+    def test_a_failed_container_build_leaves_no_archive(self) -> None:
+        self.assert_no_archive_after("stub: docker run")
+
+    def test_a_failed_libfuturo_copy_leaves_no_archive(self) -> None:
+        # A tracked file that is missing on disk fails the copy part way.
+        (self.libfuturo / "scripts/fp").unlink()
+        self.assert_no_archive_after("scripts/fp")
 
 
 @unittest.skipUnless(shutil.which("node"), "Node is not installed")
