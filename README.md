@@ -10,6 +10,9 @@ project's generated fixtures, is not a stable SDK distribution or release, and
 does not cover owner content. See
 [docs/libfuturo-qualification.md](docs/libfuturo-qualification.md).
 
+An experimental web module for LibFuturo builds from public pins. See
+[docs/libfuturo-web.md](docs/libfuturo-web.md).
+
 Users will supply any required original firmware and cartridges separately.
 
 See the [maintainer workflow](docs/maintainer-workflow.md) for repository and
