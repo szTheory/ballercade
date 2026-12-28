@@ -1,0 +1,44 @@
+# fp run input script for the witness cartridges: FRAME or FIRST-LAST, then a
+# button mask. Frames that are not listed are neutral. Bit 7 is never set.
+
+# Each stick, trigger and key bit alone for 3 frames: bits 0-4, then 8-31.
+0-2 0x00000001
+3-5 0x00000002
+6-8 0x00000004
+9-11 0x00000008
+12-14 0x00000010
+15-17 0x00000100
+18-20 0x00000200
+21-23 0x00000400
+24-26 0x00000800
+27-29 0x00001000
+30-32 0x00002000
+33-35 0x00004000
+36-38 0x00008000
+39-41 0x00010000
+42-44 0x00020000
+45-47 0x00040000
+48-50 0x00080000
+51-53 0x00100000
+54-56 0x00200000
+57-59 0x00400000
+60-62 0x00800000
+63-65 0x01000000
+66-68 0x02000000
+69-71 0x04000000
+72-74 0x08000000
+75-77 0x10000000
+78-80 0x20000000
+81-83 0x40000000
+84-86 0x80000000
+
+# Knob down from 128 past the stop at 0.
+87-156 0x20
+# Both knob bits at the bottom stop: down then up leaves 2.
+157-159 0x60
+# Knob up past the stop at 255.
+160-289 0x40
+# Both knob bits at the top stop.
+290-292 0x60
+
+# Frames 293-299 are neutral.

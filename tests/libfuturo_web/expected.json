@@ -13,6 +13,48 @@
       "audio": {
         "hash": "573ccc1bc0e23bb51cd7934d0988481eec5506dcf6479e78e153cc3850fd3b14"
       }
+    },
+    "graphics": {
+      "frames": 120,
+      "input": null,
+      "min_distinct_frames": 100,
+      "content": {
+        "sha256": "716436d29761860de63e7b7e1a16562d8e1ad48fe785d455284935fc2d8b4e6a"
+      },
+      "video": {
+        "hash": "669c16ac853ff55301b54cf2447564066d07d5d3edc8de81ecd25231808055cd"
+      },
+      "audio": {
+        "hash": "4451b04ae69642aebd2fb74af13df5358307b63da8569c21561e739eb9ab5dbd"
+      }
+    },
+    "witness-2k": {
+      "frames": 300,
+      "input": "witness.input",
+      "min_distinct_frames": 25,
+      "content": {
+        "sha256": "b6aaa78a93e253c7841f619e7899ac8ac8ae5fdfac3d71fe9e994a41d9ecff7a"
+      },
+      "video": {
+        "hash": "98a6e4321090a5b42801f7d2d9286d79660705785f2cd6f45b1c4d585cf7bd7d"
+      },
+      "audio": {
+        "hash": "fddfed83ba8fb24d014d7e17cbb8ce3483d7705b2d3914fa8fdcb29a68304afb"
+      }
+    },
+    "witness-4k": {
+      "frames": 300,
+      "input": "witness.input",
+      "min_distinct_frames": 25,
+      "content": {
+        "sha256": "6b8df4ea77c092e0fcad7be49c2431695a75a4ce4d65a9adec1332bd23847522"
+      },
+      "video": {
+        "hash": "98a6e4321090a5b42801f7d2d9286d79660705785f2cd6f45b1c4d585cf7bd7d"
+      },
+      "audio": {
+        "hash": "fddfed83ba8fb24d014d7e17cbb8ce3483d7705b2d3914fa8fdcb29a68304afb"
+      }
     }
   }
 }

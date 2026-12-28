@@ -472,16 +472,39 @@ if(BALLERCADE_WEB_ADAPTER)
   target_link_libraries(ballercade_web_adapter_tests PRIVATE
     ballercade_libfuturo_web_adapter ballercade_machine)
 
+  add_executable(ballercade_web_witness_cart_generator tests/generate_web_witness_cart.c)
+  target_compile_options(ballercade_web_witness_cart_generator PRIVATE ${BALLERCADE_WARNING_FLAGS})
+  set(BALLERCADE_WEB_WITNESS_2K_FILE "${CMAKE_CURRENT_BINARY_DIR}/ballercade-web-witness-2k.bin")
+  set(BALLERCADE_WEB_WITNESS_4K_FILE "${CMAKE_CURRENT_BINARY_DIR}/ballercade-web-witness-4k.bin")
+  add_custom_command(OUTPUT "${BALLERCADE_WEB_WITNESS_2K_FILE}"
+    COMMAND ballercade_web_witness_cart_generator 2048 "${BALLERCADE_WEB_WITNESS_2K_FILE}"
+    DEPENDS ballercade_web_witness_cart_generator
+    VERBATIM)
+  add_custom_command(OUTPUT "${BALLERCADE_WEB_WITNESS_4K_FILE}"
+    COMMAND ballercade_web_witness_cart_generator 4096 "${BALLERCADE_WEB_WITNESS_4K_FILE}"
+    DEPENDS ballercade_web_witness_cart_generator
+    VERBATIM)
+
+  # One BCPK container for each fixture in tests/libfuturo_web/expected.json,
+  # all with the generated boot program.
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   set(BALLERCADE_WEB_FIXTURE_DIR "${CMAKE_CURRENT_BINARY_DIR}/web-fixtures")
-  set(BALLERCADE_WEB_TONE_FILE "${BALLERCADE_WEB_FIXTURE_DIR}/tone.bcpk")
-  add_custom_command(OUTPUT "${BALLERCADE_WEB_TONE_FILE}"
-    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack-web-content.py"
-      --firmware "${BALLERCADE_BOOT_FILE}" --cart "${BALLERCADE_CART_FILE}"
-      --output "${BALLERCADE_WEB_TONE_FILE}"
-    DEPENDS "${BALLERCADE_BOOT_FILE}" "${BALLERCADE_CART_FILE}"
-      "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack-web-content.py"
-    VERBATIM)
+  set(BALLERCADE_WEB_CONTAINERS)
+  macro(ballercade_web_container name cart)
+    set(container "${BALLERCADE_WEB_FIXTURE_DIR}/${name}.bcpk")
+    add_custom_command(OUTPUT "${container}"
+      COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack-web-content.py"
+        --firmware "${BALLERCADE_BOOT_FILE}" --cart "${cart}"
+        --output "${container}"
+      DEPENDS "${BALLERCADE_BOOT_FILE}" "${cart}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack-web-content.py"
+      VERBATIM)
+    list(APPEND BALLERCADE_WEB_CONTAINERS "${container}")
+  endmacro()
+  ballercade_web_container(tone "${BALLERCADE_CART_FILE}")
+  ballercade_web_container(graphics "${BALLERCADE_GRAPHICS_CART_FILE}")
+  ballercade_web_container(witness-2k "${BALLERCADE_WEB_WITNESS_2K_FILE}")
+  ballercade_web_container(witness-4k "${BALLERCADE_WEB_WITNESS_4K_FILE}")
 
   if(BUILD_TESTING)
     add_test(NAME ballercade_web_adapter COMMAND ballercade_web_adapter_tests)
@@ -493,12 +516,13 @@ if(BALLERCADE_WEB_ADAPTER)
     set_tests_properties(ballercade_web_reference PROPERTIES LABELS ballercade TIMEOUT 60)
   endif()
 
-  add_custom_target(ballercade_web_gate DEPENDS "${BALLERCADE_WEB_TONE_FILE}")
-  # Ordering on the fixture target keeps a parallel build from generating the
+  add_custom_target(ballercade_web_gate DEPENDS ${BALLERCADE_WEB_CONTAINERS})
+  # Ordering on the fixture targets keeps a parallel build from generating the
   # boot and cartridge files twice.
   add_dependencies(ballercade_web_gate
     ballercade_libfuturo_web_adapter ballercade_web_adapter_tests
-    ballercade_web_reference ballercade_fixture_files)
+    ballercade_web_reference ballercade_web_witness_cart_generator
+    ballercade_fixture_files ballercade_graphics_cart_file)
 endif()
 
 option(BALLERCADE_SANITIZERS
@@ -522,6 +546,7 @@ if(BALLERCADE_SANITIZERS)
     ballercade_libfuturo_web_adapter
     ballercade_web_adapter_tests
     ballercade_web_reference
+    ballercade_web_witness_cart_generator
     libfuturo
     nesturbator
     nesturbator_cpu
@@ -549,6 +574,7 @@ if(BALLERCADE_SANITIZERS)
     ballercade_libfuturo_web_adapter
     ballercade_web_adapter_tests
     ballercade_web_reference
+    ballercade_web_witness_cart_generator
     ballercade_libfuturo_tests
     ballercade_libfuturo_provider_consumer
     ballercade_libfuturo_cadence
