@@ -4,8 +4,9 @@
 // containers, times every fixture's frames and runs LibFuturo's `fp run` over
 // them against tests/libfuturo_web/expected.json.
 //
-//   node tools/check-web-module.mjs OUTPUT_DIR [--libfuturo DIR]
+//   node tools/check-web-module.mjs OUTPUT_DIR [--libfuturo DIR] [--require-pinned]
 //
+// --require-pinned refuses a build that took LibFuturo from LIBFUTURO_SOURCE.
 // Node built-ins only. `fp run` and its input parser come from the LibFuturo
 // tree the module was built with, OUTPUT_DIR/source/libfuturo by default.
 import { spawnSync } from "node:child_process";
@@ -26,6 +27,8 @@ const FIRMWARE_BYTES = 8192;
 const HEADER_BYTES = 16;
 const CART_SIZES = [2048, 4096, 8192];
 const RUNS = 3;
+// One fp run takes seconds. Past this the module is taken to be hung.
+const FP_RUN_TIMEOUT_MS = 60_000;
 // lf_status values of the pinned public header.
 const OK = 0;
 const INVALID = 1;
@@ -51,7 +54,7 @@ function nonEmpty(path) {
   }
 }
 
-function checkPackage(out, names) {
+function checkPackage(out, names, requirePinned) {
   const files = [
     `${MODULE}.mjs`, `${MODULE}.wasm`, "core.json", "build-info.txt",
     ...NOTICES.map(name => `licenses/${name}`),
@@ -64,6 +67,8 @@ function checkPackage(out, names) {
   const info = Object.fromEntries(readFileSync(join(out, "build-info.txt"), "utf8")
     .trim().split("\n").map(line => [line.split("=")[0], line.slice(line.indexOf("=") + 1)]));
   check(info.libfuturo_revision && info.emsdk_image, "build-info.txt names no revision or image");
+  check(!requirePinned || info.libfuturo_pinned === "yes",
+    `this is not the pinned build: LibFuturo ${info.libfuturo_revision}`);
   if (info.libfuturo_pinned === "yes") {
     // The notices record the pins, so a moved pin has to move them too.
     const notices = readFileSync(join(out, "licenses/ballercade/THIRD-PARTY-NOTICES.md"), "utf8");
@@ -199,7 +204,8 @@ function fpRun(libfuturo, out, name, fixture, expect) {
     "--content", join(out, "fixtures", `${name}.bcpk`),
     "--frames", String(fixture.frames), ...input,
     "--repeat", String(RUNS), "--audio-rate", "48000", "--expect", expect,
-  ], { encoding: "utf8" });
+  ], { encoding: "utf8", timeout: FP_RUN_TIMEOUT_MS, killSignal: "SIGKILL" });
+  if (run.error) throw new Error(`${name}: fp run did not finish: ${run.error.message}`);
   let report;
   try {
     report = JSON.parse(run.stdout);
@@ -212,10 +218,10 @@ function fpRun(libfuturo, out, name, fixture, expect) {
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { libfuturo: { type: "string" } },
+    options: { libfuturo: { type: "string" }, "require-pinned": { type: "boolean" } },
   });
   if (positionals.length !== 1) {
-    console.error("Usage: node tools/check-web-module.mjs OUTPUT_DIR [--libfuturo DIR]");
+    console.error("Usage: node tools/check-web-module.mjs OUTPUT_DIR [--libfuturo DIR] [--require-pinned]");
     return 2;
   }
   const out = resolve(positionals[0]);
@@ -224,7 +230,7 @@ async function main() {
   const names = Object.keys(fixtures);
   check(names.length > 0, "expected.json lists no fixtures");
 
-  const identity = checkPackage(out, names);
+  const identity = checkPackage(out, names, values["require-pinned"]);
   const module = await openModule(out);
   checkIdentity(module, identity);
   const contents = new Map(names.map(name =>
@@ -242,8 +248,9 @@ async function main() {
     const held = fixture.input === null
       ? new Uint32Array(fixture.frames)
       : parseScript(readFileSync(join(fixtureSources, fixture.input), "utf8"), {}, fixture.frames);
-    const time = timeFrames(module, identity, name, content, held);
 
+    // fp run goes first: it has a timeout, and the timing pass below runs in
+    // this process, where a hung module would end only at the job's timeout.
     const expect = join(expectDirectory, `${name}.json`);
     const { content: wantContent, video, audio } = fixture;
     writeFileSync(expect, `${JSON.stringify({ content: wantContent, video, audio }, null, 2)}\n`);
@@ -255,6 +262,7 @@ async function main() {
     same(report.determinism.status, "pass", `${name}: determinism`);
     same(report.determinism.runs, RUNS, `${name}: the number of runs`);
     same(report.expect.compared, 2, `${name}: the number of compared hashes`);
+    const time = timeFrames(module, identity, name, content, held);
     console.log(`${name}: ${fixture.frames} frames, mean ${time.mean.toFixed(2)} ms and `
       + `max ${time.max.toFixed(2)} ms per frame; fp run pass, ${RUNS} runs, `
       + `${report.audio.silent ? "silent" : "audible"}, battery ${report.battery.status}, `

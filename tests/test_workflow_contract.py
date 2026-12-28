@@ -286,7 +286,7 @@ class WebModuleContract(unittest.TestCase):
     """The web lane builds the module from the pins and then checks that build."""
 
     BUILD = 'sh tools/build-web-module.sh "$RUNNER_TEMP/web-module"'
-    CHECK = 'node tools/check-web-module.mjs "$RUNNER_TEMP/web-module"'
+    CHECK = 'node tools/check-web-module.mjs "$RUNNER_TEMP/web-module" --require-pinned'
 
     def check_web_module(self, text: str) -> None:
         block = "\n".join(workflow_jobs(text)["web-module"])
@@ -321,6 +321,7 @@ class WebModuleContract(unittest.TestCase):
                 ("no check", self.CHECK, "true"),
                 ("no build", self.BUILD, "true"),
                 ("forgiven check", self.CHECK, self.CHECK + " || true"),
+                ("unpinned allowed", self.CHECK, self.CHECK.removesuffix(" --require-pinned")),
                 ("continue-on-error", check_step,
                  check_step + "        continue-on-error: true\n"),
                 ("skipped check", check_step,

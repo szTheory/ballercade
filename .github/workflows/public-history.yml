@@ -210,7 +210,7 @@ jobs:
       - name: Check the web module
         run: |
           node --version
-          node tools/check-web-module.mjs "$RUNNER_TEMP/web-module"
+          node tools/check-web-module.mjs "$RUNNER_TEMP/web-module" --require-pinned
 
   private-paths:
     needs: cheap-gate

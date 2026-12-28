@@ -115,7 +115,8 @@ reports the mean and worst milliseconds per frame for each fixture, and runs
 `fp run` three times per fixture against the hashes in
 `tests/libfuturo_web/expected.json`. Those hashes come from the native machine.
 Timings are reported and have no threshold. The `web-module` CI job runs both
-commands.
+commands and adds `--require-pinned`, which refuses a `LIBFUTURO_SOURCE`
+build.
 
 To build against a local LibFuturo checkout, so its current bridge can be tried:
 

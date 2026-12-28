@@ -6,6 +6,7 @@ the fetch of LibFuturo replaced by stubs, so no case can touch the real tree or
 the network. Run with: python3 -I tests/test_web_tools.py (needs git and sh).
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -15,6 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD_SCRIPT = "tools/build-web-module.sh"
+CHECKER = ROOT / "tools/check-web-module.mjs"
 MARKER = ".web-module-output"
 
 STUBS = {
@@ -160,6 +162,34 @@ class OutputDirectory(ScratchCheckout):
                 again = self.build(output)
                 self.assertNotIn("output directory", again.stderr)
                 self.assertFalse(stale.exists())
+
+
+@unittest.skipUnless(shutil.which("node"), "Node is not installed")
+class PinnedBuild(unittest.TestCase):
+    """CI passes --require-pinned, so a local LibFuturo build cannot pass there."""
+
+    def test_an_unpinned_build_is_refused(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        out = Path(temporary.name)
+        manifest = json.loads((ROOT / "tests/libfuturo_web/expected.json").read_text())
+        files = ["libfuturo-astrocade.mjs", "libfuturo-astrocade.wasm", "core.json",
+                 *(f"fixtures/{name}.bcpk" for name in manifest["fixtures"]),
+                 *(f"licenses/{name}" for name in (
+                     "ballercade/LICENSE", "ballercade/THIRD-PARTY-NOTICES.md",
+                     "libfuturo/LICENSE", "libfuturo/NOTICE-palette.md",
+                     "emscripten/LICENSE", "emscripten/AUTHORS", "musl/COPYRIGHT",
+                     "compiler-rt/LICENSE.TXT", "compiler-rt/CREDITS.TXT"))]
+        for relative in files:
+            (out / relative).parent.mkdir(parents=True, exist_ok=True)
+            (out / relative).write_text("{}")
+        (out / "build-info.txt").write_text(
+            "libfuturo_revision=local\nlibfuturo_pinned=no\nemsdk_image=image\n")
+        result = subprocess.run(
+            ["node", str(CHECKER), str(out), "--require-pinned"],
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("not the pinned build", result.stderr)
 
 
 if __name__ == "__main__":
