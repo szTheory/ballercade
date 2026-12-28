@@ -55,8 +55,8 @@ needs a key map for them.
 
 The knob rests at 128 and runs from 0 to 255. Each frame with a knob bit held
 moves it by 2. Down applies before up and each stops at its end, so holding both
-differs from holding neither only at an end stop. Loading content returns the
-knob to 128. There is no second player.
+differs from holding neither only near the bottom stop: a knob at 0 or 1 goes
+to 2. Loading content returns the knob to 128. There is no second player.
 
 ## Content
 

@@ -899,6 +899,13 @@ static void test_knob(void) {
   expect_knob(instance, KNOB_DOWN, 253U, "one frame down from the top");
   expect_knob(instance, KNOB_DOWN | KNOB_UP, 253U, "both away from the stops");
 
+  /* The top stop is odd, so coming down from it passes through 1. */
+  case_name = "both knob bits just above the bottom stop";
+  for (unsigned held = 1U; held <= 126U; held++) {
+    expect_knob(instance, KNOB_DOWN, 253U - 2U * held, "down towards 1");
+  }
+  expect_knob(instance, KNOB_DOWN | KNOB_UP, 2U, "from 1, down then up is 2");
+
   case_name = "knob after a reload";
   made = make_content(&spec);
   CHECK(set_buttons(instance, KNOB_DOWN) == LF_OK, "pending input");

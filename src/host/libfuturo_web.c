@@ -320,8 +320,8 @@ lf_status lf_load(lf_instance *instance, const lf_load_request *request,
   return LF_OK;
 }
 
-/* Down is applied before up, each clamped, so holding both at an end stop is
-   not the same as holding neither. */
+/* Down is applied before up, each clamped, so holding both differs from holding
+   neither only near the bottom stop: a knob at 0 or 1 goes to 2. */
 static uint8_t next_knob(uint8_t knob, uint32_t buttons) {
   if ((buttons & WEB_KNOB_DOWN) != 0U) {
     knob = (uint8_t)(knob >= WEB_KNOB_STEP ? knob - WEB_KNOB_STEP : 0U);
