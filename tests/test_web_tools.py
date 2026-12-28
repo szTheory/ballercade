@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,6 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BUILD_SCRIPT = "tools/build-web-module.sh"
 CHECKER = ROOT / "tools/check-web-module.mjs"
+PACKER = ROOT / "tools/pack-web-content.py"
 MARKER = ".web-module-output"
 
 STUBS = {
@@ -199,6 +201,36 @@ class BuildArchives(ScratchCheckout):
         # A tracked file that is missing on disk fails the copy part way.
         (self.libfuturo / "scripts/fp").unlink()
         self.assert_no_archive_after("scripts/fp")
+
+
+class Packer(unittest.TestCase):
+    def test_an_input_is_never_overwritten(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        scratch = Path(temporary.name)
+        firmware, cart = scratch / "bios.bin", scratch / "cart.bin"
+        firmware.write_bytes(bytes(8192))
+        cart.write_bytes(bytes(2048))
+        link = scratch / "link.bin"
+        link.symlink_to(cart)
+
+        def pack(output: Path) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                [sys.executable, "-I", str(PACKER), "--firmware", str(firmware),
+                 "--cart", str(cart), "--output", str(output)],
+                capture_output=True, text=True, timeout=30)
+
+        for output in (firmware, cart, link):
+            with self.subTest(output.name):
+                result = pack(output)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("must not be the firmware or the cartridge", result.stderr)
+                self.assertEqual((firmware.stat().st_size, cart.stat().st_size), (8192, 2048))
+        # Any other existing file is still replaced.
+        container = scratch / "game.bcpk"
+        container.write_bytes(b"old")
+        self.assertEqual(pack(container).returncode, 0)
+        self.assertEqual(container.stat().st_size, 16 + 8192 + 2048)
 
 
 @unittest.skipUnless(shutil.which("node"), "Node is not installed")

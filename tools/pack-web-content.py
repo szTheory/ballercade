@@ -39,6 +39,12 @@ def main():
     if len(cart) not in CART_SIZES:
         sys.exit("pack-web-content: the cartridge must be 2048, 4096 or 8192 bytes")
 
+    # Writing over an input would destroy the owner's own file.
+    if os.path.exists(arguments.output) and any(
+            os.path.samefile(arguments.output, source)
+            for source in (arguments.firmware, arguments.cart)):
+        sys.exit("pack-web-content: the output must not be the firmware or the cartridge")
+
     header = struct.pack("<4sIII", b"BCPK", VERSION, len(firmware), len(cart))
     try:
         os.makedirs(os.path.dirname(os.path.abspath(arguments.output)), exist_ok=True)
