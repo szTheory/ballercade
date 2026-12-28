@@ -461,6 +461,17 @@ if(BALLERCADE_WEB_ADAPTER)
   target_link_libraries(ballercade_web_reference PRIVATE ballercade_machine)
   target_compile_options(ballercade_web_reference PRIVATE ${BALLERCADE_WARNING_FLAGS})
 
+  # Contract tests of the adapter, told the same build ID it was compiled with.
+  add_executable(ballercade_web_adapter_tests tests/libfuturo_web_tests.c)
+  target_include_directories(ballercade_web_adapter_tests PRIVATE include src/host)
+  target_include_directories(ballercade_web_adapter_tests SYSTEM PRIVATE
+    "${BALLERCADE_WEB_LIBFUTURO_DIR}")
+  target_compile_definitions(ballercade_web_adapter_tests PRIVATE
+    "LF_BUILD_ID=\"${BALLERCADE_WEB_BUILD_ID}\"")
+  target_compile_options(ballercade_web_adapter_tests PRIVATE ${BALLERCADE_WARNING_FLAGS})
+  target_link_libraries(ballercade_web_adapter_tests PRIVATE
+    ballercade_libfuturo_web_adapter ballercade_machine)
+
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   set(BALLERCADE_WEB_FIXTURE_DIR "${CMAKE_CURRENT_BINARY_DIR}/web-fixtures")
   set(BALLERCADE_WEB_TONE_FILE "${BALLERCADE_WEB_FIXTURE_DIR}/tone.bcpk")
@@ -473,6 +484,8 @@ if(BALLERCADE_WEB_ADAPTER)
     VERBATIM)
 
   if(BUILD_TESTING)
+    add_test(NAME ballercade_web_adapter COMMAND ballercade_web_adapter_tests)
+    set_tests_properties(ballercade_web_adapter PROPERTIES LABELS ballercade TIMEOUT 60)
     add_test(NAME ballercade_web_reference
       COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_web_reference.py"
         --reference "$<TARGET_FILE:ballercade_web_reference>"
@@ -484,7 +497,8 @@ if(BALLERCADE_WEB_ADAPTER)
   # Ordering on the fixture target keeps a parallel build from generating the
   # boot and cartridge files twice.
   add_dependencies(ballercade_web_gate
-    ballercade_libfuturo_web_adapter ballercade_web_reference ballercade_fixture_files)
+    ballercade_libfuturo_web_adapter ballercade_web_adapter_tests
+    ballercade_web_reference ballercade_fixture_files)
 endif()
 
 option(BALLERCADE_SANITIZERS
@@ -506,6 +520,7 @@ if(BALLERCADE_SANITIZERS)
     ballercade_libretro
     ballercade_libretro_tests
     ballercade_libfuturo_web_adapter
+    ballercade_web_adapter_tests
     ballercade_web_reference
     libfuturo
     nesturbator
@@ -532,6 +547,7 @@ if(BALLERCADE_SANITIZERS)
     ballercade_libretro
     ballercade_libretro_tests
     ballercade_libfuturo_web_adapter
+    ballercade_web_adapter_tests
     ballercade_web_reference
     ballercade_libfuturo_tests
     ballercade_libfuturo_provider_consumer
