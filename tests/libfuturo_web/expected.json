@@ -1,0 +1,18 @@
+{
+  "fixtures": {
+    "tone": {
+      "frames": 120,
+      "input": "tone.input",
+      "min_distinct_frames": 2,
+      "content": {
+        "sha256": "e20a09d90da3bae4d4b129dd856ee57bb2327e91c0e8da8960db770c29318cab"
+      },
+      "video": {
+        "hash": "4d27c7a7385ca0229f9c0ce4594ef2387821271d656f8434adecbc2bd40e0b55"
+      },
+      "audio": {
+        "hash": "573ccc1bc0e23bb51cd7934d0988481eec5506dcf6479e78e153cc3850fd3b14"
+      }
+    }
+  }
+}

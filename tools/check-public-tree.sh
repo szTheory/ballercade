@@ -69,10 +69,11 @@ fi
 # Identity literals: a 40-hex SHA-1 or 64-hex SHA-256 in a shipped file under
 # src/, tests/, data/, include/, docs/ (except docs/reference-evidence) or
 # tools/ must be provenance-checked. The pinned CC0 list, its pin, the generated
-# fixture identities, the generated table, the FIPS vectors and the reference
-# documents and scripts that record pinned hashes are the only allow-listed
-# files. Evidence records are excluded here because the evidence scan below owns
-# them and they legitimately record provenance hashes.
+# fixture identities, the generated table, the FIPS vectors, the web module's
+# native-derived expected hashes and the reference documents and scripts that
+# record pinned hashes are the only allow-listed files. Evidence records are
+# excluded here because the evidence scan below owns them and they legitimately
+# record provenance hashes.
 #
 # Scope is exactly the pathspec below, not "everything shipped". Root-level files
 # (CMakeLists.txt, THIRD-PARTY-NOTICES.md, cmake/*.cmake) and .github/workflows/
@@ -82,7 +83,7 @@ fi
 # legitimate pins in hex_allowed_list.
 # One list drives both the index and history scans so they cannot drift.
 hex_pattern='(^|[^0-9a-fA-F])[0-9a-fA-F]{40}([0-9a-fA-F]{24})?([^0-9a-fA-F]|$)'
-hex_allowed_list=' data/mame/astrocde.xml data/mame/PIN.txt data/controls/generated_fixtures.tsv src/content/control_table.inc tests/sha1_vectors.inc docs/libfuturo-contract-v2-proposal.md docs/libfuturo-fit.md docs/libfuturo-qualification.md docs/libretro-harness.md docs/reference-oracle-spike.md docs/stock-home.md docs/release-evidence-v1.5.md docs/release-evidence-v1.6.md docs/release-evidence-v1.7.md docs/release-evidence-v1.7.1.md tools/reference/README.md tools/reference/references.tsv tools/reference/test-oracle-guards.sh tools/run-reference-compare.sh tools/test-libfuturo-provider.sh tools/verify-deck-candidate.py '
+hex_allowed_list=' data/mame/astrocde.xml data/mame/PIN.txt data/controls/generated_fixtures.tsv src/content/control_table.inc tests/sha1_vectors.inc tests/libfuturo_web/expected.json docs/libfuturo-contract-v2-proposal.md docs/libfuturo-fit.md docs/libfuturo-qualification.md docs/libretro-harness.md docs/reference-oracle-spike.md docs/stock-home.md docs/release-evidence-v1.5.md docs/release-evidence-v1.6.md docs/release-evidence-v1.7.md docs/release-evidence-v1.7.1.md tools/reference/README.md tools/reference/references.tsv tools/reference/test-oracle-guards.sh tools/run-reference-compare.sh tools/test-libfuturo-provider.sh tools/verify-deck-candidate.py '
 hex_exclude=':(exclude)docs/reference-evidence'
 hex_allowed() {
     case "$hex_allowed_list" in

@@ -402,6 +402,7 @@ class PublicTreeGuard(GitCase):
             "data/controls/generated_fixtures.tsv",
             "src/content/control_table.inc",
             "tests/sha1_vectors.inc",
+            "tests/libfuturo_web/expected.json",
             "docs/libfuturo-fit.md",
             "docs/libfuturo-qualification.md",
             "docs/libretro-harness.md",
