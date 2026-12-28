@@ -81,7 +81,8 @@ checksum, provenance, license notices, supported scope and rollback steps.
 The `cheap-gate` job runs the cheap checks before every expensive lane: the LF
 check, the public-tree index check, the required-context check, actionlint, and
 the release closeout, release record, release preflight, release input,
-replay-scene, branch-policy, stuck-draft and workflow-contract tests. The
+replay-scene, branch-policy, stuck-draft, web-module-tool and
+workflow-contract tests. The
 required-context check proves that a workflow running on `pull_request` produces
 each required context, so a renamed job cannot leave a pull request waiting
 forever. A failure there skips the builds, so a broken tree costs seconds

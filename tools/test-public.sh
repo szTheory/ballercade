@@ -84,9 +84,11 @@ printf 'Public gate: source=%s sanitizers=%s\n' "$root" "$sanitizers"
 cmake -S . -B "$build_dir" \
     -DBALLERCADE_LIBRETRO=ON \
     -DBALLERCADE_LIBFUTURO_FIT=ON \
+    -DBALLERCADE_WEB_ADAPTER=ON \
     -DBALLERCADE_SANITIZERS="$sanitizers"
 cmake --build "$build_dir" --parallel "$parallelism" --target \
-    ballercade_native_gate ballercade_libretro_gate ballercade_libfuturo_gate
+    ballercade_native_gate ballercade_libretro_gate ballercade_libfuturo_gate \
+    ballercade_web_gate
 ctest --test-dir "$build_dir" --output-on-failure --stop-on-failure \
     --parallel "${CTEST_PARALLEL_LEVEL:-4}" \
     --output-junit "$tmp_root/ctest.xml" \
@@ -118,11 +120,11 @@ if [ "$sanitizers" = ON ]; then
         exit 1
     fi
     printf '%s\n' \
-        'Public sanitizer gate passed: native, Libretro, and pinned LibFuturo control/reference.'
+        'Public sanitizer gate passed: native, Libretro, web reference, and pinned LibFuturo control/reference.'
 elif [ "${BALLERCADE_SKIP_MUTATION:-0}" = 1 ]; then
     printf '%s\n' \
-        'Public gate passed: native, Libretro, pinned LibFuturo control/reference (mutation coverage runs in the mutation-gate lane).'
+        'Public gate passed: native, Libretro, web reference, pinned LibFuturo control/reference (mutation coverage runs in the mutation-gate lane).'
 else
     printf '%s\n' \
-        'Public gate passed: native, Libretro, pinned LibFuturo control/reference, Magic oracle mutation, and control oracle mutation.'
+        'Public gate passed: native, Libretro, web reference, pinned LibFuturo control/reference, Magic oracle mutation, and control oracle mutation.'
 fi

@@ -1,4 +1,5 @@
-# Acquire the pinned chips/z80.h into a shared, hash-verified cache.
+# Acquire a pinned single header (chips/z80.h, or the web adapter's
+# libfuturo.h) into a shared, hash-verified cache.
 #
 # Run as its own process so the lock covers only this check-download-rename:
 #
@@ -32,7 +33,7 @@ if(NOT EXISTS "${HEADER}")
   list(GET download_status 0 download_code)
   if(NOT download_code EQUAL 0)
     file(REMOVE "${temporary}")
-    message(FATAL_ERROR "Could not acquire the pinned chips/z80.h (${download_status})")
+    message(FATAL_ERROR "Could not acquire the pinned ${HEADER} (${download_status})")
   endif()
   # Atomic on POSIX; on Windows it fails if the destination exists, which cannot
   # happen under the lock because this branch only runs when it is absent.

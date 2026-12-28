@@ -402,6 +402,7 @@ class PublicTreeGuard(GitCase):
             "data/controls/generated_fixtures.tsv",
             "src/content/control_table.inc",
             "tests/sha1_vectors.inc",
+            "tests/libfuturo_web/expected.json",
             "docs/libfuturo-fit.md",
             "docs/libfuturo-qualification.md",
             "docs/libretro-harness.md",
@@ -470,6 +471,77 @@ class PublicTreeGuard(GitCase):
         self.git("commit", "-q", "-m", "clean")
         self.assertTrue(self.accepts("--index"))
         self.assertTrue(self.accepts("--history", "HEAD"))
+
+
+class OwnerWebContainer(GitCase):
+    """A packed container holds an owner's BIOS and cartridge."""
+
+    def test_a_container_anywhere_in_the_checkout_is_ignored(self) -> None:
+        (self.repo / ".gitignore").write_bytes((ROOT / ".gitignore").read_bytes())
+        self.git("config", "core.excludesFile", os.devnull)
+        for relative in ("game.bcpk", "docs/game.bcpk", ".local/game.bcpk"):
+            path = self.repo / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"BCPK synthetic")
+        self.git("add", "-A")
+        self.assertEqual(self.git("ls-files").split("\n"), [".gitignore", "README.md"])
+
+    def test_the_documented_pack_command_writes_under_local(self) -> None:
+        document = (ROOT / "docs/libfuturo-web.md").read_text(encoding="utf-8")
+        commands = [line for line in document.splitlines()
+                    if "tools/pack-web-content.py" in line and "--output" in line]
+        self.assertTrue(commands, "the pack command is not documented")
+        for command in commands:
+            self.assertTrue(command.split("--output")[1].split()[0].startswith(".local/"),
+                            command)
+
+
+class WebManifestExemption(unittest.TestCase):
+    """The guard skips tests/libfuturo_web/expected.json, so the reference test
+    must refuse anything in it that no run compares."""
+
+    MANIFEST = ROOT / "tests/libfuturo_web/expected.json"
+
+    def load(self, text: str) -> dict:
+        sys.dont_write_bytecode = True
+        spec = importlib.util.spec_from_file_location(
+            "web_reference", ROOT / "tests/test_web_reference.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        module.MANIFEST = Path(temporary.name) / "expected.json"
+        module.MANIFEST.write_text(text)
+        return module.load_fixtures()
+
+    def test_the_committed_manifest_is_accepted(self) -> None:
+        self.assertTrue(self.load(self.MANIFEST.read_text()))
+
+    def test_a_value_no_run_compares_is_refused(self) -> None:
+        literal = "a" * 40
+        cases = {
+            "top key": lambda m, e: m.update(owner_note=literal),
+            "fixture": lambda m, e: m["fixtures"].update(owner=e),
+            "entry key": lambda m, e: e.update(owner_note=literal),
+            "hash key": lambda m, e: e["video"].update(sha1=literal),
+            "script": lambda m, e: e.update(input=literal),
+            "text frames": lambda m, e: e.update(frames=literal),
+            "number": lambda m, e: e.update(min_distinct_frames=int("1" * 40)),
+            "list hash": lambda m, e: e["audio"].update(hash=[literal]),
+        }
+        for label, change in cases.items():
+            with self.subTest(label):
+                manifest = json.loads(self.MANIFEST.read_text())
+                change(manifest, manifest["fixtures"]["tone"])
+                with self.assertRaises(SystemExit):
+                    self.load(json.dumps(manifest))
+
+    def test_a_repeated_key_is_refused(self) -> None:
+        # The parser keeps the last value, so an earlier one is never compared.
+        text = self.MANIFEST.read_text().replace(
+            '"sha256":', f'"sha256": "{"a" * 64}", "sha256":', 1)
+        with self.assertRaises(SystemExit):
+            self.load(text)
 
 
 class BaseHistoryRange(GitCase):

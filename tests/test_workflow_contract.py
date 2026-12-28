@@ -40,7 +40,8 @@ MOVED_TESTS = (
 # test_workflow_contract.py cannot guard itself, so tests/test_branch_policy.py
 # names it instead.
 GUARDED_SUITES = ("test_branch_policy.py", "test_stuck_drafts.py",
-                  "test_replay_scene.py", "test_verify_libfuturo_sdk.py")
+                  "test_replay_scene.py", "test_verify_libfuturo_sdk.py",
+                  "test_web_tools.py")
 
 
 def workflow_jobs(text: str) -> dict[str, list[str]]:
@@ -279,6 +280,57 @@ class ProviderArchiveContract(unittest.TestCase):
         for broken in (without, early, instrumented, extra):
             with self.assertRaises(AssertionError):
                 self.check_provider(broken)
+
+
+class WebModuleContract(unittest.TestCase):
+    """The web lane builds the module from the pins and then checks that build."""
+
+    BUILD = 'sh tools/build-web-module.sh "$RUNNER_TEMP/web-module"'
+    CHECK = 'node tools/check-web-module.mjs "$RUNNER_TEMP/web-module" --require-pinned'
+
+    def check_web_module(self, text: str) -> None:
+        block = "\n".join(workflow_jobs(text)["web-module"])
+        steps = block.split("\n      - ")
+
+        def only_step(command: str) -> int:
+            # A whole line, so `|| true` or a commented-out command is not a run.
+            found = [index for index, step in enumerate(steps)
+                     if any(line.strip() in (command, "run: " + command)
+                            for line in step.splitlines())]
+            self.assertEqual(len(found), 1, f"steps that run {command!r}")
+            return found[0]
+
+        checkout = next(index for index, step in enumerate(steps)
+                        if "uses: actions/checkout@" in step)
+        self.assertLess(checkout, only_step(self.BUILD))
+        self.assertLess(only_step(self.BUILD), only_step(self.CHECK))
+        # Nothing may skip or forgive a step, and the pinned fetch stays the source.
+        for forbidden in ("continue-on-error", "if:", "secrets.",
+                          "LIBFUTURO_SOURCE"):
+            self.assertNotIn(forbidden, block)
+        self.assertIn("persist-credentials: false", block)
+        self.assertIn("      contents: read", block)
+
+    def test_web_module_job(self) -> None:
+        self.check_web_module(WORKFLOW.read_text(encoding="utf-8"))
+
+    def test_removed_or_forgiven_commands_are_caught(self) -> None:
+        text = WORKFLOW.read_text(encoding="utf-8")
+        check_step = "      - name: Check the web module\n"
+        for name, old, new in (
+                ("no check", self.CHECK, "true"),
+                ("no build", self.BUILD, "true"),
+                ("forgiven check", self.CHECK, self.CHECK + " || true"),
+                ("unpinned allowed", self.CHECK, self.CHECK.removesuffix(" --require-pinned")),
+                ("continue-on-error", check_step,
+                 check_step + "        continue-on-error: true\n"),
+                ("skipped check", check_step,
+                 check_step + "        if: false\n")):
+            with self.subTest(name=name):
+                broken = text.replace(old, new)
+                self.assertNotEqual(broken, text)
+                with self.assertRaises(AssertionError):
+                    self.check_web_module(broken)
 
 
 class CheapGateContract(unittest.TestCase):

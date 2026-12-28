@@ -16,8 +16,8 @@ concurrency:
 
 jobs:
   # The cheap checks run first. Every expensive lane needs this job, so a cheap
-  # failure skips the builds and the required rollup turns red. The five gates
-  # below it are then independent and run in parallel.
+  # failure skips the builds and the required rollup turns red. The lanes below
+  # it are then independent and run in parallel.
   cheap-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -188,6 +188,30 @@ jobs:
       - name: Qualify the provider source with sanitizers
         run: sh tools/test-libfuturo-provider.sh --sanitizers
 
+  # Builds the web module from the public pins and checks that build. The pinned
+  # Emscripten image pull is the expected cost of this lane.
+  web-module:
+    needs: cheap-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      CHECKED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CHECKED_SHA }}
+          persist-credentials: false
+      - name: Verify the candidate checkout
+        run: test "$(git rev-parse HEAD)" = "$CHECKED_SHA"
+      - name: Build the web module from the pins
+        run: sh tools/build-web-module.sh "$RUNNER_TEMP/web-module"
+      - name: Check the web module
+        run: |
+          node --version
+          node tools/check-web-module.mjs "$RUNNER_TEMP/web-module" --require-pinned
+
   private-paths:
     needs: cheap-gate
     runs-on: ubuntu-latest
@@ -223,7 +247,7 @@ jobs:
   # ci/required-lanes.txt, not to this job's own needs: list.
   required:
     if: ${{ always() }}
-    needs: [cheap-gate, public-gate, mutation-gate, sanitizer-gate, provider, provider-sanitizers, private-paths]
+    needs: [cheap-gate, public-gate, mutation-gate, sanitizer-gate, provider, provider-sanitizers, web-module, private-paths]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

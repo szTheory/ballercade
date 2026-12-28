@@ -418,6 +418,119 @@ if(BALLERCADE_LIBFUTURO_PROVIDER)
   install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/BallercadeProviderManifest.cmake")
 endif()
 
+# The web module itself is built by tools/build-web-module.sh. This option only
+# compiles its adapter natively and checks the reference behind its hashes.
+# Everything stays inside the if(): the mutation scripts configure a partial
+# source copy.
+option(BALLERCADE_WEB_ADAPTER
+  "Build the web module's LibFuturo adapter and its native reference" OFF)
+if(BALLERCADE_WEB_ADAPTER)
+  include(cmake/WebModulePins.cmake)
+  # One directory per pinned commit, on the include path of the web targets
+  # only: the FIT route brings an older header of the same name into this tree.
+  set(BALLERCADE_WEB_LIBFUTURO_DIR
+    "${BALLERCADE_DEPS_CACHE}/libfuturo/${BALLERCADE_WEB_LIBFUTURO_COMMIT}/include")
+  set(BALLERCADE_WEB_LIBFUTURO_HEADER
+    "${BALLERCADE_WEB_LIBFUTURO_DIR}/libfuturo/libfuturo.h")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}"
+      "-DHEADER=${BALLERCADE_WEB_LIBFUTURO_HEADER}"
+      "-DSHA256=${BALLERCADE_WEB_LIBFUTURO_HEADER_SHA256}"
+      "-DURL=https://raw.githubusercontent.com/szTheory/libfuturo/${BALLERCADE_WEB_LIBFUTURO_COMMIT}/include/libfuturo/libfuturo.h"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/fetch_z80.cmake"
+    RESULT_VARIABLE BALLERCADE_WEB_HEADER_FETCH_RESULT)
+  if(NOT BALLERCADE_WEB_HEADER_FETCH_RESULT EQUAL 0)
+    message(FATAL_ERROR "Could not acquire the pinned libfuturo.h (exit ${BALLERCADE_WEB_HEADER_FETCH_RESULT})")
+  endif()
+  file(SHA256 "${BALLERCADE_WEB_LIBFUTURO_HEADER}" BALLERCADE_WEB_HEADER_ACTUAL_SHA256)
+  if(NOT BALLERCADE_WEB_HEADER_ACTUAL_SHA256 STREQUAL BALLERCADE_WEB_LIBFUTURO_HEADER_SHA256)
+    message(FATAL_ERROR "Pinned libfuturo.h hash mismatch: ${BALLERCADE_WEB_HEADER_ACTUAL_SHA256}")
+  endif()
+
+  add_library(ballercade_libfuturo_web_adapter STATIC src/host/libfuturo_web.c)
+  target_include_directories(ballercade_libfuturo_web_adapter PRIVATE include src/machine src/host)
+  target_include_directories(ballercade_libfuturo_web_adapter SYSTEM PRIVATE
+    "${BALLERCADE_WEB_LIBFUTURO_DIR}")
+  target_compile_definitions(ballercade_libfuturo_web_adapter PRIVATE
+    "LF_BUILD_ID=\"${BALLERCADE_WEB_BUILD_ID}\"")
+  target_compile_options(ballercade_libfuturo_web_adapter PRIVATE ${BALLERCADE_WARNING_FLAGS})
+  target_link_libraries(ballercade_libfuturo_web_adapter PRIVATE ballercade_machine)
+
+  # Public machine header only, so the reference cannot borrow from the adapter.
+  add_executable(ballercade_web_reference tests/libfuturo_web_reference.c)
+  target_link_libraries(ballercade_web_reference PRIVATE ballercade_machine)
+  target_compile_options(ballercade_web_reference PRIVATE ${BALLERCADE_WARNING_FLAGS})
+
+  # Contract tests of the adapter, told the same build ID it was compiled with.
+  add_executable(ballercade_web_adapter_tests tests/libfuturo_web_tests.c)
+  target_include_directories(ballercade_web_adapter_tests PRIVATE include src/host)
+  target_include_directories(ballercade_web_adapter_tests SYSTEM PRIVATE
+    "${BALLERCADE_WEB_LIBFUTURO_DIR}")
+  target_compile_definitions(ballercade_web_adapter_tests PRIVATE
+    "LF_BUILD_ID=\"${BALLERCADE_WEB_BUILD_ID}\"")
+  target_compile_options(ballercade_web_adapter_tests PRIVATE ${BALLERCADE_WARNING_FLAGS})
+  target_link_libraries(ballercade_web_adapter_tests PRIVATE
+    ballercade_libfuturo_web_adapter ballercade_machine)
+
+  add_executable(ballercade_web_witness_cart_generator tests/generate_web_witness_cart.c)
+  target_compile_options(ballercade_web_witness_cart_generator PRIVATE ${BALLERCADE_WARNING_FLAGS})
+  set(BALLERCADE_WEB_WITNESS_2K_FILE "${CMAKE_CURRENT_BINARY_DIR}/ballercade-web-witness-2k.bin")
+  set(BALLERCADE_WEB_WITNESS_4K_FILE "${CMAKE_CURRENT_BINARY_DIR}/ballercade-web-witness-4k.bin")
+  set(BALLERCADE_WEB_WITNESS_8K_FILE "${CMAKE_CURRENT_BINARY_DIR}/ballercade-web-witness-8k.bin")
+  add_custom_command(OUTPUT "${BALLERCADE_WEB_WITNESS_2K_FILE}"
+    COMMAND ballercade_web_witness_cart_generator 2048 "${BALLERCADE_WEB_WITNESS_2K_FILE}"
+    DEPENDS ballercade_web_witness_cart_generator
+    VERBATIM)
+  add_custom_command(OUTPUT "${BALLERCADE_WEB_WITNESS_4K_FILE}"
+    COMMAND ballercade_web_witness_cart_generator 4096 "${BALLERCADE_WEB_WITNESS_4K_FILE}"
+    DEPENDS ballercade_web_witness_cart_generator
+    VERBATIM)
+  add_custom_command(OUTPUT "${BALLERCADE_WEB_WITNESS_8K_FILE}"
+    COMMAND ballercade_web_witness_cart_generator 8192 "${BALLERCADE_WEB_WITNESS_8K_FILE}"
+    DEPENDS ballercade_web_witness_cart_generator
+    VERBATIM)
+
+  # One BCPK container for each fixture in tests/libfuturo_web/expected.json,
+  # all with the generated boot program.
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  set(BALLERCADE_WEB_FIXTURE_DIR "${CMAKE_CURRENT_BINARY_DIR}/web-fixtures")
+  set(BALLERCADE_WEB_CONTAINERS)
+  macro(ballercade_web_container name cart)
+    set(container "${BALLERCADE_WEB_FIXTURE_DIR}/${name}.bcpk")
+    add_custom_command(OUTPUT "${container}"
+      COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack-web-content.py"
+        --firmware "${BALLERCADE_BOOT_FILE}" --cart "${cart}"
+        --output "${container}"
+      DEPENDS "${BALLERCADE_BOOT_FILE}" "${cart}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack-web-content.py"
+      VERBATIM)
+    list(APPEND BALLERCADE_WEB_CONTAINERS "${container}")
+  endmacro()
+  ballercade_web_container(tone "${BALLERCADE_CART_FILE}")
+  ballercade_web_container(graphics "${BALLERCADE_GRAPHICS_CART_FILE}")
+  ballercade_web_container(witness-2k "${BALLERCADE_WEB_WITNESS_2K_FILE}")
+  ballercade_web_container(witness-4k "${BALLERCADE_WEB_WITNESS_4K_FILE}")
+  ballercade_web_container(witness-8k "${BALLERCADE_WEB_WITNESS_8K_FILE}")
+
+  if(BUILD_TESTING)
+    add_test(NAME ballercade_web_adapter COMMAND ballercade_web_adapter_tests)
+    set_tests_properties(ballercade_web_adapter PROPERTIES LABELS ballercade TIMEOUT 60)
+    add_test(NAME ballercade_web_reference
+      COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_web_reference.py"
+        --reference "$<TARGET_FILE:ballercade_web_reference>"
+        --fixtures "${BALLERCADE_WEB_FIXTURE_DIR}")
+    set_tests_properties(ballercade_web_reference PROPERTIES LABELS ballercade TIMEOUT 60)
+  endif()
+
+  add_custom_target(ballercade_web_gate DEPENDS ${BALLERCADE_WEB_CONTAINERS})
+  # Ordering on the fixture targets keeps a parallel build from generating the
+  # boot and cartridge files twice.
+  add_dependencies(ballercade_web_gate
+    ballercade_libfuturo_web_adapter ballercade_web_adapter_tests
+    ballercade_web_reference ballercade_web_witness_cart_generator
+    ballercade_fixture_files ballercade_graphics_cart_file)
+endif()
+
 option(BALLERCADE_SANITIZERS
   "Instrument Ballercade and optional host-fit targets with ASan and UBSan" OFF)
 if(BALLERCADE_SANITIZERS)
@@ -436,6 +549,10 @@ if(BALLERCADE_SANITIZERS)
     ballercade-run
     ballercade_libretro
     ballercade_libretro_tests
+    ballercade_libfuturo_web_adapter
+    ballercade_web_adapter_tests
+    ballercade_web_reference
+    ballercade_web_witness_cart_generator
     libfuturo
     nesturbator
     nesturbator_cpu
@@ -460,6 +577,10 @@ if(BALLERCADE_SANITIZERS)
     ballercade-run
     ballercade_libretro
     ballercade_libretro_tests
+    ballercade_libfuturo_web_adapter
+    ballercade_web_adapter_tests
+    ballercade_web_reference
+    ballercade_web_witness_cart_generator
     ballercade_libfuturo_tests
     ballercade_libfuturo_provider_consumer
     ballercade_libfuturo_cadence
