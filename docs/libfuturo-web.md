@@ -102,6 +102,11 @@ The output folder holds the two module files, `core.json`, `build-info.txt`,
 four generated fixtures in `fixtures/` and the licence notices in `licenses/`.
 Keep `licenses/` with the module. `source/` and `build/` are working folders.
 
+The build replaces entries in the output folder, so it accepts only an empty
+folder or one an earlier build marked with `.web-module-output`. Inside this
+checkout the folder must be under `build/`, and it cannot be inside
+`LIBFUTURO_SOURCE`.
+
 The check compares the module with `core.json`, offers it malformed containers,
 reports the mean and worst milliseconds per frame for each fixture, and runs
 `fp run` three times per fixture against the hashes in

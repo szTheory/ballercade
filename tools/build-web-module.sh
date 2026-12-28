@@ -7,6 +7,10 @@
 #
 #   sh tools/build-web-module.sh [OUTPUT_DIR]     default build/web
 #
+# The script replaces entries in OUTPUT_DIR, so the directory must be empty or
+# carry the .web-module-output mark of an earlier run. Inside this checkout it
+# must be under build/, and it is never inside LIBFUTURO_SOURCE.
+#
 # Needs Docker, git, curl, tar, a C compiler and Python 3. No firmware or game
 # files are read.
 #
@@ -77,23 +81,66 @@ verify_sha256() {
 
 docker info >/dev/null 2>&1 || fail 'Docker must be running for the pinned Emscripten build'
 
-mkdir -p "$out"
-out=$(CDPATH='' cd -- "$out" && pwd -P)
-# The entries removed below must never be the checkout's own directories.
-case "$root/" in
-    "${out%/}/"*) fail 'the output directory must not be the source tree or contain it' ;;
-esac
-# A local LibFuturo checkout must also be out of reach of that removal.
 origin=''
 if [ -n "${LIBFUTURO_SOURCE:-}" ]; then
     origin=$(CDPATH='' cd -- "$LIBFUTURO_SOURCE" 2>/dev/null && pwd -P) ||
         fail 'LIBFUTURO_SOURCE is not a directory'
     [ "$(git -C "$origin" rev-parse --show-toplevel 2>/dev/null)" = "$origin" ] ||
         fail 'LIBFUTURO_SOURCE must be the root of a LibFuturo git checkout'
-    case "$origin/" in
-        "${out%/}/"*) fail 'LIBFUTURO_SOURCE must not be inside the output directory' ;;
-    esac
 fi
+
+# Resolve the output directory without creating it: a refused run writes
+# nothing. ".." is refused below a missing directory, because mkdir would walk
+# it to a place the checks had not looked at.
+existing=$out
+missing=''
+while [ ! -d "$existing" ]; do
+    name=$(basename -- "$existing")
+    [ "$name" != .. ] || fail 'the output path must not use .. below a missing directory'
+    missing="/$name$missing"
+    existing=$(dirname -- "$existing")
+done
+existing=$(CDPATH='' cd -P -- "$existing" && pwd -P)
+out="${existing%/}$missing"
+
+# Print the name of the entry of directory $2 that is or holds $1, and fail when
+# $1 is not below $2. Directories are compared by identity, not by spelling, so
+# a case-insensitive disk cannot slip a path past these checks.
+entry_below() {
+    at=$1
+    while [ "$at" != / ]; do
+        up=$(dirname -- "$at")
+        if [ "$up" -ef "$2" ]; then
+            basename -- "$at"
+            return 0
+        fi
+        at=$up
+    done
+    return 1
+}
+# The entries removed below must never be the checkout's own directories.
+if [ "$out" -ef "$root" ] || entry_below "$root" "$out" >/dev/null; then
+    fail 'the output directory must not be the source tree or contain it'
+fi
+if entry=$(entry_below "$out" "$root"); then
+    [ "$entry" = build ] || fail 'inside the source tree the output directory must be under build/'
+fi
+# A local LibFuturo checkout is only read.
+if [ -n "$origin" ]; then
+    if [ "$out" -ef "$origin" ] || entry_below "$out" "$origin" >/dev/null; then
+        fail 'the output directory must not be inside LIBFUTURO_SOURCE'
+    fi
+    if entry_below "$origin" "$out" >/dev/null; then
+        fail 'LIBFUTURO_SOURCE must not be inside the output directory'
+    fi
+fi
+
+mkdir -p "$out"
+marker="$out/.web-module-output"
+entries=$(ls -A "$out") || fail 'cannot list the output directory'
+[ -z "$entries" ] || [ -f "$marker" ] ||
+    fail 'the output directory is not empty and this script did not create it: remove it or name another'
+: >"$marker"
 # These entries are ours; start clean so a stale file cannot enter the module.
 rm -rf "$out/source/libfuturo" "$out/source/chips" "$out/build" "$out/fixtures" \
     "$out/licenses" "$out/expect"

@@ -40,7 +40,8 @@ MOVED_TESTS = (
 # test_workflow_contract.py cannot guard itself, so tests/test_branch_policy.py
 # names it instead.
 GUARDED_SUITES = ("test_branch_policy.py", "test_stuck_drafts.py",
-                  "test_replay_scene.py", "test_verify_libfuturo_sdk.py")
+                  "test_replay_scene.py", "test_verify_libfuturo_sdk.py",
+                  "test_web_tools.py")
 
 
 def workflow_jobs(text: str) -> dict[str, list[str]]:

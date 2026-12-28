@@ -46,6 +46,7 @@ python3 -I tests/test_replay_scene.py || report 'replay scene test failed'
 python3 -I tests/test_branch_policy.py || report 'branch policy test failed'
 python3 -I tests/test_stuck_drafts.py || report 'stuck drafts test failed'
 python3 -I tests/test_verify_libfuturo_sdk.py || report 'LibFuturo SDK archive test failed'
+python3 -I tests/test_web_tools.py || report 'web module tools test failed'
 python3 -I tests/test_workflow_contract.py || report 'workflow contract test failed'
 
 [ "$failed" -eq 0 ] || { printf '%s\n' 'cheap-gate: failed' >&2; exit 1; }
