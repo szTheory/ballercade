@@ -24,17 +24,52 @@ DATA = Path(__file__).resolve().parent / "libfuturo_web"
 MANIFEST = DATA / "expected.json"
 FRAME_BYTES = 160 * 102 * 4
 FIELDS = (("content", "sha256"), ("video", "hash"), ("audio", "hash"))
+FIXTURES = {"tone", "graphics", "witness-2k", "witness-4k", "witness-8k"}
+SCRIPTS = (None, "tone.input", "witness.input")
+ENTRY_KEYS = {"frames", "input", "min_distinct_frames"} | {section for section, _ in FIELDS}
+MAX_FRAMES = 10_000
 
 
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def unique_keys(pairs):
+    """A repeated key would hide its earlier value from every check below."""
+    record = dict(pairs)
+    if len(record) != len(pairs):
+        raise SystemExit("expected.json repeats a key")
+    return record
+
+
+def has_keys(value, keys):
+    return isinstance(value, dict) and set(value) == keys
+
+
+def is_fixture(entry):
+    return (has_keys(entry, ENTRY_KEYS)
+            and all(has_keys(entry[section], {field}) and isinstance(entry[section][field], str)
+                    for section, field in FIELDS)
+            and entry["input"] in SCRIPTS
+            and type(entry["frames"]) is int and 0 < entry["frames"] <= MAX_FRAMES
+            and type(entry["min_distinct_frames"]) is int
+            and 0 <= entry["min_distinct_frames"] <= entry["frames"])
+
+
 def load_fixtures():
-    fixtures = json.loads(MANIFEST.read_text(encoding="utf-8"))["fixtures"]
-    if not fixtures:
-        raise SystemExit("expected.json names no fixture, so nothing would be checked")
-    return fixtures
+    """The manifest's fixtures, refusing anything a run would not check.
+
+    tools/check-public-tree.sh exempts all of expected.json from its identity
+    scan, so every string in it must be a known name or a hash that a run
+    recomputes and compares.
+    """
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"), object_pairs_hook=unique_keys)
+    if not (has_keys(manifest, {"fixtures"}) and has_keys(manifest["fixtures"], FIXTURES)):
+        raise SystemExit("expected.json has an unexpected or missing key or fixture")
+    for name, entry in manifest["fixtures"].items():
+        if not is_fixture(entry):
+            raise SystemExit(f"fixture {name}: expected.json has an unexpected field or value")
+    return manifest["fixtures"]
 
 
 def native_run(name, entry, reference, fixtures_directory):
@@ -67,7 +102,8 @@ def check(arguments):
     computed = {}
     for name, entry in load_fixtures().items():
         hashes, distinct = native_run(name, entry, arguments.reference, arguments.fixtures)
-        computed[name] = {key: entry[key] for key in ("frames", "input", "min_distinct_frames")}
+        computed[name] = {key: entry[key]
+                          for key in ("frames", "input", "min_distinct_frames")}
         computed[name].update(hashes)
         if distinct < entry["min_distinct_frames"]:
             failures.append(f"fixture {name}: field min_distinct_frames: expected at least "
@@ -75,7 +111,7 @@ def check(arguments):
         if arguments.print:
             continue
         for section, field in FIELDS:
-            expected = entry.get(section, {}).get(field)
+            expected = entry[section][field]
             actual = hashes[section][field]
             if expected != actual:
                 failures.append(f"fixture {name}: field {section}.{field}: "

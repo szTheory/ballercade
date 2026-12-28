@@ -473,6 +473,54 @@ class PublicTreeGuard(GitCase):
         self.assertTrue(self.accepts("--history", "HEAD"))
 
 
+class WebManifestExemption(unittest.TestCase):
+    """The guard skips tests/libfuturo_web/expected.json, so the reference test
+    must refuse anything in it that no run compares."""
+
+    MANIFEST = ROOT / "tests/libfuturo_web/expected.json"
+
+    def load(self, text: str) -> dict:
+        sys.dont_write_bytecode = True
+        spec = importlib.util.spec_from_file_location(
+            "web_reference", ROOT / "tests/test_web_reference.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        module.MANIFEST = Path(temporary.name) / "expected.json"
+        module.MANIFEST.write_text(text)
+        return module.load_fixtures()
+
+    def test_the_committed_manifest_is_accepted(self) -> None:
+        self.assertTrue(self.load(self.MANIFEST.read_text()))
+
+    def test_a_value_no_run_compares_is_refused(self) -> None:
+        literal = "a" * 40
+        cases = {
+            "top key": lambda m, e: m.update(owner_note=literal),
+            "fixture": lambda m, e: m["fixtures"].update(owner=e),
+            "entry key": lambda m, e: e.update(owner_note=literal),
+            "hash key": lambda m, e: e["video"].update(sha1=literal),
+            "script": lambda m, e: e.update(input=literal),
+            "text frames": lambda m, e: e.update(frames=literal),
+            "number": lambda m, e: e.update(min_distinct_frames=int("1" * 40)),
+            "list hash": lambda m, e: e["audio"].update(hash=[literal]),
+        }
+        for label, change in cases.items():
+            with self.subTest(label):
+                manifest = json.loads(self.MANIFEST.read_text())
+                change(manifest, manifest["fixtures"]["tone"])
+                with self.assertRaises(SystemExit):
+                    self.load(json.dumps(manifest))
+
+    def test_a_repeated_key_is_refused(self) -> None:
+        # The parser keeps the last value, so an earlier one is never compared.
+        text = self.MANIFEST.read_text().replace(
+            '"sha256":', f'"sha256": "{"a" * 64}", "sha256":', 1)
+        with self.assertRaises(SystemExit):
+            self.load(text)
+
+
 class BaseHistoryRange(GitCase):
     """--base scans merge-base(base, HEAD)..HEAD; --history scans all history."""
 
