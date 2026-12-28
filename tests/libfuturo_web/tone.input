@@ -1,0 +1,5 @@
+# fp run input script: FRAME or FIRST-LAST, then a button mask. Frames that are
+# not listed are neutral. Mask 0x08 is right, 0x10 is trigger and 0x18 is both.
+20-39 0x08
+50-69 0x10
+80-99 0x18
