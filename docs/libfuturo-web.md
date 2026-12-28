@@ -152,5 +152,10 @@ An input script has one frame or frame range and a mask on each line, such as
   the running game before it validates the new content. Load again. The
   adapter's own `lf_load` keeps the session.
 - There is no battery save and there are no snapshots.
+- `lf_capture_snapshot` on loaded content returns `LF_BUFFER_TOO_SMALL` for a
+  capacity of 0 and `LF_UNSUPPORTED` for any other. The pinned header gives a
+  short capacity the first status, and with no snapshot extent only 0 is short.
+  The native provider returns `LF_UNSUPPORTED` for both. The bridge asks for the
+  snapshot size first, which is unsupported, so it does not reach this call.
 - Player registration, browsers, Electron, Steam Deck and behaviour with a real
   BIOS are untested.
