@@ -73,8 +73,11 @@ The module takes one buffer holding a BIOS image and a cartridge image.
 Pack one from your own files:
 
 ```sh
-python3 -I tools/pack-web-content.py --firmware BIOS --cart CART --output game.bcpk
+python3 -I tools/pack-web-content.py --firmware BIOS --cart CART --output .local/game.bcpk
 ```
+
+A container holds your BIOS and cartridge. Keep it in `.local/`, which Git
+ignores, or outside the checkout.
 
 A load is refused with these `lf_status` values:
 

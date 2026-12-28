@@ -6,6 +6,8 @@
 /out/
 /dist/
 ballercade-controls.txt
+# Web content containers hold a BIOS and a cartridge.
+*.bcpk
 .DS_Store
 __pycache__/
 *.pyc

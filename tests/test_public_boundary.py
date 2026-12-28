@@ -473,6 +473,29 @@ class PublicTreeGuard(GitCase):
         self.assertTrue(self.accepts("--history", "HEAD"))
 
 
+class OwnerWebContainer(GitCase):
+    """A packed container holds an owner's BIOS and cartridge."""
+
+    def test_a_container_anywhere_in_the_checkout_is_ignored(self) -> None:
+        (self.repo / ".gitignore").write_bytes((ROOT / ".gitignore").read_bytes())
+        self.git("config", "core.excludesFile", os.devnull)
+        for relative in ("game.bcpk", "docs/game.bcpk", ".local/game.bcpk"):
+            path = self.repo / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"BCPK synthetic")
+        self.git("add", "-A")
+        self.assertEqual(self.git("ls-files").split("\n"), [".gitignore", "README.md"])
+
+    def test_the_documented_pack_command_writes_under_local(self) -> None:
+        document = (ROOT / "docs/libfuturo-web.md").read_text(encoding="utf-8")
+        commands = [line for line in document.splitlines()
+                    if "tools/pack-web-content.py" in line and "--output" in line]
+        self.assertTrue(commands, "the pack command is not documented")
+        for command in commands:
+            self.assertTrue(command.split("--output")[1].split()[0].startswith(".local/"),
+                            command)
+
+
 class WebManifestExemption(unittest.TestCase):
     """The guard skips tests/libfuturo_web/expected.json, so the reference test
     must refuse anything in it that no run compares."""
